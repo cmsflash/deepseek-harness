@@ -41,6 +41,9 @@ const reasoning = {
   defaultEffort: 'high',
 }
 
+/** No remembered effort: what the seat resolves before the user picks a level. */
+const defaultEffortFor: ComponentProps<typeof ModelSelect>['effortFor'] = () => undefined
+
 function state(overrides: Partial<ModelDirectoryState> = {}): ModelDirectoryState {
   return {
     current: { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
@@ -105,7 +108,8 @@ describe('ModelSelect label slot', () => {
       'conversation.input.model.label': { kind: 'single', scope: 'session', inline: true },
       'conversation.input.model.options': { kind: 'list', scope: 'session' },
     }, ({ renderSlot, SessionProvider }) => <SessionProvider session={session}>
-      <ModelSelect {...responsiveHooks()} locked={false} available directory={directory} load={vi.fn()}
+      <ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()}
+        locked={false} available directory={directory} load={vi.fn()}
         resolveText={resolveText} select={select} t={t} renderSlot={renderSlot} />
     </SessionProvider>)
     runtime.renderRoot()
@@ -149,7 +153,8 @@ describe('ModelSelect label slot', () => {
   it('does not decorate loading or missing selections with a stale provider', () => {
     const directory = createSnapshotStore(state({ groups: [], status: 'loading' }))
     const renderSlot = vi.fn(() => null)
-    render(<ModelSelect {...responsiveHooks()} locked={false} available directory={directory} load={vi.fn()}
+    render(<ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()}
+      locked={false} available directory={directory} load={vi.fn()}
       resolveText={resolveText} select={vi.fn()} t={t} renderSlot={renderSlot} />)
     expect(renderSlot).not.toHaveBeenCalled()
     expect(document.querySelector('[data-provider-id]')).toBeNull()
@@ -175,7 +180,8 @@ describe('ModelSelect catalog badges', () => {
   const chinese: ComponentProps<typeof ModelSelect>['resolveText'] = text => typeof text === 'string' ? text : text.zh ?? text.en
 
   it('places the badge before the trigger name and after names in the menus', () => {
-    render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available directory={createSnapshotStore(badged())}
+    render(<ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()} renderSlot={renderLabel}
+      locked={false} available directory={createSnapshotStore(badged())}
       load={vi.fn()} resolveText={chinese} select={vi.fn()} t={t} />)
     const trigger = screen.getByRole('button', { name: '选择模型，当前 DeepSeek-V4.1-Flash' })
     expect(trigger.textContent).toBe('新 DeepSeek-V4.1-Flash')
@@ -196,7 +202,8 @@ describe('ModelSelect catalog badges', () => {
     await runtime.root.declare({
       'conversation.input.model.label': { kind: 'single', scope: 'session', inline: true },
     }, ({ renderSlot, SessionProvider }) => <SessionProvider session={session}>
-      <ModelSelect locked={false} available directory={createSnapshotStore(badged())} load={vi.fn()} resolveText={chinese}
+      <ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()}
+        locked={false} available directory={createSnapshotStore(badged())} load={vi.fn()} resolveText={chinese}
         select={vi.fn()} t={t} renderSlot={renderSlot} {...responsiveHooks()} />
     </SessionProvider>)
     runtime.renderRoot()
@@ -222,6 +229,8 @@ describe('ModelSelect reasoning effort', () => {
       available
       directory={directory}
       load={vi.fn()} resolveText={resolveText}
+      effortFor={defaultEffortFor}
+      rememberEffort={vi.fn()}
       select={select}
       t={t}
     />)
@@ -265,6 +274,8 @@ describe('ModelSelect reasoning effort', () => {
       available
       directory={directory}
       load={vi.fn()} resolveText={resolveText}
+      effortFor={defaultEffortFor}
+      rememberEffort={vi.fn()}
       select={vi.fn().mockResolvedValue({ ok: true, value: undefined })}
       t={t}
     />)
@@ -287,6 +298,8 @@ describe('ModelSelect reasoning effort', () => {
       available
       directory={directory}
       load={vi.fn()} resolveText={resolveText}
+      effortFor={defaultEffortFor}
+      rememberEffort={vi.fn()}
       select={select}
       t={t}
     />)
@@ -307,7 +320,8 @@ describe('ModelSelect reasoning effort', () => {
 
   it.each(['model', 'provider'])('hides the saved id and effort when the selected %s disappears', (removed) => {
     const directory = createSnapshotStore(state({ retainedEffort: 'High' }))
-    render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available directory={directory} load={vi.fn()}
+    render(<ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()} renderSlot={renderLabel}
+      locked={false} available directory={directory} load={vi.fn()}
       resolveText={resolveText} select={vi.fn()} t={t} />)
     expect(screen.getByRole('button', { name: /选择模型，当前/ }).textContent).toContain('DeepSeek-V4-Flash')
     act(() => { directory.update((snapshot) => {
@@ -335,6 +349,8 @@ describe('ModelSelect reasoning effort', () => {
       available
       directory={directory}
       load={vi.fn()} resolveText={resolveText}
+      effortFor={defaultEffortFor}
+      rememberEffort={vi.fn()}
       select={vi.fn().mockResolvedValue({ ok: true, value: undefined })}
       t={t}
     />)
@@ -371,6 +387,8 @@ describe('ModelSelect reasoning effort', () => {
       available
       directory={directory}
       load={vi.fn()} resolveText={resolveText}
+      effortFor={defaultEffortFor}
+      rememberEffort={vi.fn()}
       select={select}
       t={t}
     />)
@@ -413,7 +431,8 @@ describe('ModelSelect reasoning effort', () => {
         }
       })
     })
-    render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available directory={directory} load={vi.fn()}
+    render(<ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()} renderSlot={renderLabel}
+      locked={false} available directory={directory} load={vi.fn()}
       resolveText={resolveText} select={select} t={t} />)
     const spinners = () => document.querySelectorAll('[data-state="ongoing"]')
 
@@ -443,7 +462,8 @@ describe('ModelSelect reasoning effort', () => {
       directory.set(state({ status: 'selecting', pending: selection }))
       return new Promise<undefined>(() => {})
     })
-    render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available directory={directory} load={vi.fn()}
+    render(<ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()} renderSlot={renderLabel}
+      locked={false} available directory={directory} load={vi.fn()}
       resolveText={resolveText} select={select} t={t} />)
 
     fireEvent.click(screen.getByRole('button', { name: /选择模型|当前/ }))
@@ -457,11 +477,14 @@ describe('ModelSelect reasoning effort', () => {
   it('anchors the body portal with CSS and closes only on truly-outside mousedown', () => {
     const measure = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
     onTestFinished(() => { measure.mockRestore() })
-    const { container } = render(<ModelSelect {...responsiveHooks({ portal: Portal })} renderSlot={renderLabel}
+    const { container } = render(<ModelSelect {...responsiveHooks({ portal: Portal })}
+      renderSlot={renderLabel}
       locked={false}
       available
       directory={createSnapshotStore(state())}
       load={vi.fn()} resolveText={resolveText}
+      effortFor={defaultEffortFor}
+      rememberEffort={vi.fn()}
       select={vi.fn().mockResolvedValue({ ok: true, value: undefined })}
       t={t}
     />)
@@ -487,6 +510,96 @@ describe('ModelSelect reasoning effort', () => {
     expect(screen.queryByRole('menu')).toBeNull()
   })
 
+  it('submits the remembered effort when switching to a model, without re-picking a level', async () => {
+    const groups = [{
+      id: 'deepseek-official',
+      name: 'DeepSeek',
+      models: [
+        { id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash', reasoning },
+        { id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro', reasoning },
+      ],
+    }]
+    const directory = createSnapshotStore<ModelDirectoryState>(state({ groups }))
+    const select = vi.fn(async (selection: ModelSelection) => {
+      directory.set(state({ groups, current: selection }))
+      return { ok: true as const, value: undefined }
+    })
+    render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} resolveText={resolveText}
+      locked={false}
+      available
+      directory={directory}
+      load={vi.fn()}
+      // Pro was last run at max; Flash carries no memory.
+      effortFor={(_provider, model) => model.id === 'deepseek-v4-pro' ? 'max' : undefined}
+      rememberEffort={vi.fn()}
+      select={select}
+      t={t}
+    />)
+
+    fireEvent.click(screen.getByRole('button', { name: /当前/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /模型/ }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /DeepSeek-V4-Pro/ }))
+
+    await waitFor(() => {
+      expect(select).toHaveBeenCalledWith({
+        provider: 'deepseek-official',
+        model: 'deepseek-v4-pro',
+        reasoningEffort: 'max',
+      })
+    })
+  })
+
+  it('records an accepted effort against the exact route and leaves a rejected one unremembered', async () => {
+    const directory = createSnapshotStore<ModelDirectoryState>(state())
+    const rememberEffort = vi.fn()
+    const select = vi.fn(async (selection: ModelSelection) => {
+      directory.set(state({ current: selection }))
+      return { ok: true as const, value: undefined }
+    })
+    const { rerender } = render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} resolveText={resolveText}
+      locked={false}
+      available
+      directory={directory}
+      load={vi.fn()}
+      effortFor={defaultEffortFor}
+      rememberEffort={rememberEffort}
+      select={select}
+      t={t}
+    />)
+
+    fireEvent.click(screen.getByRole('button', { name: /当前/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /推理等级/ }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Max/ }))
+    await waitFor(() => {
+      expect(rememberEffort).toHaveBeenCalledWith('deepseek-official', 'deepseek-v4-flash', 'max')
+    })
+
+    // A Host that refuses the level must not leave a memory that would
+    // preselect the same failing selection on the next switch.
+    rememberEffort.mockClear()
+    directory.set(state())
+    rerender(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} resolveText={resolveText}
+      locked={false}
+      available
+      directory={directory}
+      load={vi.fn()}
+      effortFor={defaultEffortFor}
+      rememberEffort={rememberEffort}
+      select={vi.fn().mockResolvedValue({
+        ok: false,
+        error: new RemoteError('session/model-unavailable', 'effort rejected', {
+          provider: 'deepseek-official', model: 'deepseek-v4-flash',
+        }),
+      })}
+      t={t}
+    />)
+    fireEvent.click(screen.getByRole('button', { name: /当前/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /推理等级/ }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Off/ }))
+    await waitFor(() => { expect(screen.queryByRole('menuitemradio', { name: /Off/ })).toBeTruthy() })
+    expect(rememberEffort).not.toHaveBeenCalled()
+  })
+
   it('renders no Agent-bound control for an addressed subagent session', () => {
     const load = vi.fn()
     render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel}
@@ -494,6 +607,8 @@ describe('ModelSelect reasoning effort', () => {
       available={false}
       directory={createSnapshotStore(state())}
       load={load} resolveText={resolveText}
+      effortFor={defaultEffortFor}
+      rememberEffort={vi.fn()}
       select={vi.fn().mockResolvedValue(undefined)}
       t={t}
     />)
@@ -511,6 +626,8 @@ describe('ModelSelect keyboard walk', () => {
       available
       directory={createSnapshotStore(state())}
       load={vi.fn()} resolveText={resolveText}
+      effortFor={defaultEffortFor}
+      rememberEffort={vi.fn()}
       select={select}
       t={t}
     />)
@@ -522,7 +639,9 @@ describe('ModelSelect keyboard walk', () => {
     'retains menu keyboard focus on a mobile device with %i models without automatically focusing search',
     async (modelCount) => {
       const select = vi.fn()
-      render(<ModelSelect {...responsiveHooks({ mobile: true })} renderSlot={renderLabel} locked={false} available
+      render(<ModelSelect {...responsiveHooks({ mobile: true })} effortFor={defaultEffortFor} rememberEffort={vi.fn()}
+        renderSlot={renderLabel}
+        locked={false} available
         directory={createSnapshotStore(state({ groups: modelGroups(modelCount) }))}
         load={vi.fn()} resolveText={resolveText} select={select} t={t}
       />)
@@ -583,7 +702,8 @@ describe('ModelSelect keyboard walk', () => {
   })
 
   it('keeps focus and the card open when non-focusable model pane content is pressed', () => {
-    render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available
+    render(<ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()} renderSlot={renderLabel}
+      locked={false} available
       directory={createSnapshotStore(state({ groups: modelGroups(5) }))}
       load={vi.fn()} resolveText={resolveText} select={vi.fn()} t={t}
     />)
@@ -609,7 +729,9 @@ describe('ModelSelect keyboard walk', () => {
     // jsdom implements no scrolling; the page's elements need the same stub as this window's.
     Object.defineProperty(page.defaultView!.Element.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView })
     const select = vi.fn().mockResolvedValue({ ok: true, value: undefined })
-    render(<ModelSelect {...responsiveHooks({ portal: createDocumentPortal(page) })} renderSlot={renderLabel} locked={false} available
+    render(<ModelSelect {...responsiveHooks({ portal: createDocumentPortal(page) })} effortFor={defaultEffortFor} rememberEffort={vi.fn()}
+      renderSlot={renderLabel}
+      locked={false} available
       directory={createSnapshotStore(state({ groups: modelGroups(5) }))}
       load={vi.fn()} resolveText={resolveText} select={select} t={t}
     />, { container: page.body.appendChild(page.createElement('div')) })
@@ -676,6 +798,8 @@ describe('ModelSelect keyboard walk', () => {
       available
       directory={createSnapshotStore(state())}
       load={vi.fn()} resolveText={resolveText}
+      effortFor={defaultEffortFor}
+      rememberEffort={vi.fn()}
       select={vi.fn().mockResolvedValue({ ok: true, value: undefined })}
       t={t}
     />)
@@ -722,6 +846,8 @@ describe('ModelSelect keyboard walk', () => {
       available
       directory={directory}
       load={load} resolveText={resolveText}
+      effortFor={defaultEffortFor}
+      rememberEffort={vi.fn()}
       select={vi.fn().mockResolvedValue({ ok: true, value: undefined })}
       t={t}
     />)
@@ -781,6 +907,8 @@ describe('ModelSelect keyboard walk', () => {
       available
       directory={createSnapshotStore(state({ current: { provider: 'gone', model: 'gone' } }))}
       load={vi.fn()} resolveText={resolveText}
+      effortFor={defaultEffortFor}
+      rememberEffort={vi.fn()}
       select={vi.fn().mockResolvedValue({ ok: true, value: undefined })}
       t={t}
     />)
@@ -796,7 +924,8 @@ describe('ModelSelect catalog size', () => {
   it.each([0, 1, 4, 5])('shows search only above four models (%i models)', (count) => {
     const groups = modelGroups(count)
     const current = { provider: 'deepseek-official', model: count > 1 ? 'model-2' : 'deepseek-v4-flash' }
-    render(<ModelSelect renderSlot={renderLabel} locked={false} available directory={createSnapshotStore(state({ groups, current }))}
+    render(<ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()} renderSlot={renderLabel}
+      locked={false} available directory={createSnapshotStore(state({ groups, current }))}
       load={vi.fn()} resolveText={resolveText} select={vi.fn()} t={t} {...responsiveHooks()} />)
     const trigger = screen.getByRole('button', { name: /选择模型/ })
     fireEvent.click(trigger)
@@ -818,7 +947,8 @@ describe('ModelSelect catalog size', () => {
   })
 
   it.each([0, 1, 4, 5])('opens an unselected %i-model catalog on search or its first row', (count) => {
-    render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available
+    render(<ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()} renderSlot={renderLabel}
+      locked={false} available
       directory={createSnapshotStore(state({ groups: modelGroups(count), current: null }))}
       load={vi.fn()} resolveText={resolveText} select={vi.fn()} t={t} />)
     const trigger = screen.getByRole('button', { name: '请选择模型' })
@@ -833,7 +963,8 @@ describe('ModelSelect catalog size', () => {
   it.each([true, false])('clears search and restores focus across 5 → 4 → 5 models (checked: %s)', (checked) => {
     const current = { provider: 'deepseek-official', model: checked ? 'model-3' : 'removed' }
     const directory = createSnapshotStore(state({ groups: modelGroups(5), current }))
-    render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available directory={directory} load={vi.fn()}
+    render(<ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()} renderSlot={renderLabel}
+      locked={false} available directory={directory} load={vi.fn()}
       resolveText={resolveText} select={vi.fn()} t={t} />)
     fireEvent.click(screen.getByRole('button', { name: /选择模型/ }))
     if (checked) fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
@@ -861,7 +992,8 @@ describe('ModelSelect catalog size', () => {
 
   it('moves actual row focus with arrows, leaves Enter native, and selects with Tab in a small catalog', async () => {
     const select = vi.fn().mockResolvedValue({ ok: true, value: undefined })
-    render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available
+    render(<ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()} renderSlot={renderLabel}
+      locked={false} available
       directory={createSnapshotStore(state({ groups: modelGroups(4), current: { provider: 'deepseek-official', model: 'model-2' } }))}
       load={vi.fn()} resolveText={resolveText} select={select} t={t} />)
     const trigger = screen.getByRole('button', { name: /选择模型/ })
@@ -893,7 +1025,8 @@ describe('ModelSelect catalog size', () => {
 
   it('keeps Tab selection available after hovering a small-catalog row', async () => {
     const select = vi.fn().mockResolvedValue({ ok: true, value: undefined })
-    render(<ModelSelect renderSlot={renderLabel} locked={false} available directory={createSnapshotStore(state({ groups: modelGroups(4) }))}
+    render(<ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()} renderSlot={renderLabel}
+      locked={false} available directory={createSnapshotStore(state({ groups: modelGroups(4) }))}
       load={vi.fn()} resolveText={resolveText} select={select} t={t} {...responsiveHooks()} />)
     fireEvent.click(screen.getByRole('button', { name: /选择模型/ }))
     fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
@@ -908,7 +1041,8 @@ describe('ModelSelect catalog size', () => {
 
   it.each(['Escape', 'Tab'])('leaves a small model pane with %s and returns to its root cell', (key) => {
     const select = vi.fn()
-    render(<ModelSelect renderSlot={renderLabel} locked={false} available directory={createSnapshotStore(state({ groups: modelGroups(4) }))}
+    render(<ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()} renderSlot={renderLabel}
+      locked={false} available directory={createSnapshotStore(state({ groups: modelGroups(4) }))}
       load={vi.fn()} resolveText={resolveText} select={select} t={t} {...responsiveHooks()} />)
     fireEvent.click(screen.getByRole('button', { name: /选择模型/ }))
     fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
@@ -924,7 +1058,8 @@ describe('ModelSelect catalog size', () => {
 
 describe('ModelSelect search', () => {
   it('clears search when reopening an unselected large catalog', () => {
-    render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available
+    render(<ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()} renderSlot={renderLabel}
+      locked={false} available
       directory={createSnapshotStore(state({ groups: modelGroups(5), current: null }))}
       load={vi.fn()} resolveText={resolveText} select={vi.fn()} t={t} />)
     const trigger = screen.getByRole('button', { name: '请选择模型' })
@@ -944,7 +1079,8 @@ describe('ModelSelect search', () => {
     const directory = createSnapshotStore(state({ groups: [
       ...state().groups, { id: 'empty', name: 'Empty Provider', models: [] },
     ] }))
-    render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available directory={directory} load={vi.fn()}
+    render(<ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()} renderSlot={renderLabel}
+      locked={false} available directory={directory} load={vi.fn()}
       resolveText={resolveText} select={vi.fn()} t={t} />)
     fireEvent.click(screen.getByRole('button', { name: /选择模型/ }))
     fireEvent.click(screen.getByRole('menuitem', { name: /模型/ }))
@@ -958,7 +1094,8 @@ describe('ModelSelect search', () => {
     const select = vi.fn()
     render(<>
       <button type="button">Outside</button>
-      <ModelSelect renderSlot={renderLabel} locked={false} available directory={createSnapshotStore(state({ groups: modelGroups(5) }))}
+      <ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()} renderSlot={renderLabel}
+        locked={false} available directory={createSnapshotStore(state({ groups: modelGroups(5) }))}
         load={vi.fn()} resolveText={resolveText} select={select} t={t} {...responsiveHooks()} />
     </>)
     const trigger = screen.getByRole('button', { name: /选择模型/ })
@@ -985,7 +1122,8 @@ describe('ModelSelect search', () => {
         ] },
       ],
     }))
-    render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available directory={directory} load={vi.fn()}
+    render(<ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()} renderSlot={renderLabel}
+      locked={false} available directory={directory} load={vi.fn()}
       resolveText={resolveText} select={select} t={t} />)
     fireEvent.click(screen.getByRole('button', { name: /选择模型/ }))
     fireEvent.click(screen.getByRole('menuitem', { name: /模型/ }))
@@ -1038,7 +1176,8 @@ describe('ModelSelect search', () => {
       { id: 'other', name: 'Other', models: [{ id: 'gemini', name: 'Gemini Flash' }] },
     ] }))
     const select = vi.fn().mockResolvedValue({ ok: true, value: undefined })
-    render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available directory={directory} load={vi.fn()}
+    render(<ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()} renderSlot={renderLabel}
+      locked={false} available directory={directory} load={vi.fn()}
       resolveText={resolveText} select={select} t={t} />)
     const trigger = screen.getByRole('button', { name: /选择模型/ })
     fireEvent.click(trigger)
@@ -1085,7 +1224,8 @@ describe('ModelSelect search', () => {
 
 it('hides the inherited effort until a listed model is selected', async () => {
   const directory = createSnapshotStore<ModelDirectoryState>(state({ current: null, routable: false, retainedEffort: 'High' }))
-  render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available directory={directory} load={vi.fn()}
+  render(<ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()} renderSlot={renderLabel}
+    locked={false} available directory={directory} load={vi.fn()}
     resolveText={resolveText} select={vi.fn()} t={t} />)
   const trigger = screen.getByRole('button', { name: '请选择模型' })
   expect(trigger.hasAttribute('disabled')).toBe(false)
@@ -1110,7 +1250,8 @@ it('places account and official models before third-party models', async () => {
     id, name: id, models: [1, 2].map(index => ({ id: `${id}-${index}`, name: `${id}-${index}` })),
   }))
   const directory = createSnapshotStore<ModelDirectoryState>(state({ current: null, groups }))
-  render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available directory={directory} load={vi.fn()}
+  render(<ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()} renderSlot={renderLabel}
+    locked={false} available directory={directory} load={vi.fn()}
     resolveText={resolveText} select={vi.fn()} t={t} />)
   fireEvent.click(screen.getByRole('button', { name: '请选择模型' }))
   const names = screen.getAllByRole('menuitemradio').map(row => row.textContent)
@@ -1127,7 +1268,8 @@ it.each([en, zh])('localizes the account group while preserving external names',
     id, name: id === 'deepseek-account' ? 'DeepSeek Account' : 'My Gateway',
     models: [{ id: 'model', name: 'Model' }],
   }))
-  render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available
+  render(<ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()} renderSlot={renderLabel}
+    locked={false} available
     directory={createSnapshotStore(state({ current: null, groups }))}
     load={vi.fn()} resolveText={resolveText} select={vi.fn()} t={key => key in copy ? copy[key as keyof typeof copy] : key} />)
   fireEvent.click(screen.getByRole('button', { name: copy['trigger.selectAria'] }))
@@ -1141,7 +1283,8 @@ it('restores the account model name after login without changing the saved route
   ] }]
   const selected = { provider: 'deepseek-account', model: 'deepseek-flash', reasoningEffort: 'high' }
   const directory = createSnapshotStore(state({ current: selected, groups, retainedEffort: 'High' }))
-  render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available directory={directory} load={vi.fn()}
+  render(<ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()} renderSlot={renderLabel}
+    locked={false} available directory={directory} load={vi.fn()}
     resolveText={resolveText} select={vi.fn()} t={t} />)
   expect(screen.getByRole('button', { name: /选择模型，当前/ }).textContent).toBe('DeepSeek FlashHigh')
   act(() => { directory.update((snapshot) => { snapshot.groups = []; snapshot.routable = false }) })
@@ -1154,7 +1297,8 @@ it('restores the account model name after login without changing the saved route
 
 it('dismisses contributed options with focus on the trigger before opening another overlay', () => {
   const renderSlot = vi.fn((_name: string, _owner: object) => null)
-  render(<ModelSelect {...responsiveHooks()} locked={false} available directory={createSnapshotStore(state())}
+  render(<ModelSelect {...responsiveHooks()} effortFor={defaultEffortFor} rememberEffort={vi.fn()}
+    locked={false} available directory={createSnapshotStore(state())}
     load={vi.fn()} resolveText={resolveText} select={vi.fn()} t={t} renderSlot={renderSlot} />)
   const trigger = screen.getByRole('button', { name: /^选择模型/ })
   fireEvent.click(trigger)

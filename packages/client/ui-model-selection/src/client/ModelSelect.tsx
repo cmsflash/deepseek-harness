@@ -74,7 +74,7 @@ interface EffortChoice {
  * @returns the trigger and, while open, the two-level menu.
  */
 export function ModelSelect(
-  { locked, available, directory, load, select, resolveText, t, renderSlot, useMobile, useDocumentPortal }:
+  { locked, available, directory, load, effortFor, rememberEffort, select, resolveText, t, renderSlot, useMobile, useDocumentPortal }:
   ModelSelectInjected & Pick<PropsRuntime<'conversation.input.model'>, 'locked' | 'useMobile' | 'useDocumentPortal'> & PropsLocale<'model'>
     & Omit<PropsRenderSlots<'conversation.input.model.label' | 'conversation.input.model.options' | 'conversation.input.model.pane'>, 'SessionProvider'>,
 ) {
@@ -116,17 +116,18 @@ export function ModelSelect(
     },
   })), [state.groups, accountProviderName])
   const choices = useMemo(() => groups.flatMap(group =>
-    group.models.map(model => ({
-      group,
-      model,
-      selection: {
-        provider: group.id,
-        model: model.id,
-        ...model.reasoning?.defaultEffort === undefined
-          ? {}
-          : { reasoningEffort: model.reasoning.defaultEffort },
-      } satisfies ModelSelection,
-    }))), [groups])
+    group.models.map((model) => {
+      const remembered = effortFor(group.id, model)
+      return {
+        group,
+        model,
+        selection: {
+          provider: group.id,
+          model: model.id,
+          ...remembered === undefined ? {} : { reasoningEffort: remembered },
+        } satisfies ModelSelection,
+      }
+    })), [groups, effortFor])
   const showSearch = choices.length > 4
   const groupIndexes = useMemo(() => groups.map(group => ({
     group, index: new TextSearchIndex(group.models, model => ({ fuzzy: [model.name, model.id], substring: [model.description] })),
@@ -410,20 +411,27 @@ export function ModelSelect(
     })
   }
 
-  const submit = (selection: ModelSelection): void => {
+  const submit = (selection: ModelSelection, remember = false): void => {
     lastActionRef.current = 'select'
     // Disabled option rows cannot retain focus while a selection is pending.
     setSelectionFocus(true)
     triggerRef.current?.focus()
-    void select(selection).then(settleSelection)
+    void select(selection).then((accepted) => {
+      // Only a level the Host served is worth remembering: a rejected effort
+      // would preselect a selection that fails again on the next switch.
+      if (remember && accepted?.ok) rememberEffort(selection.provider, selection.model, selection.reasoningEffort)
+      settleSelection(accepted)
+    })
   }
 
-  const choose = (selection: ModelSelection): void => {
-    if (state.current?.provider === selection.provider && state.current.model === selection.model) {
+  const choose = (route: Pick<ModelSelection, 'provider' | 'model'>): void => {
+    if (state.current?.provider === route.provider && state.current.model === route.model) {
       closeAfterSelection()
       return
     }
-    submit(selection)
+    const choice = choices.find(candidate =>
+      candidate.selection.provider === route.provider && candidate.selection.model === route.model)
+    submit(choice?.selection ?? route)
   }
 
   const chooseEffort = (effort: string | undefined): void => {
@@ -437,7 +445,7 @@ export function ModelSelect(
       model: state.current.model,
       ...effort === undefined ? {} : { reasoningEffort: effort },
     }
-    submit(selection)
+    submit(selection, true)
   }
 
   const waiting = currentChoice === undefined && state.status === 'loading'

@@ -20,9 +20,14 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+// Type-only: the ctx.configForms Context merge. Cross-plugin collaboration
+// goes through the service, never a value import (client bundle purity gate).
+import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { IconDataOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { MODEL_EFFORT_SETTINGS_NAMESPACE, type ModelEffortSettings } from '../effort-settings.ts'
 import { modelSelectable, type ModelDirectoryState } from './directory.ts'
+import { EffortMemory } from './effort-memory.ts'
 import { ModelDirectoryResolver } from './service.ts'
 import type { ModelSelectInjected } from './slots.ts'
 import { ModelSelect } from './ModelSelect.tsx'
@@ -79,16 +84,22 @@ function optionsOf(directory: ModelDirectoryState, t: TranslateNS<'model'>): Sel
  * groups (the same data the rows were built from — ids stay opaque).
  * @param state - the session's directory snapshot.
  * @param id - the picked row id.
+ * @param memory - remembered per-model efforts.
  * @returns the row's model selection, or undefined for failure rows / stale ids.
  */
-function selectionOf(state: ModelDirectoryState, id: string): ModelSelection | undefined {
+function selectionOf(
+  state: ModelDirectoryState, id: string, memory: EffortMemory,
+): ModelSelection | undefined {
   for (const group of state.groups) {
     for (const model of group.models) {
       if (rowId(group.id, model.id) !== id) continue
       const sameRoute = state.current?.provider === group.id && state.current.model === model.id
-      const reasoningEffort = sameRoute
-        ? state.current?.reasoningEffort ?? model.reasoning?.defaultEffort
-        : model.reasoning?.defaultEffort
+      const remembered = memory.effortFor(group.id, model)
+      // Re-picking the live route keeps the session's own effort, which the
+      // user may have set here without it being the remembered one yet.
+      const reasoningEffort = sameRoute && state.current?.reasoningEffort !== undefined
+        ? state.current.reasoningEffort
+        : remembered === undefined ? model.reasoning?.defaultEffort : remembered ?? undefined
       return {
         provider: group.id,
         model: model.id,
@@ -103,10 +114,13 @@ function selectionOf(state: ModelDirectoryState, id: string): ModelSelection | u
 const NS = 'model'
 
 /**
- * Required services: the contribution registry, the seat's slot registry, locale, the service's own faces, and the
- * `uiResponsive` owner of the seat's `useMobile` prop.
+ * Required services: the contribution registry, the seat's slot registry, locale, the service's own faces, the
+ * `uiResponsive` owner of the seat's `useMobile` prop, and settings.
  */
-export const inject = ['commandUi', 'locale', 'sessions', 'slots', 'remote', 'remote.session', 'remote.subagents', 'uiResponsive']
+export const inject = [
+  'commandUi', 'configForms', 'locale', 'sessions', 'slots',
+  'remote', 'remote.session', 'remote.subagents', 'uiResponsive',
+]
 
 /**
  * Client plugin body: mount ModelDirectoryResolver, register the `model` dictionaries,
@@ -122,6 +136,10 @@ export function apply(ctx: ClientContext): void {
   const t = ctx.locale.bind(NS)
 
   ctx.plugin(ModelDirectoryResolver)
+
+  // Both entries share the one memory, so a switch made in either preselects
+  // in the other.
+  const memory = new EffortMemory(ctx.configForms.get<ModelEffortSettings>(MODEL_EFFORT_SETTINGS_NAMESPACE))
 
   // Entry 1: the /model popupSelect over the shared directory.
   ctx.inject(['commandUi', 'modelDirectories'], (scope: ClientContext) => {
@@ -153,7 +171,7 @@ export function apply(ctx: ClientContext): void {
             throw new Error('model selection is unavailable for addressed subagent sessions')
           }
           const directory = models.directoryFor(session.sessionId)
-          const selection = selectionOf(directory.store.getSnapshot(), option.id)
+          const selection = selectionOf(directory.store.getSnapshot(), option.id, memory)
           if (selection === undefined) {
             throw new Error('this provider\'s catalog failed to load — pick a model from a loaded group')
           }
@@ -189,6 +207,10 @@ export function apply(ctx: ClientContext): void {
             if (available) directory.load().catch(() => { /* surfaced on the store */ })
           },
           resolveText: text => ctx.locale.resolveText(text),
+          effortFor: (provider, model) => memory.effortFor(provider, model) ?? undefined,
+          rememberEffort: (provider, model, effort) => {
+            void memory.remember(provider, model, effort)
+          },
           select: (selection: ModelSelection) => available
             ? directory.select(selection)
             : Promise.resolve(undefined),

@@ -45,6 +45,8 @@ Both entries group models by provider, with DeepSeek Account first and DeepSeek 
 
 The composer replaces the model and effort text with the Models icon when the expanded controls cannot share one line, and restores the text when space permits. The full selection remains available in the trigger's accessible name, tooltip, and menu.
 
+Selecting an effort records it for that exact `provider/model` route in the `ui-model-selection` entry's volatile `rememberedEfforts` Config, which persists through the active profile's patch, so switching to a model in the composer submits the level last run on it, and a route with no remembered level submits no effort, leaving the adapter default to each request (`/model` rows submit the declared default instead); both entries read and write the one memory, and it outlives the session, the browser, and the Host process. The memory is advisory: a remembered level the adapter no longer advertises counts as no memory, only a level the Host accepted is recorded, a refused configuration write never fails the model switch that already landed, and `null` records an explicit provider-default choice that an absent key does not. The node half declares the field and opts out of a generated Settings page; without a settings provider the adapters' defaults stand and nothing is remembered.
+
 ### Model label extensions
 
 `conversation.input.model.label` is a session-scoped, inline `single` slot for the composer trigger (`placement: 'trigger'`), the root menu's current value (`'menu'`), and each model option (`'option'`). Its owner props provide `provider: { id, name }`, the exact catalog `model`, `placement`, and `selected`. Provider names are localized display names; match channels by `provider.id`, and identify a model by the provider/model ID pair. Connection URLs and credentials are not passed to the slot.
@@ -114,6 +116,7 @@ These limits define the current model surface. They are current package constrai
 - **Directory names are presentation-only** — selection and persistence use provider/model/effort ids; a provider whose catalog or exact-model metadata lookup fails lists as an unselectable failure row until reload.
 - **No arbitrary effort input** — the composer offers only the exact model's adapter-advertised levels; an adapter without reasoning metadata leaves the Effort row absent.
 - **Badges label the composer seat only** — `/model` popup rows, the trigger's accessible name, and its tooltip keep the plain catalog name.
+- **Remembered efforts are not user-editable** — the field carries no settings row, so correcting one means selecting the level again or editing the profile patch; a deployment without a settings provider keeps the adapter defaults and silently remembers nothing.
 
 <a id="dev-note"></a>
 ### Dev Note
