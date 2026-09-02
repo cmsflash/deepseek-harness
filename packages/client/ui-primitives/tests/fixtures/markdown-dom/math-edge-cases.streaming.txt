@@ -3,20 +3,21 @@
     #text "Trusted commands stay off: $\\href{javascript:alert(1)}{unsafe}$."
   <p>
     #text "Unbalanced errors render the error arm: $\\frac{$"
-  <div class="_tableScroll_a633fb _tableFill_a633fb">
-    <table>
-      <thead>
-        <tr>
-          <th>
-            #text "Symbol"
-          <th>
-            #text "Value"
-      <tbody>
-        <tr>
-          <td>
-            #text "$\\theta$"
-          <td>
-            #text "(\\frac{1}{5})"
+  <div class="_tableBlock_a633fb">
+    <div class="_tableScroll_a633fb _tableFill_a633fb">
+      <table>
+        <thead>
+          <tr>
+            <th>
+              #text "Symbol"
+            <th>
+              #text "Value"
+        <tbody>
+          <tr>
+            <td>
+              #text "$\\theta$"
+            <td>
+              #text "(\\frac{1}{5})"
   <div class="_block_3f7d3d md-code-block">
     <div class="_bannerWrap_3f7d3d">
       <div class="_banner_3f7d3d" data-code-block-banner="true">

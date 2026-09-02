@@ -303,7 +303,7 @@ describe('web e2e: macOS window drag coverage', () => {
       const scrollport = page.locator('[data-conversation-scroll]').first()
       const header = await rectOf(page, '[data-slot="conversation.header"] > header')
       const controls = [
-        ['wide table', page.locator('.md-table-wide[tabindex="0"]')],
+        ['wide table', page.locator('.md-table-wide > [tabindex="0"]')],
         ['code block', page.locator('.md-code-block pre[tabindex="0"]')],
         ['reference link', page.getByRole('link', { name: 'Scroll reference', exact: true })],
         ['code action', page.locator('.md-code-block button').first()],

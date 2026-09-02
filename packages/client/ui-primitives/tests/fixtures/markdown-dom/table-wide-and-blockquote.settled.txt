@@ -1,39 +1,17 @@
 <div class="_markdown_a633fb">
-  <div class="_tableScroll_a633fb md-table-wide" tabindex="0">
-    <table>
-      <thead>
-        <tr>
-          <th>
-            #text "C1"
-          <th>
-            #text "C2"
-          <th>
-            #text "C3"
-          <th>
-            #text "C4"
-      <tbody>
-        <tr>
-          <td>
-            #text "a"
-          <td>
-            #text "b"
-          <td>
-            #text "c"
-          <td>
-            #text "d"
-  <blockquote>
-    <div class="_tableScroll_a633fb _tableFill_a633fb">
+  <div class="_tableBlock_a633fb md-table-wide">
+    <div class="_tableScroll_a633fb _tableScrollWide_a633fb" tabindex="0">
       <table>
         <thead>
           <tr>
             <th>
-              #text "Q1"
+              #text "C1"
             <th>
-              #text "Q2"
+              #text "C2"
             <th>
-              #text "Q3"
+              #text "C3"
             <th>
-              #text "Q4"
+              #text "C4"
         <tbody>
           <tr>
             <td>
@@ -44,3 +22,33 @@
               #text "c"
             <td>
               #text "d"
+    <button aria-label="复制" class="_tableCopyButton_a633fb" data-state="idle" title="复制" type="button">
+      <svg aria-hidden="true" data-icon="dsw-icon-copy-outline-regular" height="14" width="14">
+        <use href="#dsw-icon-copy-outline-regular">
+  <blockquote>
+    <div class="_tableBlock_a633fb">
+      <div class="_tableScroll_a633fb _tableFill_a633fb">
+        <table>
+          <thead>
+            <tr>
+              <th>
+                #text "Q1"
+              <th>
+                #text "Q2"
+              <th>
+                #text "Q3"
+              <th>
+                #text "Q4"
+          <tbody>
+            <tr>
+              <td>
+                #text "a"
+              <td>
+                #text "b"
+              <td>
+                #text "c"
+              <td>
+                #text "d"
+      <button aria-label="复制" class="_tableCopyButton_a633fb" data-state="idle" title="复制" type="button">
+        <svg aria-hidden="true" data-icon="dsw-icon-copy-outline-regular" height="14" width="14">
+          <use href="#dsw-icon-copy-outline-regular">

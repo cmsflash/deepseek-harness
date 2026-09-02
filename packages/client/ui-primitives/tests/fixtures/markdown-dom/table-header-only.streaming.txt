@@ -1,11 +1,12 @@
 <div class="_markdown_a633fb">
-  <div class="_tableScroll_a633fb _tableFill_a633fb">
-    <table>
-      <thead>
-        <tr>
-          <th>
-            #text "a"
-          <th>
-            #text "b"
+  <div class="_tableBlock_a633fb">
+    <div class="_tableScroll_a633fb _tableFill_a633fb">
+      <table>
+        <thead>
+          <tr>
+            <th>
+              #text "a"
+            <th>
+              #text "b"
   <p>
     #text "after"

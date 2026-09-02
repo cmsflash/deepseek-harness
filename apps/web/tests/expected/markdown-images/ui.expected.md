@@ -65,6 +65,7 @@
         - row "Settings Changed":
           - cell "Settings"
           - cell "Changed"
+    - button "Copy"
 - paragraph: Quote lead paragraph.
 - blockquote:
   - heading "Quoted comparison" [level=3]
