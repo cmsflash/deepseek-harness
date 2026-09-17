@@ -15,10 +15,16 @@ function setup(): { ctx: Context; connection: HostConnectionService; authenticat
 }
 const request = { headers: { host: 'localhost' } }
 
-it('requires a WebServer for a physical RPC channel', () => {
+it('keeps a physical RPC channel pending until a Web carrier attaches', () => {
   const { connection } = setup()
-  expect(() => connection.rpc.handle('/custom', async () => ({ ok: true, value: null })))
-    .toThrow('RPC channels require a WebServer')
+  connection.rpc.handle('/custom', async () => ({ ok: true, value: null }))
+  const mounted: string[] = []
+  const detach = connection.attachCarrier({
+    register(route) { mounted.push(route.path); return () => { mounted.splice(mounted.indexOf(route.path), 1) } },
+  })
+  expect(mounted).toEqual(['/custom'])
+  detach()
+  expect(mounted).toEqual([])
 })
 
 it('checks each request and takes the first live Peer returned by a provider', () => {

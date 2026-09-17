@@ -101,7 +101,10 @@ export const Config: z<Omit<ConnectionConfig, 'recovery'> & { recovery?: Connect
 /**
  * Provides carrier-neutral RPC and Fetch registries. When `webServer` is
  * present, the plugin applies Host/Origin checks and registered authentication
- * to WebServer routes and mounts the `/api` browser transport.
+ * to WebServer routes, mounts the `/api` browser transport, and mounts every
+ * dedicated `rpc.handle` channel on that same server. Registrants therefore
+ * inject only `connection`; a channel registered before or after the carrier
+ * arrives is served for exactly the carrier's lifetime.
  * @param ctx - Host plugin context.
  * @param config - resolved plugin config (schema defaults applied).
  */
@@ -132,6 +135,7 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
         },
       }
       webCtx.effect(() => webCtx.webServer.register(route), 'client-connection: /api route')
+      webCtx.effect(() => connection.attachCarrier(webCtx.webServer), 'client-connection: dedicated channel carrier')
     })
   })
   ctx.inject(['attachments'], (attachmentCtx) => {
