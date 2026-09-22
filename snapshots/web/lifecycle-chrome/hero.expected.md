@@ -6,7 +6,7 @@
   - button "Automation tasks"
   - button "Unpin Automation tasks from sidebar"
   - button "More"
-- text: Workspaces
+- text: Workspaces1
 - button "Search sessions"
 - textbox "Search session names"
 - button "View options"

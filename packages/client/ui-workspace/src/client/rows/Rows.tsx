@@ -152,10 +152,12 @@ interface ProjectRowActions {
 }
 
 /**
- * Project (workspace) header row: folder + title;
+ * Project (workspace) header row: folder + title + visible session count;
  * hover reveals the chevron and, on a real Workspace, the create button;
  * dwelling on a real Workspace shows its hover card. The ungrouped bucket
  * has neither, because it has no backing Workspace to start a Session in.
+ * The count sits immediately after the title and never shrinks, so a long
+ * Workspace name truncates rather than crowding or displacing the number.
  * `containsCurrent` arrives on the node (derivation fact, no renderer scan).
  * Create and drag follow the Workspace access snapshot. Menu providers own
  * their access checks; the ungrouped bucket has no Workspace menu.
@@ -215,6 +217,9 @@ function ProjectRow({
       data-row-key={`workspace:${group.key}`}
       role="treeitem"
       aria-expanded={row.expanded}
+      // Described, not named: the accessible name stays the Workspace name,
+      // so the count never changes what assistive tech and selectors match.
+      aria-description={t(row.sessionCount === 1 ? 'sessions.count.one' : 'sessions.count.other', { n: row.sessionCount })}
       onClick={onToggle}
       {...getTriggerProps(workspaceMenuTarget === undefined
         ? undefined
@@ -238,6 +243,7 @@ function ProjectRow({
       </span>
       <span className={css.projectText}>
         <span className={css.title}>{label}</span>
+        <span className={css.count} aria-hidden>{row.sessionCount}</span>
       </span>
       <span className={css.rowActions}>
         {workspaceMenuTarget !== undefined && (
