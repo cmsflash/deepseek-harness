@@ -25,5 +25,5 @@
 - button "Select model, current DeepSeek-V4-Flash": DeepSeek-V4-Flash
 - button "Send message" [disabled]
 - button "1 turns 1 steps · {{throughput}} tok/s": 1 turns 1 steps{{throughput}} tok/s
-- button "261 tok · Cache hit 0%": 261 tokCache hit 0%
+- button "261 tok · Cache hit 0% · $0.0000": 261 tokCache hit 0%$0.0000
 - button "0% of context used": 0%

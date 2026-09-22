@@ -78,6 +78,11 @@ function tokenTotal(
       + usage.cacheReadTokens + usage.cacheWriteTokens
 }
 
+/** Billed dollars: four decimals below one dollar, two from one dollar on. */
+function formatUsd(usd: number, t: TranslateNS<typeof NS>): string {
+  return t('cost.usd', { amount: usd.toFixed(usd < 1 ? 4 : 2) })
+}
+
 /** Exact whole-second active-turn duration for one catalog row. */
 function activityDuration(
   summary: SessionSummary | undefined,
@@ -277,7 +282,8 @@ function CatalogRows({
         const secondary = [secondaryLabel, mode, activity]
           .filter(value => value !== undefined)
           .join(' · ')
-        const totalTokens = tokenTotal(summary?.projectionValues?.tokenUsage)
+        const usage = summary?.projectionValues?.tokenUsage
+        const totalTokens = tokenTotal(usage)
         const durationMs = activityDuration(
           summary,
           entry.activity,
@@ -292,7 +298,11 @@ function CatalogRows({
             compact: formatDuration(durationMs, t),
             exact: formatExactDuration(durationMs, t),
           }
-        const metrics = [tokenMetric, durationMetric?.exact]
+        const costMetric = usage === undefined ? undefined : formatUsd(usage.costUsd, t)
+        const spendMetric = tokenMetric === undefined || costMetric === undefined
+          ? tokenMetric
+          : `${tokenMetric} · ${costMetric}`
+        const metrics = [tokenMetric, costMetric, durationMetric?.exact]
           .filter(value => value !== undefined)
           .join(' · ')
         const dotState = entry.activity === 'running' ? 'ongoing' : completed ? 'done' : 'idle'
@@ -366,7 +376,17 @@ function CatalogRows({
                 ? durationMetric !== undefined && <span className={css.duration}>{durationMetric.compact}</span>
                 : metrics !== '' && (
                   <span className={css.metrics}>
-                    {tokenMetric !== undefined && <span className={css.metricToken}>{tokenMetric}</span>}
+                    {tokenMetric !== undefined && (
+                      <span className={css.metricToken}>
+                        {tokenMetric}
+                        {costMetric !== undefined && (
+                          <>
+                            <span className={css.metricSep} aria-hidden>·</span>
+                            <span>{costMetric}</span>
+                          </>
+                        )}
+                      </span>
+                    )}
                     {durationMetric !== undefined && (
                       <span className={css.metricDuration}>{durationMetric.compact}</span>
                     )}
@@ -404,7 +424,7 @@ function CatalogRows({
           lines: secondaryLabel === undefined ? [] : [t('hover.owner', { name: secondaryLabel })],
           status: { state: dotState, label: [activity, mode].filter(value => value !== undefined).join(' · ') },
           facts: [
-            ...tokenMetric === undefined ? [] : [{ kind: 'tokens' as const, label: tokenMetric }],
+            ...spendMetric === undefined ? [] : [{ kind: 'tokens' as const, label: spendMetric }],
             ...durationMetric === undefined ? [] : [{ kind: 'duration' as const, label: durationMetric.exact }],
           ],
         })

@@ -915,18 +915,32 @@ describe('SubagentsSection', () => {
         outputTokens: 200,
         cacheReadTokens: 3_000,
         cacheWriteTokens: 400,
+        costUsd: 0,
+        unpricedCalls: 2,
       },
       finished: {
         uncachedInputTokens: 123,
         outputTokens: 0,
         cacheReadTokens: 0,
         cacheWriteTokens: 0,
+        costUsd: 0.0044279,
+        unpricedCalls: 0,
       },
       interrupted: {
         uncachedInputTokens: 123_000_000,
         outputTokens: 0,
         cacheReadTokens: 0,
         cacheWriteTokens: 0,
+        costUsd: 0,
+        unpricedCalls: 1,
+      },
+      days: {
+        uncachedInputTokens: 5_000_000,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        costUsd: 12.5,
+        unpricedCalls: 0,
       },
     } as const
     const entries = rows.map(([id, activity]) => ({
@@ -967,18 +981,20 @@ describe('SubagentsSection', () => {
     // Nine rows fold to five; this case reads every row's measures.
     fireEvent.click(document.querySelector('[data-fold]') as HTMLElement)
 
-    const runningRow = screen.getByRole('treeitem', { name: /running.*4\.6K tok · 1分10秒/ })
-    // The row keeps only the compact duration; the tokens and exact duration show in its hover card.
+    const runningRow = screen.getByRole('treeitem', { name: /running.*4\.6K tok · \$0\.0000 · 1分10秒/ })
+    // The row keeps only the compact duration; the tokens, dollars and exact duration show in its hover card.
     expect(within(runningRow).queryByText('4.6K tok')).toBeNull()
     expect(within(runningRow).getByText('1分10秒')).toBeTruthy()
-    const finishedRow = screen.getByRole('treeitem', { name: /finished.*已完成.*123 tok · 1小时02分03秒/ })
+    // Every child with a projection carries its billed dollars between tokens
+    // and duration; a child whose calls were all unpriced reads $0.0000.
+    const finishedRow = screen.getByRole('treeitem', { name: /finished.*已完成.*123 tok · \$0\.0044 · 1小时02分03秒/ })
     expect(finishedRow.querySelector('[data-state="done"]')).not.toBeNull()
-    const interruptedRow = screen.getByRole('treeitem', { name: /interrupted.*当前未运行.*123M tok · 6秒/ })
+    const interruptedRow = screen.getByRole('treeitem', { name: /interrupted.*当前未运行.*123M tok · \$0\.0000 · 6秒/ })
     expect(interruptedRow.querySelector('[data-state="idle"]')).not.toBeNull()
     for (const row of [runningRow, finishedRow, interruptedRow]) {
       expect(row.querySelector('[data-state]')?.parentElement?.className).toContain('rowActivitySlot')
     }
-    expect(screen.getByRole('treeitem', { name: /days.*12天05小时06分07秒/ })).toBeTruthy()
+    expect(screen.getByRole('treeitem', { name: /days.*5M tok · \$12\.50 · 12天05小时06分07秒/ })).toBeTruthy()
     // The exact duration reaches the row's accessible name; the compact cell carries no native title.
     expect(screen.getByText('12天5小时').hasAttribute('title')).toBe(false)
     expect(screen.getByText('1天')).toBeTruthy()
@@ -988,14 +1004,14 @@ describe('SubagentsSection', () => {
     expect(screen.getByText('约1年')).toBeTruthy()
 
     await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
-    expect(screen.getByRole('treeitem', { name: /running.*4\.6K tok · 1分11秒/ })).toBeTruthy()
-    expect(screen.getByRole('treeitem', { name: /finished.*已完成.*123 tok · 1小时02分03秒/ })).toBeTruthy()
-    expect(screen.getByRole('treeitem', { name: /interrupted.*当前未运行.*123M tok · 6秒/ })).toBeTruthy()
+    expect(screen.getByRole('treeitem', { name: /running.*4\.6K tok · \$0\.0000 · 1分11秒/ })).toBeTruthy()
+    expect(screen.getByRole('treeitem', { name: /finished.*已完成.*123 tok · \$0\.0044 · 1小时02分03秒/ })).toBeTruthy()
+    expect(screen.getByRole('treeitem', { name: /interrupted.*当前未运行.*123M tok · \$0\.0000 · 6秒/ })).toBeTruthy()
     // Hovering lets the clock run, so the running row's card is read last.
-    expect(await hoverDetailsOf(finishedRow)).toEqual(['finished', '负责人：finished', '已完成 · 可继续', '123 tok1小时02分03秒'])
+    expect(await hoverDetailsOf(finishedRow)).toEqual(['finished', '负责人：finished', '已完成 · 可继续', '123 tok · $0.00441小时02分03秒'])
     const live = await hoverDetailsOf(screen.getByRole('treeitem', { name: /^running/ }))
     expect(live?.slice(0, 3)).toEqual(['running', '负责人：running', '正在运行 · 可继续'])
-    expect(live?.[3]).toMatch(/^4\.6K tok1分1\d秒$/)
+    expect(live?.[3]).toMatch(/^4\.6K tok · \$0\.00001分1\d秒$/)
   })
 
 
@@ -1615,7 +1631,9 @@ describe('breadcrumb switcher', () => {
     }), {}, {
       [CHILD]: { ...summary(CHILD, 1), parentId: PARENT, origin: 'subagent' },
       [tokensOnly]: { ...summary(tokensOnly, 1), parentId: PARENT, origin: 'subagent', projectionValues: {
-        tokenUsage: { uncachedInputTokens: 1_200, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+        tokenUsage: {
+          uncachedInputTokens: 1_200, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.0044, unpricedCalls: 0,
+        },
       } },
       [durationOnly]: { ...summary(durationOnly, 1), parentId: PARENT, origin: 'subagent', projectionValues: {
         subagentTiming: { settledMs: 3_000 },
@@ -1629,7 +1647,8 @@ describe('breadcrumb switcher', () => {
     expect(within(worker).getByText('worker-agent')).toBeTruthy()
     expect(within(worker).queryByText(/tok|秒/)).toBeNull()
     const tokens = menu.getByRole('treeitem', { name: /^tokens/ })
-    expect([within(tokens).getByText('1.2K tok').nextElementSibling]).toEqual([null])
+    expect(within(tokens).getByText('$0.0044').parentElement?.textContent).toBe('1.2K tok·$0.0044')
+    expect([within(tokens).getByText('$0.0044').parentElement?.nextElementSibling]).toEqual([null])
     const duration = menu.getByRole('treeitem', { name: /^duration/ })
     expect(within(duration).getByText('3秒').previousElementSibling).toBeNull()
   })

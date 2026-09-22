@@ -31,4 +31,4 @@
 - button "Select model"
 - button "Send message" [disabled]
 - button "1 turns 2 steps · {{throughput}} tok/s": 1 turns 2 steps{{throughput}} tok/s
-- button "11.2K tok · Cache hit 49%": 11.2K tokCache hit 49%
+- button "11.2K tok · Cache hit 49% · $0.0000": 11.2K tokCache hit 49%$0.0000
