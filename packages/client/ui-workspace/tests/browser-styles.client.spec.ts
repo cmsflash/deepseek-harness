@@ -41,6 +41,14 @@ describe('WorkspaceBrowser.module.css list', () => {
     expect(rowDeclarations('.sessionRow .pinnedAction')?.get('order')).toBe('-1')
   })
 
+  it('keeps touch thread spend visible, as far from the More glyph as the title is', () => {
+    const touch = /@media \(hover: none\) \{([\s\S]*?)\n\}/.exec(rowsCss)?.[1] ?? ''
+    expect(touch).not.toMatch(/\.cost[\s,]*[^{}]*\{[^{}]*display: none/)
+    const spendGap = declarationsFrom(touch, '.sessionRow .cost')?.get('margin-inline-end')
+    expect(spendGap).toBe('12px')
+    expect(rowDeclarations('.sessionRow .title')?.get('margin')?.split(' ')[1]).toBe(spendGap)
+  })
+
   const root = declarations('.root')
   const listArea = declarations('.listArea')
   const list = declarations('.list')

@@ -229,6 +229,10 @@
   margin-inline-end: -1px;
 }
 
+.cost {
+  font-variant-numeric: tabular-nums;
+}
+
 .pinIndicator {
   display: inline-flex;
   flex: none;
@@ -363,6 +367,11 @@
     --workspace-touch-action-display: inline-flex;
     /* Keep More aligned across rows. Tab order remains More, then Unpin. */
     order: -1;
+  }
+
+  /* Thread spend stays visible beside More, as far from its glyph as the title is. */
+  .sessionRow .cost {
+    margin-inline-end: 12px;
   }
 }
 
