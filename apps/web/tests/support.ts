@@ -537,6 +537,20 @@ export function sessionPanelToggle(page: Page): Locator {
 }
 
 /**
+ * Choose a Work details mode through the English Settings dialog and close it.
+ * @param page - page whose Settings dialog is reachable from its shell.
+ * @param current - label of the currently selected mode.
+ * @param next - label of the mode to select.
+ */
+export async function selectWorkDetails(page: Page, current: string, next: string): Promise<void> {
+  await openSettings(page, 'en')
+  await page.getByRole('dialog', { name: 'Settings' }).getByText('Work details', { exact: true }).locator('../..')
+    .getByRole('button', { name: current, exact: true }).click()
+  await page.getByRole('menuitem', { name: next, exact: true }).click()
+  await page.keyboard.press('Escape')
+}
+
+/**
  * Show the Session panel unless it already shows, and wait for its entrance
  * animation so geometry reads see the final position. A panel over the
  * conversation closes on presses outside it and a narrower window can hide

@@ -118,6 +118,7 @@ function sessionSnapshot(openState: SessionSnapshot['openState']): SessionSnapsh
     openError: null,
     hasMore: false,
     loadingOlder: false, historyLoadStatus: 'idle', historyWasPartial: false,
+    stepDigests: new Map(), stepAccounts: new Map(), expandingTurns: new Set(), loadingStepDetail: false, stepDetailError: null,
     promptError: null,
     blank: false,
     lastAgentError: null,

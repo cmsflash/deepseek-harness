@@ -250,10 +250,12 @@ it('inventories the fold and publication of one wide PTC run', () => {
     const state = fold(events)
     if (state.calls.size === 0) throw new Error('the fold recorded no call')
     const published = stepMetrics(state).calls
-    const first = events[3] as SessionEventLike
-    const last = events[events.length - 3] as SessionEventLike
-    const start = { event: first, role: 'start', location: stepAt(1, 1) } as ConversationStartMatch
-    const matches: ConversationMatch[] = [start, { event: last, role: 'update', location: stepAt(1, 1) }]
+    const first = events[3] as SessionEvent
+    const last = events[events.length - 3] as SessionEvent
+    const start = { event: first, role: 'start', location: stepAt(1, 1), record: { type: 'event', event: first } } as ConversationStartMatch
+    const matches: ConversationMatch[] = [start, {
+      event: last, role: 'update', location: stepAt(1, 1), record: { type: 'event', event: last },
+    }]
     const publication = publishTiming(codeMode, state, start, matches)
     const live = liveAppend(registrations, events)
     rows.push({

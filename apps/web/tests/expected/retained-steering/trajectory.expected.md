@@ -15,7 +15,7 @@
     - 'row "CONTEXT, <system-reminder> Time sampled while preparing turn 1, step 1: 2026-01-15T{{clock}}+{{clock}}[Asia/Shanghai] Browser time zone for this request: Asia/Shanghai. Interpret otherwise-unqualified dates and times in this zone. Elapsed since the preceding model-visible message: unavailable. </system-reminder>"':
       - cell "CONTEXT"
       - 'cell "<system-reminder> Time sampled while preparing turn 1, step 1: 2026-01-15T{{clock}}+{{clock}}[Asia/Shanghai] Browser time zone for this request: Asia/Shanghai. Interpret otherwise-unqualified dates and times in this zone. Elapsed since the preceding model-visible message: unavailable. </system-reminder>"'
-    - row "Request 1, compaction":
+    - row "Request 1, ASSISTANT, no content":
       - 'cell "Request #1"':
         - 'button "Request #1"'
       - cell

@@ -3,7 +3,7 @@ import type {
   ConversationLocation, ConversationNodeDefinition, RequestPromptInspector, SystemPromptState, SystemPromptInspector,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { trajectoryNode } from './trajectory-definition-common.ts'
-import type { TrajectoryRequestHeaderState } from './trajectory-contract.ts'
+import type { TrajectoryConversationViewNode, TrajectoryRequestHeaderState } from './trajectory-contract.ts'
 
 /** Loaded system surface plus the latest request facts changed by an append or compaction. */
 export interface TrajectorySystemMessageState extends SystemPromptState {
@@ -97,10 +97,12 @@ function trajectorySystemMessageDefinition(inspect: SystemPromptInspector): Conv
       }
       const prompt = state?.introduced
       // An update that only clears or retires sources has no text but still presents its per-source reading.
-      return prompt !== undefined && (prompt.text !== '' || prompt.message !== undefined)
-        && context.start?.event.type === 'system/message' && context.start.event.surfaceOp === 'append'
-        ? trajectoryNode(context, prompt.seq, { kind: 'system-prompt', prompt })
-        : null
+      if (prompt !== undefined && (prompt.text !== '' || prompt.message !== undefined)
+        && context.start?.event.type === 'system/message' && context.start.event.surfaceOp === 'append') {
+        return trajectoryNode(context, prompt.seq, { kind: 'system-prompt', prompt })
+      }
+      const current = context.current.get('trajectory') as TrajectoryConversationViewNode | null | undefined
+      return current === null || current === undefined ? null : { ...current, visibility: 'hidden' }
     },
   }
 }

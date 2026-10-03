@@ -27,7 +27,9 @@
     "src/media-references.ts",
     "src/archived-session-gate.ts",
     "src/skill-catalog.ts",
-    "src/continuation.ts"
+    "src/continuation.ts",
+    "src/step-collapse.ts",
+    "src/turn-usage.ts"
   ],
   "references": [
     {
@@ -55,6 +57,12 @@
       "path": "../../core/session"
     },
     {
+      "path": "../../core/tools"
+    },
+    {
+      "path": "../../core/tool-registry-ptc"
+    },
+    {
       "path": "../../context/file-reference"
     },
     {
@@ -77,6 +85,9 @@
     },
     {
       "path": "../../llm/llm"
+    },
+    {
+      "path": "../../llm/token-meter"
     },
     {
       "path": "../../util/deque"

@@ -111,6 +111,11 @@ function sessionSnapshot(overrides: Partial<TestSessionSnapshot> = {}): TestSess
     loadingOlder: false,
     historyLoadStatus: 'idle',
     historyWasPartial: overrides.hasMore ?? false,
+    stepDigests: new Map(),
+    stepAccounts: new Map(),
+    expandingTurns: new Set(),
+    loadingStepDetail: false,
+    stepDetailError: null,
     promptError: null,
     blank: false,
     subagent: null,
@@ -443,6 +448,7 @@ function makeHarness(
     session.set({ loadingOlder: false, historyLoadStatus: 'pendingConsumption' })
   }
   const loadThrough = vi.fn<(seq: number) => Promise<void>>().mockResolvedValue(undefined)
+  const expandTurn = vi.fn<(turn: number) => Promise<void>>().mockResolvedValue(undefined)
   // Mutable outline holder: tests swap the value and drive a re-render via set().
   let outlineValue: unknown
   const openView = vi.fn<(view: string, focus: ConversationFocus) => void>()
@@ -587,6 +593,7 @@ function makeHarness(
     loadOlder,
     consumeOlder,
     loadThrough,
+    expandTurn,
     loadImage: vi.fn(() => Promise.reject(new Error('not used'))),
     chatScroll,
     forkAt,
@@ -615,7 +622,7 @@ function makeHarness(
   return {
     set, setSession: session.set, setChat: chatSource.set, ChatView, props,
     setConnection: (state: ConnectionState) => { connection.set(state) },
-    openFile, openUserFile, loadOlder, consumeOlder, prepareOlder, loadThrough, openView,
+    openFile, openUserFile, loadOlder, consumeOlder, prepareOlder, loadThrough, expandTurn, openView,
     setOutline: (value: unknown) => { outlineValue = value },
     chatScroll, forkAt, openCompaction, toolOwners, fenceCalls, asideRenders,
     setCompactionPreview: (available: boolean) => { compactionPreview.set(available) },

@@ -33,6 +33,7 @@ function fixture(running = false) {
     loadingOlder: false,
     historyLoadStatus: 'idle',
     historyWasPartial: false,
+    stepDigests: new Map(), stepAccounts: new Map(), expandingTurns: new Set(), loadingStepDetail: false, stepDetailError: null,
     promptError: null,
     blank: false,
     lastAgentError: null,
@@ -54,6 +55,9 @@ function fixture(running = false) {
     loadOlder: vi.fn(),
     consumeOlder: vi.fn(),
     loadThrough: vi.fn(),
+    setStepDetail: vi.fn(),
+    requireFullHistory: vi.fn(),
+    expandTurn: vi.fn(),
     command: vi.fn(),
   }
   const binding = { session }

@@ -16,7 +16,7 @@ import {
   heldFacets,
   shiftRetention,
 } from '@deepseek-ai/dsh-api-session-controller/src/client/sessions/facets.ts'
-import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { SessionRequestId, SessionStepDetail } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ObservableSnapshot, SnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -184,6 +184,30 @@ export class FixtureSession implements SessionFace {
   }
 
   /**
+   * Fixtures publish complete snapshots, so a detail change has no page to re-fetch.
+   * @returns resolved.
+   */
+  setStepDetail(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  /** @inheritdoc */
+  requireFullHistory(): Promise<void> {
+    if (this.getSnapshot().stepDigests.size > 0) {
+      throw new Error(`test session "${this.sessionId}": requireFullHistory is not stubbed for withheld events`)
+    }
+    return Promise.resolve()
+  }
+
+  /**
+   * Fail-loud stub; supply `expandTurn` on the fixture's session face to exercise it.
+   * @returns never — always throws.
+   */
+  expandTurn(): never {
+    throw new Error(`test session "${this.sessionId}": expandTurn is not stubbed — supply it on the fixture's session face`)
+  }
+
+  /**
    * Fail-loud stub; supply `rename` on the fixture's session face to exercise it.
    * @returns never — always throws.
    */
@@ -315,7 +339,7 @@ export class TestSessions implements ISessions {
 
   /** Calls observed on the service-level face, newest last. */
   readonly calls: {
-    method: 'create' | 'refreshProjections' | 'refresh' | 'search' | 'fork'
+    method: 'create' | 'refreshProjections' | 'refresh' | 'search' | 'fork' | 'setStepDetail'
     args: unknown[]
   }[] = []
 
@@ -652,6 +676,16 @@ export class TestSessions implements ISessions {
   /** Record a list refresh; fixture callers publish list state explicitly. */
   refresh(): Promise<void> {
     this.calls.push({ method: 'refresh', args: [] })
+    return Promise.resolve()
+  }
+
+  /**
+   * Record the deployment-wide step detail; fixtures publish complete windows, so nothing re-pages.
+   * @param detail - requested step detail.
+   * @returns resolved.
+   */
+  setStepDetail(detail: SessionStepDetail): Promise<void> {
+    this.calls.push({ method: 'setStepDetail', args: [detail] })
     return Promise.resolve()
   }
 
