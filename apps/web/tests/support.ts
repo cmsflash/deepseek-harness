@@ -628,11 +628,26 @@ export async function hideSessionPanel(page: Page): Promise<void> {
 }
 
 /**
- * The right Sidebar's fullscreen panel box: 1px wider than the viewport, so the
- * first column's divider sits past the window's left edge where the frame clips it.
- * @param viewport - the page viewport size.
- * @returns the panel's expected bounding box.
+ * Whether the right Sidebar's fullscreen panel spans the viewport right of the
+ * left sidebar column, starting 1px inside it so the first column's divider
+ * sits on that column's last pixel (past the window's left edge when the column
+ * has no width). The column width is the frame's `--dsh-sidebar-width`, read
+ * with the box so a settling sidebar cannot race the comparison.
+ * @param page - page hosting the AppFrame.
+ * @param panel - the right Sidebar panel.
+ * @returns `beside sidebar`, or a description of the mismatch.
  */
-export function fullscreenBox(viewport: { width: number; height: number }): { x: number; y: number; width: number; height: number } {
-  return { x: -1, y: 0, width: viewport.width + 1, height: viewport.height }
+export async function besideSidebar(page: Page, panel: Locator): Promise<string> {
+  return await page.evaluate((target) => {
+    if (target === null) return 'panel not rendered'
+    const frame = target.closest<HTMLElement>('[style*="--dsh-sidebar-width:"]')
+    if (frame === null) return 'frame not rendered'
+    const left = Number.parseFloat(frame.style.getPropertyValue('--dsh-sidebar-width'))
+    const box = target.getBoundingClientRect()
+    const actual = [box.x, box.y, box.width, box.height]
+    const expected = [left - 1, 0, window.innerWidth - left + 1, window.innerHeight]
+    return actual.every((value, index) => value === expected[index])
+      ? 'beside sidebar'
+      : `panel ${JSON.stringify(actual)} != ${JSON.stringify(expected)}`
+  }, await panel.elementHandle())
 }
