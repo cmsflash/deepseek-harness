@@ -147,7 +147,7 @@ describe('Chat apply wiring', () => {
     expect(b.runtime.slots.entries('settings.general.group.display.item').map(row => row.options.id))
       .toEqual(['transcript-view', 'performance-usage'])
     expect(b.runtime.slots.entries('settings.general.group.interaction.item').map(row => row.options.id))
-      .toEqual(['composer-enter', 'link-opening'])
+      .toEqual(['composer-enter', 'link-opening', 'composer-enter-key'])
     expect(b.runtime.slots.spec('conversation.chat.markdown.fence')).toMatchObject({ kind: 'hoc', scope: 'session' })
     expect(b.runtime.slots.entries('conversation.chat.markdown.fence').map(row => [row.options.key, row.options.id]))
       .toEqual([
@@ -257,6 +257,8 @@ describe('Chat apply wiring', () => {
       expect(hooks.collapseTiming.getSnapshot()).toBe('next-input')
       expect(b.runtime.slots.entries('settings.general.group.display.item').map(entry => entry.options.id))
         .toEqual(['transcript-view', 'performance-usage'])
+      expect(b.runtime.slots.entries('settings.general.group.interaction.item').map(entry => entry.options.id))
+        .toEqual(['composer-enter', 'link-opening', 'composer-enter-key'])
 
       await b.chat.dispose()
       expect(b.runtime.slots.entries('settings.general.group.display.item').some(entry => entry.options.id === 'transcript-view')).toBe(false)
@@ -271,6 +273,8 @@ describe('Chat apply wiring', () => {
       expect(b.chatSettings.set).toHaveBeenCalledExactlyOnceWith('collapseTiming', 'next-input')
       expect(b.runtime.slots.entries('settings.general.group.display.item').map(entry => entry.options.id))
         .toEqual(['transcript-view', 'performance-usage'])
+      expect(b.runtime.slots.entries('settings.general.group.interaction.item').map(entry => entry.options.id))
+        .toEqual(['composer-enter', 'link-opening', 'composer-enter-key'])
     } finally {
       await b.runtime.dispose()
     }

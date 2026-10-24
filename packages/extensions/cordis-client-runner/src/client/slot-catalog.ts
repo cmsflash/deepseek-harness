@@ -4891,6 +4891,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     occupants: [
       'client-ui-chat LinkOpeningRow id \'link-opening\'',
       'client-ui-conversation EnterBehaviorRow id \'composer-enter\'',
+      'client-ui-conversation EnterKeyRow id \'composer-enter-key\'',
       'client-ui-shortcuts ShortcutsRow id \'shortcuts\'',
     ],
     replaceRisk: 'none',

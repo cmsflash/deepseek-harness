@@ -267,7 +267,7 @@ describe('viewer session plugin', () => {
             editorDisabled: true, phase: 'inert', placeholderText: reason, ariaLabel: reason,
             placeholderSessionId: undefined, renderSlotChain: (_key, _owner, options) => options?.fallback,
             workspaceTrigger: false, workspacePickerOpen: false, onWorkspaceKeyDown: () => {},
-            hint: null, showPlaceholder: true,
+            hint: null, enterKeyHint: 'send', showPlaceholder: true,
           }))
           expect(editor.getByRole('textbox', { name: dictionary['viewer.writeUnavailableNote'] }).getAttribute('contenteditable'))
             .toBe('false')

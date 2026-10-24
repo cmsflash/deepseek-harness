@@ -90,6 +90,7 @@ function mountBar(shell: SessionInputShell, over?: { running?: boolean; disabled
     toggleCommandMenu: vi.fn(),
     useBusyEnter: bindSnapshotSelector(createSnapshotStore<'queue' | 'steer'>('queue')),
     retry: undefined,
+    useEnterKey: bindSnapshotSelector(createSnapshotStore<'send' | 'newline'>('send')),
     useStopShortcut: bindSnapshotSelector(createSnapshotStore<readonly string[]>([])),
     useNotices: bindSnapshotSelector(shell.notices),
     useLexicon: bindSnapshotSelector(shell.lexicon),

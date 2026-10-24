@@ -27,6 +27,7 @@ export interface DraftEditorProps {
   readonly workspacePickerOpen: boolean
   readonly onWorkspaceKeyDown: KeyboardEventHandler<HTMLDivElement>
   readonly hint: string | null
+  readonly enterKeyHint: 'send' | 'enter'
   readonly showPlaceholder: boolean
 }
 
@@ -37,7 +38,8 @@ export interface DraftEditorProps {
  */
 export function DraftEditor({
   classNames: css, editor, scrollRef, editable, editorDisabled, phase, placeholderText, ariaLabel,
-  workspaceTrigger, workspacePickerOpen, onWorkspaceKeyDown, hint, showPlaceholder, placeholderSessionId, renderSlotChain,
+  workspaceTrigger, workspacePickerOpen, onWorkspaceKeyDown, hint, enterKeyHint, showPlaceholder, placeholderSessionId,
+  renderSlotChain,
 }: DraftEditorProps): ReactNode {
   const placeholderId = useId()
   return (
@@ -52,6 +54,7 @@ export function DraftEditor({
           data-placeholder={placeholderText}
           aria-label={ariaLabel}
           aria-labelledby={showPlaceholder && placeholderSessionId !== undefined ? placeholderId : undefined}
+          enterKeyHint={enterKeyHint}
           aria-haspopup={workspaceTrigger ? 'menu' : undefined}
           aria-expanded={workspaceTrigger ? workspacePickerOpen : undefined}
           tabIndex={workspaceTrigger ? 0 : undefined}
