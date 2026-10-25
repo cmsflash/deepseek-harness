@@ -440,17 +440,23 @@ it('overlays the conversation and closes after navigation without losing its sid
           viewport.dispatchEvent(new Event('resize'))
         }
       })
+      // The shell's keyboard fit sizes the mount point by the visible height and never translates it.
       const root = page.locator('#root')
-      await expect.poll(() => root.boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 844 })
-      expect(await editor.boundingBox()).toEqual(homeEditorBox)
+      await expect.poll(() => root.boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 360 })
+      const fittedEditorBox = (await editor.boundingBox())!
+      expect(fittedEditorBox.x).toBe(homeEditorBox!.x)
+      expect(fittedEditorBox.width).toBe(homeEditorBox!.width)
+      expect(fittedEditorBox.y).toBeGreaterThanOrEqual(0)
+      expect(fittedEditorBox.y + fittedEditorBox.height).toBeLessThanOrEqual(360)
       await page.evaluate(() => {
         Object.defineProperty(window.visualViewport!, 'offsetTop', { configurable: true, value: 80 })
         window.visualViewport!.dispatchEvent(new Event('scroll'))
       })
-      await expect.poll(() => root.boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 844 })
-      await expect.poll(async () => (await main.boundingBox())?.height).toBe(844)
+      await expect.poll(() => root.boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 360 })
+      expect(await editor.boundingBox()).toEqual(fittedEditorBox)
+      await expect.poll(async () => (await main.boundingBox())?.height).toBe(360)
       await opener.tap()
-      await expect.poll(async () => (await drawer.boundingBox())?.height).toBe(844)
+      await expect.poll(async () => (await drawer.boundingBox())?.height).toBe(360)
       const searchWithKeyboard = drawer.getByPlaceholder('Search session names')
       await drawer.getByRole('button', { name: 'Search sessions', exact: true }).tap()
       await searchWithKeyboard.tap()
