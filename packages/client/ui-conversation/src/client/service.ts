@@ -639,8 +639,8 @@ function imageMediaType(value: string): ImageMediaType {
   }
 }
 
-/** Raster image MIME types accepted by draft image intake. */
-export const IMAGE_MEDIA_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const
+/** Raster image media types the composer treats as image attachments. */
+export const IMAGE_MEDIA_TYPES: readonly ImageMediaType[] = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
 
 /**
  * Whether a browser-declared MIME selects the image draft path (all other files upload verbatim).

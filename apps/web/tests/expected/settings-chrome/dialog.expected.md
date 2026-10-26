@@ -40,6 +40,8 @@
     - heading "交互与快捷键" [level=3]
     - text: 繁忙时的发送行为 智能体运行时 Enter 键和发送按钮的行为；Cmd/Ctrl+Enter 使用另一行为
     - button "排队发送"
+    - text: Enter 键 仅对当前浏览器生效；选择换行时，用发送按钮或 Cmd/Ctrl+Enter 发送
+    - button "发送"
     - text: 快捷键
     - paragraph: 查看和编辑当前可用的快捷键和输入操作
     - button "编辑快捷键"
