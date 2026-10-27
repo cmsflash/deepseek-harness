@@ -411,7 +411,8 @@ describe('web e2e: persisted subagent conversation and human continuation', () =
       // The open child's own conversation supplies its catalog; its sibling's stays unread until activation.
       expect(await tree.getByRole('button', { name: `Expand ${ONE_SHOT_LABEL} descendants`, exact: true }).count()).toBe(0)
       expect(apiCalls.filter(path => path === '/api/session/projections')).toHaveLength(reads)
-      await page.route('**/api/session/projections', route => route.abort('failed'), { times: 1 })
+      // A recorded read that fails in transit is sent once more when the Host answers the probe, so both sends fail.
+      await page.route('**/api/session/projections', route => route.abort('failed'), { times: 2 })
       await trigger.click()
       const retry = tree.getByRole('button', { name: 'Retry', exact: true })
       await retry.waitFor()

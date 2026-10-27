@@ -295,6 +295,7 @@
     "apps/web/tests/feishu-connection.e2e.ts",
     "apps/web/tests/client-isolation.e2e.ts",
     "apps/web/tests/keyboard-fit.e2e.ts",
+    "apps/web/tests/offline-shell.e2e.ts",
     "apps/web/stress-tests/reasoning-chunks.stress.ts",
     "apps/cli/tests/**/*.ts",
     "apps/plugin-market-generator/tests/**/*.ts",
