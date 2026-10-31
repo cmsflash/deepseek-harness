@@ -37,6 +37,21 @@ kind: "package-reference"
 
 `distIndex` 是组合应用的组装事实：[`dsh-web-app`](../../bundle/web-app/README.zh.md) 通过前端包的 exports 解析它并挂载本插件；部署绝不硬编码它。
 
+<a id="branding-a-deployment"></a>
+### 为部署定制品牌
+
+三个可选设置让一个部署安装后的 Web 应用看起来与另一个部署的不同，例如同一部手机上笔记本与 VM 的应用，且无需重新构建 dist。`dsh-web-app` 从它的 `web-runtime` 行转发这些设置，因此部署在其 profile 对该行的覆盖中设置它们，而该覆盖需要重述该行的其他设置：
+
+```yaml
+- id: web-runtime
+  config:
+    icon: /home/me/.dsh/logo-vm.svg
+    appName: DSH VM
+    appShortName: DSH VM
+```
+
+`icon` 是一个正方形 SVG 的绝对路径，它替换 dist 声明的每一个图标：index 中的 `icon` 与 `apple-touch-icon` 链接，以及 index 所链接的 manifest 中的图标。SVG 图标直接以该文件提供，PNG 图标则以它按所替换 dist 文件的像素尺寸渲染的结果提供。启动器会给安装图标加遮罩：iOS 会圆化四角，Android 可能只保留直径为边长 80% 的中心圆，因此请画一个铺满画布的不透明正方形，并把图案放在该圆内。插件在启动时读取并渲染该文件，因此修改后的文件在下次启动时生效。`appName` 与 `appShortName` 替换每个所提供 `.webmanifest` 文件中的 `name` 与 `short_name`，`appShortName` 还会替换 index 中的 `apple-mobile-web-app-title`，即 iOS 把应用添加到主屏幕时建议的名称。已安装的应用保留安装时的图标与名称；重新安装才能看到变化。
+
 ### 服务器实施的约束
 
 请求从 dist 根目录（包含 `distIndex` 的目录）提供。根路径与配置 index 以200渲染 `index.html`；其他已有文件使用其 MIME 类型，未知扩展名使用 `application/octet-stream`。根目录外路径返回403，缺失或非文件目标返回空404。准入后，非 GET/HEAD 请求返回405。回退 resource 通过 `webServer.renderIndex` 渲染各 index，使用 WebServer 准入的 Peer，或可信 `webServer.readResource(request, peer)` 显式传入的 Peer。启动 manifest（元数据清单）与该 Peer 的访问快照会送达两个 index 入口。
@@ -49,7 +64,7 @@ kind: "package-reference"
 
 ### 可观察的失败
 
-遍历返回 403 而不是错误页。dist 根目录内不存在或不是文件的目标返回空 404，因此失效链接或拼错的 pathname 是显式失败，而不是静默的 SPA 回退。第二次占据席位会抛错，而席位无人占据时 webserver 返回 404——本插件的 fiber 被 dispose（资源释放）后，浏览器看到的就是该响应。
+遍历返回 403 而不是错误页。dist 根目录内不存在或不是文件的目标返回空 404，因此失效链接或拼错的 pathname 是显式失败，而不是静默的 SPA 回退。第二次占据席位会抛错，而席位无人占据时 webserver 返回 404——本插件的 fiber 被 dispose（资源释放）后，浏览器看到的就是该响应。设置 `icon` 时，若文件无法读取或无法解码为 SVG、dist 未声明任何图标，或某个声明的图标位于 dist 之外或既不是 SVG 也不是 PNG，插件启动失败且不占据席位；`dsh-web-app` 会等待这次启动，因此其必需的 `web-runtime` 行随之失败。为不是 JSON 对象的 `.webmanifest` 文件改名会使该请求失败。
 
 -----
 
@@ -61,7 +76,7 @@ kind: "package-reference"
 
 ### 设计理念
 
-函数插件包装 `serveStatic`，将 Fetch `Request` 映射为 `Response`。回退声明路由 auth，使用 WebServer 提供的 Peer；进程内读取使用调用方的显式 Peer。renderer 执行 index 转换，并在资源引用前插入文档 base。插件作用域拥有回退注册，并在 dispose 时释放唯一席位。
+函数插件包装 `serveStatic`，将 Fetch `Request` 映射为 `Response`。回退声明路由 auth，使用 WebServer 提供的 Peer；进程内读取使用调用方的显式 Peer。renderer 执行 index 转换，并在资源引用前插入文档 base。插件作用域拥有回退注册，并在 dispose 时释放唯一席位。 设置 `icon` 时，`apply` 先用仅在此时导入的 `sharp` 构建全部替换图标，再占用席位；未设置时，`apply` 在返回前占用席位。index 以外的文件经 `readBrandedAsset` 处理：返回替换图标、重命名 manifest，或原样读取文件。
 
 ### 遍历栅栏
 
@@ -71,7 +86,7 @@ kind: "package-reference"
 
 | 文件 | 职责 |
 |---|---|
-| [`src/index.ts`](src/index.ts) | `serveStatic` 与 `apply`：回退 resource、遍历拒绝、index 鉴权与渲染、重新验证、MIME 表 |
+| [`src/index.ts`](src/index.ts) | `serveStatic` 与 `apply`：回退 resource、遍历拒绝、index 鉴权与渲染、重新验证、MIME 表、部署品牌定制 |
 
 </details>
 

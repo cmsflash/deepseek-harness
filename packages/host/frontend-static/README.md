@@ -37,6 +37,21 @@ Compose this plugin in a browser-facing host that serves the built Web shell: it
 
 `distIndex` is an assembly fact of the composing application: [`dsh-web-app`](../../bundle/web-app/README.md) resolves it through the frontend package's exports and mounts this plugin; a deployment never hardcodes it.
 
+<a id="branding-a-deployment"></a>
+### Branding a deployment
+
+Three optional settings make one deployment's installed Web app look different from another's, such as a laptop's and a VM's on the same phone, without rebuilding the dist. `dsh-web-app` forwards them from its `web-runtime` row, so a deployment sets them in its profile override of that row, which restates the row's other settings:
+
+```yaml
+- id: web-runtime
+  config:
+    icon: /home/me/.dsh/logo-vm.svg
+    appName: DSH VM
+    appShortName: DSH VM
+```
+
+`icon` is an absolute path to a square SVG that replaces every icon the dist declares: the index's `icon` and `apple-touch-icon` links and the icons of the manifest the index links. SVG icons are served as the file itself and PNG icons as renders of it at the pixel size of the dist file they replace. Launchers mask install icons: iOS rounds the corners and Android may keep only the central circle whose diameter is 80% of the edge, so draw an opaque square that fills the canvas and keep the artwork inside that circle. The plugin reads and renders the file when it starts, so an edited file takes effect at the next start. `appName` and `appShortName` replace `name` and `short_name` in every served `.webmanifest` file, and `appShortName` also replaces the index's `apple-mobile-web-app-title`, the name iOS proposes when the app is added to the Home Screen. An installed app keeps the icon and name it was installed with; reinstall it to see a change.
+
 ### What the server enforces
 
 Requests are served from the dist root (the directory containing `distIndex`). The root and configured index render `index.html` with 200; other existing files use their MIME type, or `application/octet-stream` for unknown extensions. Paths outside the root return 403; missing or non-file targets return empty 404 responses. After admission, non-GET/HEAD requests return 405. The fallback resource renders each index through `webServer.renderIndex` with the Peer WebServer admitted, or the explicit Peer supplied to trusted `webServer.readResource(request, peer)`. The boot manifest and that Peer's access snapshot reach both index entry paths.
@@ -49,7 +64,7 @@ Browsers revalidate every served file except the index. Such a response carries 
 
 ### Observable failures
 
-Traversal returns 403 rather than an error page. An absent or non-file target inside the dist root returns an empty 404, so a stale link or a mistyped pathname is an explicit failure rather than a silent SPA fallback. Claiming the seat twice throws, and while the seat is unclaimed the webserver answers 404 — which is what a browser sees if this plugin's fiber is disposed.
+Traversal returns 403 rather than an error page. An absent or non-file target inside the dist root returns an empty 404, so a stale link or a mistyped pathname is an explicit failure rather than a silent SPA fallback. Claiming the seat twice throws, and while the seat is unclaimed the webserver answers 404 — which is what a browser sees if this plugin's fiber is disposed. With `icon` set, the plugin fails its start, leaving the seat unclaimed, when the file cannot be read or decoded as SVG, when the dist declares no icon, or when a declared icon lies outside the dist or is neither SVG nor PNG; `dsh-web-app` waits for that start, so its required `web-runtime` row fails with it. Renaming a `.webmanifest` file that is not a JSON object fails that request.
 
 -----
 
@@ -61,7 +76,7 @@ Traversal returns 403 rather than an error page. An absent or non-file target in
 
 ### Design concept
 
-The function plugin wraps `serveStatic`, which maps a Fetch `Request` to a `Response`. Its fallback declares route auth and consumes the Peer WebServer supplies; in-process reads use the caller's explicit Peer. The renderer runs index transforms and inserts the document base before resource references. The plugin scope owns the fallback registration and releases its single-owner seat on disposal.
+The function plugin wraps `serveStatic`, which maps a Fetch `Request` to a `Response`. Its fallback declares route auth and consumes the Peer WebServer supplies; in-process reads use the caller's explicit Peer. The renderer runs index transforms and inserts the document base before resource references. The plugin scope owns the fallback registration and releases its single-owner seat on disposal. With `icon` set, `apply` first builds every replacement icon with `sharp`, imported only then, and claims the seat afterwards; without it, `apply` claims the seat before it returns. Files other than the index go through `readBrandedAsset`, which serves a replacement icon, renames a manifest, or reads the file as it is.
 
 ### The traversal fence
 
@@ -71,7 +86,7 @@ The function plugin wraps `serveStatic`, which maps a Fetch `Request` to a `Resp
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | `serveStatic` and `apply`: fallback resource, traversal rejection, index authorization and rendering, revalidation, MIME table |
+| [`src/index.ts`](src/index.ts) | `serveStatic` and `apply`: fallback resource, traversal rejection, index authorization and rendering, revalidation, MIME table, deployment branding |
 
 </details>
 

@@ -34,7 +34,7 @@ async function setup(options: { origin?: string; ssh?: 'SSH_CONNECTION' | 'SSH_T
 
 /** Exercise startup through the same plugin entry as the Loader. */
 function publishStartup(ctx: Context, config: Pick<Config, 'printUrl' | 'openBrowser'>, baseUrl: () => string): void {
-  apply(ctx, { ...config, publicUrl: baseUrl(), surfaceContext: false })
+  void apply(ctx, { ...config, publicUrl: baseUrl(), surfaceContext: false })
 }
 
 it('prints and opens its authenticated advertised URL in order', async () => {

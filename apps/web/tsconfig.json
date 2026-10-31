@@ -307,7 +307,8 @@
     "tests/feishu-connection.e2e.ts",
     "tests/client-isolation.e2e.ts",
     "tests/keyboard-fit.e2e.ts",
-    "tests/offline-shell.e2e.ts"
+    "tests/offline-shell.e2e.ts",
+    "tests/pwa-branding.e2e.ts"
   ],
   "references": [
     { "path": "../../packages/experimental/auto-review" },

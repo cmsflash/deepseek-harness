@@ -82,7 +82,7 @@ describe('web-app runtime glue', () => {
     })
     const config = enabled ? new Config() : new Config({ surfaceContext: false, printUrl: false, openBrowser: false })
     expect(config).toMatchObject({ printUrl: enabled, openBrowser: enabled })
-    apply(ctx, config)
+    void apply(ctx, config)
     expect(log).toHaveBeenCalledTimes(enabled ? 2 : 0)
     expect(open).toHaveBeenCalledTimes(enabled ? 1 : 0)
     if (enabled) {
@@ -106,7 +106,7 @@ describe('web-app runtime glue', () => {
     const ctx = context(bind)
     const contributions = shellContributions(ctx)
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    apply(ctx, new Config({ printUrl: false, openBrowser: false, surfaceContext: true }))
+    void apply(ctx, new Config({ printUrl: false, openBrowser: false, surfaceContext: true }))
     const url = `http://${advertised}:4567`
     expect(ctx.webApp.getAdvertisedUrl()).toBe(url)
     await vi.waitFor(() => {
@@ -118,7 +118,7 @@ describe('web-app runtime glue', () => {
   it('advertises the configured public root behind a prefix-stripping proxy', async () => {
     const ctx = context()
     const contributions = shellContributions(ctx)
-    apply(ctx, new Config({ printUrl: false, openBrowser: false, surfaceContext: true, publicUrl: 'https://proxy.example:8443/web' }))
+    void apply(ctx, new Config({ printUrl: false, openBrowser: false, surfaceContext: true, publicUrl: 'https://proxy.example:8443/web' }))
     expect(ctx.webApp.getAdvertisedUrl()).toBe('https://proxy.example:8443/web/')
     await vi.waitFor(() => {
       expect(contributions.find(item => item.name === 'web-runtime')?.resolve()).toEqual({
@@ -130,7 +130,7 @@ describe('web-app runtime glue', () => {
   it('skips shell context registration when surface context is disabled', async () => {
     const ctx = context()
     const contributions = shellContributions(ctx)
-    apply(ctx, new Config({ printUrl: false, openBrowser: false, surfaceContext: false }))
+    void apply(ctx, new Config({ printUrl: false, openBrowser: false, surfaceContext: false }))
     const available = Promise.withResolvers<undefined>()
     ctx.inject(['shellEnv'], () => { available.resolve(undefined) })
     await available.promise
@@ -144,7 +144,7 @@ describe('web-app runtime glue', () => {
   ])('warns about plaintext exposure and advertises the $bind bind address', ({ bind, advertised }) => {
     const ctx = context(bind)
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    apply(ctx, new Config({ printUrl: false, openBrowser: false, surfaceContext: false }))
+    void apply(ctx, new Config({ printUrl: false, openBrowser: false, surfaceContext: false }))
     expect(ctx.webApp.getAdvertisedUrl()).toBe(`http://${advertised}:4567`)
     expect(warn).toHaveBeenCalledExactlyOnceWith(
       `dsh web: listening on ${bind} over plain HTTP; restrict this port to a trusted proxy or network`,
@@ -154,7 +154,7 @@ describe('web-app runtime glue', () => {
   it('keeps the plaintext warning when an HTTPS public URL fronts an HTTP listener', () => {
     const ctx = context('10.1.2.3')
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    apply(ctx, new Config({ printUrl: false, openBrowser: false, surfaceContext: false, publicUrl: 'https://proxy.example/ui/' }))
+    void apply(ctx, new Config({ printUrl: false, openBrowser: false, surfaceContext: false, publicUrl: 'https://proxy.example/ui/' }))
     expect(warn).toHaveBeenCalledOnce()
     expect(ctx.webApp.getAdvertisedUrl()).toBe('https://proxy.example/ui/')
   })
@@ -162,30 +162,69 @@ describe('web-app runtime glue', () => {
   it('advertises listener TLS without a plaintext warning', () => {
     const ctx = context('10.1.2.3', 'https:')
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    apply(ctx, new Config({ printUrl: false, openBrowser: false, surfaceContext: false }))
+    void apply(ctx, new Config({ printUrl: false, openBrowser: false, surfaceContext: false }))
     expect(ctx.webApp.getAdvertisedUrl()).toBe('https://10.1.2.3:4567')
     expect(warn).not.toHaveBeenCalled()
   })
 
   it.each(['fe80::1%lo', '::127.0.0.1%lo'])('requires publicUrl when %s cannot form an advertised URL', (bind) => {
     const ctx = context(bind)
-    expect(() => { apply(ctx, new Config({ printUrl: false, openBrowser: false, surfaceContext: false })) })
+    expect(() => { void apply(ctx, new Config({ printUrl: false, openBrowser: false, surfaceContext: false })) })
       .toThrow(/carries an interface zone id, which no URL can express; pass --public-url/u)
     const declared = new Context()
     onTestFinished(() => declared.fiber.dispose())
     declared.provide('webServer', fakeHttpServer(bind))
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-    apply(declared, new Config({ printUrl: false, openBrowser: false, surfaceContext: false, publicUrl: 'https://app.example/ui/' }))
+    void apply(declared, new Config({ printUrl: false, openBrowser: false, surfaceContext: false, publicUrl: 'https://app.example/ui/' }))
     expect(declared.webApp.getAdvertisedUrl()).toBe('https://app.example/ui/')
   })
 
   it('uses the bind address when publicUrl is explicitly null', () => {
     const ctx = context()
-    apply(ctx, new Config({ printUrl: false, openBrowser: false, surfaceContext: false, publicUrl: null as never }))
+    void apply(ctx, new Config({ printUrl: false, openBrowser: false, surfaceContext: false, publicUrl: null as never }))
     expect(ctx.webApp.getAdvertisedUrl()).toBe('http://127.0.0.1:4567')
   })
 
   it('anchors the dist index on the frontend package manifest without requiring a built dist', () => {
     expect(originalResolve()).toMatch(/dist[/\\]index\.html$/)
+  })
+})
+
+describe('web-app deployment branding', () => {
+  const brandSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#0a8f5a"/></svg>'
+  const quiet = { openBrowser: false, printUrl: false, surfaceContext: false }
+
+  it('forwards the branding to the dist server and settles once its icons are built', async () => {
+    const ctx = context()
+    const root = join(dist!, 'dist')
+    writeFileSync(join(root, 'index.html'), '<head><link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./favicon.svg"></head><body>shell</body>')
+    writeFileSync(join(root, 'manifest.webmanifest'), '{"name":"DeepSeek Harness"}')
+    writeFileSync(join(root, 'favicon.svg'), '<svg id="dist"/>')
+    writeFileSync(join(dist!, 'brand.svg'), brandSvg)
+    let fallback: Parameters<WebServer['registerFallback']>[0] | undefined
+    ctx.webServer.registerFallback = (seat) => {
+      fallback = seat
+      return () => {}
+    }
+    ctx.provide('connection', {} as never)
+    const mounted = apply(ctx, new Config({
+      ...quiet, icon: join(dist!, 'brand.svg'), appName: 'DSH VM', appShortName: 'VM',
+    }))
+    expect(mounted).toBeInstanceOf(Promise)
+    await mounted
+    if (fallback === undefined || typeof fallback === 'function' || !('resource' in fallback)) throw new Error('the dist server claimed no resource seat')
+    const manifest = await fallback.resource(new Request('http://web.invalid/manifest.webmanifest'), undefined)
+    expect(await manifest.json()).toEqual({ name: 'DSH VM', short_name: 'VM' })
+    expect(await (await fallback.resource(new Request('http://web.invalid/favicon.svg'), undefined)).text()).toBe(brandSvg)
+  })
+
+  it('fails with the dist server when the icon cannot be read', async () => {
+    const ctx = context()
+    ctx.provide('connection', {} as never)
+    await expect(apply(ctx, new Config({ ...quiet, icon: join(dist!, 'missing.svg') }))).rejects.toThrow(/ENOENT/)
+  })
+
+  it('mounts without waiting when only the names are configured', () => {
+    expect(apply(context(), new Config({ ...quiet, appName: 'DSH VM' }))).toBeUndefined()
   })
 })
