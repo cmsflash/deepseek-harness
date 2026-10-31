@@ -84,7 +84,6 @@ describe.skipIf(webSnapshotMode() === 'record')('web e2e: PTC answered question'
       rowHeights: [row, row.querySelector('[data-disclosure-row]')!].map(element => element.getBoundingClientRect().height),
     }))).toEqual({ inert: true, rowHeights: [24, 24] })
     await composer.getByRole('radio', { name: 'Blue', exact: true }).click()
-    await composer.getByRole('button', { name: 'Submit', exact: true }).click()
     await settled
     await expect.poll(() => current.count()).toBe(0)
     const dispatch = events.find(event => event.type === 'tool/ptc-dispatch' && event.data.name === 'ask_user_question')
