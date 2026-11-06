@@ -273,7 +273,7 @@ type ModelTask = ScheduleRecord & Pick<ScheduleCatalogEntry, 'target' | 'status'
 /** Preserve timing, destination, and edit revision while withholding Host bookkeeping. */
 function modelTask(task: ScheduleCatalogEntry): ModelTask {
   const { involvedSessionIds: _involved, createdAt: _created, executionActive: _execution,
-    deliveryFloorEndsAt: _floor, lastDelivery, ...record } = task
+    deliveryFloorEndsAt: _floor, dependencyWait: _wait, lastDelivery, ...record } = task
   return {
     ...record, scheduledAtLocal: formatScheduleLocalTime(task, task.scheduledAt),
     ...lastDelivery === undefined ? {} : { lastDelivery: {

@@ -1,7 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import type { ISessions, SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
-import type { SessionPendingInteraction } from '@deepseek-ai/dsh-client-ui-session/client'
+import type { SessionDependencyWaits, SessionPendingInteraction } from '@deepseek-ai/dsh-client-ui-session/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionReadSnapshot } from '../src/client/model.ts'
@@ -33,6 +33,7 @@ function bench() {
   const list = createSnapshotStore<SessionListState>({ ids: [], byId: {}, phase: 'ready', projectionsBySession: {} })
   const sessions: Pick<ISessions, 'list' | 'binding'> = { list, binding: () => undefined }
   const pending = createSnapshotStore<ReadonlyMap<SessionId, SessionPendingInteraction>>(new Map())
+  const waits = createSnapshotStore<SessionDependencyWaits>(new Map())
   // The status table owns its reading model; this facade drives the most recently created one with a ready baseline.
   let latest: UiSessionStatus | undefined
   const model = () => {
@@ -44,7 +45,7 @@ function bench() {
     getSnapshot: () => model().getSnapshot(),
   }
   const create = (scope: Context = ctx, catalog: Pick<ISessions, 'list' | 'binding'> = sessions) => {
-    latest = new UiSessionStatus(scope, catalog, pending)
+    latest = new UiSessionStatus(scope, catalog, pending, waits)
     latest.reading.replace([])
     return latest
   }
@@ -68,7 +69,7 @@ function bench() {
     sessionId: id, completedTurn: 0, failed: false, readTurn: 0, manualUnread: false, ...value,
   })
   return {
-    ctx, list, pending, reading, remoteMark, create, status, row, setMainView, emitStatus, record,
+    ctx, list, pending, waits, reading, remoteMark, create, status, row, setMainView, emitStatus, record,
     subscribed: () => statusListener !== undefined,
   }
 }
@@ -240,6 +241,33 @@ describe('Session status pending interactions', () => {
     expect(changed).toHaveBeenCalledTimes(2)
   })
 
+  it('carries a published dependency wait, adds Sessions known only by their wait, and compares waits by value', () => {
+    const b = bench()
+    const listed = sessionId('listed')
+    const unlisted = sessionId('unlisted')
+    b.row(listed)
+    const service = b.status()
+    const listener = vi.fn()
+    service.subscribe(listener)
+    expect(service.getSnapshot().get(listed)).not.toHaveProperty('dependencyWait')
+
+    b.waits.set(new Map([[listed, { description: 'CI' }], [unlisted, {}]]))
+    expect(service.getSnapshot().get(listed)?.dependencyWait).toEqual({ description: 'CI' })
+    expect(service.getSnapshot().get(unlisted)).toEqual({
+      running: undefined, pendingInteraction: undefined, completionUnread: false, completionFailed: false, dependencyWait: {},
+    })
+    expect(listener).toHaveBeenCalledOnce()
+    const before = service.getSnapshot()
+
+    b.waits.set(new Map([[listed, { description: 'CI' }], [unlisted, {}]]))
+    expect(service.getSnapshot()).toBe(before)
+    b.waits.set(new Map([[listed, { description: 'CI' }], [unlisted, { description: 'Nico' }]]))
+    expect(service.getSnapshot().get(unlisted)?.dependencyWait).toEqual({ description: 'Nico' })
+    b.waits.set(new Map([[listed, { description: 'CI' }]]))
+    expect(service.getSnapshot().has(unlisted)).toBe(false)
+    expect(listener).toHaveBeenCalledTimes(3)
+  })
+
   it('contains a failing status subscriber and continues dispatch', () => {
     const b = bench()
     const service = b.status()
@@ -283,7 +311,7 @@ describe('session-status apply', () => {
     const b = bench()
     const provideRoot = vi.fn()
     b.ctx.provide('slots', { provideRoot } as never)
-    b.ctx.provide('uiSession', { pendingInteractions: b.pending } as never)
+    b.ctx.provide('uiSession', { pendingInteractions: b.pending, dependencyWaits: b.waits } as never)
     b.ctx.provide('sessions', { list: b.list, binding: () => undefined } as never)
     b.ctx.provide('remoteAccess', { whenAccess: () => () => {} } as never)
 

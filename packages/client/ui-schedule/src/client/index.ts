@@ -26,11 +26,17 @@
  * inside the row's hover card. Both project the same source, so N visible rows
  * issue one query rather than one per row. The header entry projects the same
  * source onto the open Session's active tasks.
+ *
+ * Dependency waits are active tasks the catalog marks with `dependencyWait`.
+ * The same catalog publishes them to ui-session's status, which turns the
+ * waiting rows blue, and each Session's menu starts or stops a wait.
  */
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import { IconCloseOutlineRegular, IconPauseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
@@ -46,6 +52,8 @@ import type { ScheduleId, ScheduleCatalogEntry, ScheduleDeleteResult } from '@de
 import { createCatalogSource, type CatalogDeleteOutcome } from './catalog-source.ts'
 import { createClearEnded } from './clear-ended.ts'
 import { createDeleteToastSource, ScheduleDeleteToast } from './DeleteToast.tsx'
+import { createDependencyWaitSource, sessionWaits } from './dependency-wait.ts'
+import { dependencyWaitMenu, STOP_WAIT_ICON, WAIT_ICON } from './dependency-wait-menu.ts'
 import { SCHEDULE_TASK_ID, SCHEDULE_TASK_KIND, scheduleTaskDefinition } from './definition.ts'
 import { ScheduleCatalogAction } from './ScheduleCatalogAction.tsx'
 import { ScheduleTurnCard, type ScheduleTurnCardInjected } from './ScheduleTurnCard.tsx'
@@ -75,10 +83,13 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   }
 }
 
-/** Required services for catalogs, ambient Session marks, the right Sidebar, Remote queries, linked-Session navigation, and access. */
+/**
+ * Required services for catalogs, ambient Session marks and wait status, the Session menu, the right Sidebar, Remote queries,
+ * linked-Session navigation, and access.
+ */
 export const inject = [
-  'slots', 'locale', 'remote', 'remote.schedule', 'conversation', 'uiConversation', 'uiWorkspace', 'sessions',
-  'workspaces', 'sidebarRightTabs', 'sidebarRight', 'remoteAccess',
+  'slots', 'locale', 'remote', 'remote.schedule', 'conversation', 'uiConversation', 'uiWorkspace', 'uiSession', 'sessions',
+  'workspaces', 'sidebarRightTabs', 'sidebarRight', 'remoteAccess', 'contextMenus',
 ]
 
 async function settle<T>(call: () => Promise<RemoteResult<T>>): Promise<RemoteResult<T> | undefined> {
@@ -296,5 +307,35 @@ export function apply(ctx: ClientContext): void {
       locale: NS,
       inject: () => ({ hooks: { catalog: manager.hooks.catalog } }),
     }, SessionScheduleHover))
+    yield ctx.uiSession.provideDependencyWaits(createDependencyWaitSource(manager.hooks.catalog))
+    yield ctx.remoteAccess.whenAccess('schedule/wait', function* () {
+      const startWait = async (sessionId: SessionId, title: string): Promise<void> => {
+        const result = await ctx.remote.schedule.wait({ sessionId, title }).catch((error: unknown) => {
+          console.warn('dependency wait rejected:', error)
+          return undefined
+        })
+        if (result?.ok === true) return
+        if (result !== undefined) console.warn('dependency wait refused:', result.error.message)
+        deleteToast.reportWaitFailed()
+      }
+      // Every wait task of the Session goes, so no stale wait keeps the row blue.
+      const stopWait = async (sessionId: SessionId): Promise<void> => {
+        const waits = sessionWaits(manager.hooks.catalog.getSnapshot(), sessionId)
+        const outcomes = await Promise.all(waits.map(wait => manager.onDelete(wait.id)))
+        deleteToast.reportStopWait(!outcomes.includes('failed'))
+      }
+      yield ctx.slots.inject('contextMenu.icon', function* () {
+        yield ctx.slots.register({ name: 'contextMenu.icon', key: WAIT_ICON }, IconPauseOutlineRegular)
+        yield ctx.slots.register({ name: 'contextMenu.icon', key: STOP_WAIT_ICON }, IconCloseOutlineRegular)
+      })
+      yield ctx.contextMenus.register(dependencyWaitMenu({
+        catalog: manager.hooks.catalog,
+        workspaces: ctx.workspaces.list,
+        locale: ctx.locale,
+        t: ctx.locale.bind(NS),
+        startWait: (sessionId, title) => { void startWait(sessionId, title) },
+        stopWait: (sessionId) => { void stopWait(sessionId) },
+      }))
+    })
   })
 }

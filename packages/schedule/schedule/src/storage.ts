@@ -64,6 +64,7 @@ function defaultSessionId(id: ScheduleId): SessionId {
  * Version-2 task schema accepting version-1 rows. New metadata is optional on disk. An explicit target
  * ignores the former Session binding; a missing target uses that binding or a stable create-once destination.
  * Normal decoding does not write. The next edit or delivery writes this current shape without `sessionId`.
+ * `dependencyWait` marks a task that `wait` created; every later write keeps it, and a rename sets its description to the new title.
  */
 export const scheduleTaskSchema = z.object({
   record: recordSchema,
@@ -76,6 +77,7 @@ export const scheduleTaskSchema = z.object({
   lastDelivery: deliveryReceiptSchema.optional(),
   deliveryHistory: deliveryHistorySchema.optional(),
   pendingDelivery: z.object({ targetSessionId: sessionIdSchema }).strict().optional(),
+  dependencyWait: z.object({ description: z.string().min(1).optional() }).strict().optional(),
 }).strict().transform(({ sessionId, target: savedTarget, lastDelivery, deliveryHistory, ...task }, context) => {
   const binding = savedTarget === undefined && sessionId !== undefined ? sessionIdSchema.safeParse(sessionId) : undefined
   if (binding?.success === false) {

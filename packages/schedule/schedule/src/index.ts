@@ -21,13 +21,13 @@ import { scheduleDomain, scheduleTaskSchema, type ScheduleTask } from './storage
 import { deliveryHistoryPage } from './delivery-history.ts'
 import { createScheduleRecord, updateScheduleRecord } from './update.ts'
 import {
-  ScheduleInputError, MIN_EVERY_INTERVAL_SECONDS,
+  ScheduleInputError, MIN_EVERY_INTERVAL_SECONDS, createEveryScheduleRecord, renderDependencyWaitSetupPrompt,
 } from './domain.ts'
 import type {
   ScheduleId, ScheduleCatalogEntry, ScheduleCreateRequest, ScheduleDeleteInactiveResult, ScheduleDeliveryHistoryRequest,
   ScheduleDeliveryHistoryResult, ScheduleEditRequest, ScheduleEditResult, ScheduleListRequest,
   ScheduleListResult, SchedulePatch, ScheduleRecord, ScheduleRunRequest, ScheduleRunResult, ScheduleSessionCreateSpec,
-  ScheduleTarget, ScheduleTargetRequest, ScheduleViewRequest, ScheduleViewResult,
+  ScheduleTarget, ScheduleTargetRequest, ScheduleViewRequest, ScheduleViewResult, ScheduleWaitRequest,
 } from './types.ts'
 export type * from './client.ts'
 export { SourceError } from './source-error.ts'
@@ -55,6 +55,7 @@ export {
   normalizeWeekdays,
   parseCronInput,
   parseWeeklyInput,
+  renderDependencyWaitSetupPrompt,
   renderReminderFraming,
   renderRecurringReminderBatchFraming,
   resolveEveryOccurrence,
@@ -100,6 +101,11 @@ export interface Config {
    * creates a Session at every delivery; omission defaults to 60. Timed and manual deliveries both wait for it.
    */
   newSessionIntervalSeconds?: number
+  /**
+   * Interval between the checks of a dependency wait, in whole seconds of at least 60;
+   * omission defaults to 3600. A wait keeps the interval in effect when it was created.
+   */
+  dependencyWaitSeconds?: number
 }
 
 /** Retained delivery-history window applied when the deployment states none. */
@@ -110,6 +116,9 @@ const DEFAULT_DELIVERY_HISTORY_RECORDS = 200
 
 /** Spacing between Session-creating deliveries of one task applied when the deployment states none. */
 const DEFAULT_NEW_SESSION_INTERVAL_SECONDS = 60
+
+/** Dependency-wait check interval applied when the deployment states none. */
+const DEFAULT_DEPENDENCY_WAIT_SECONDS = 3600
 
 /** Page size of a task list request that states none. */
 export const DEFAULT_LIST_LIMIT = 100
@@ -213,8 +222,10 @@ function revisedTask(
   if (patch.active === false) status = 'paused'
   else if (patch.active === true || changedRule && current.status === 'ended') status = 'active'
   const { pendingDelivery, ...kept } = current
+  const renamedWait = current.dependencyWait !== undefined && record.title !== current.record.title
   return scheduleTaskSchema.parse({
     ...kept, record, target: nextTarget,
+    ...(renamedWait ? { dependencyWait: { description: record.title } } : {}),
     involvedSessionIds: involved(actorSessionId, nextTarget, current.involvedSessionIds), status, updatedAt,
     ...(pendingDelivery === undefined || changedRule || retargeted ? {} : { pendingDelivery }),
   })
@@ -235,10 +246,13 @@ export class ScheduleService extends TypertRemoteService {
     deliveryHistoryRecords: z.number().step(1).min(1).max(10_000).default(DEFAULT_DELIVERY_HISTORY_RECORDS),
     newSessionIntervalSeconds: z.number().step(1).min(MIN_EVERY_INTERVAL_SECONDS).max(604_800)
       .default(DEFAULT_NEW_SESSION_INTERVAL_SECONDS),
+    dependencyWaitSeconds: z.number().step(1).min(MIN_EVERY_INTERVAL_SECONDS).default(DEFAULT_DEPENDENCY_WAIT_SECONDS),
   })
 
   /** Resolved retention and admission limits shared with the runtime that appends acknowledgments. */
   private readonly limits: ScheduleRuntimeLimits
+  /** Resolved interval of the `every` task each new dependency wait stores. */
+  private readonly dependencyWaitSeconds: number
   private readonly ready: Promise<Domain<typeof scheduleDomain>>
   private readonly initialized: PromiseLike<unknown>
   private chain: Promise<unknown> = Promise.resolve()
@@ -254,7 +268,7 @@ export class ScheduleService extends TypertRemoteService {
 
   /**
    * @param ctx - Host services owning storage, dispatch, and Session restoration.
-   * @param config - Validated delivery-history retention and new-Session admission configuration.
+   * @param config - Validated delivery-history retention, new-Session admission, and dependency-wait interval configuration.
    */
   constructor(ctx: Context, config: Config) {
     super(ctx, 'schedule')
@@ -278,6 +292,7 @@ export class ScheduleService extends TypertRemoteService {
       },
       newSessionIntervalMs: (config.newSessionIntervalSeconds ?? DEFAULT_NEW_SESSION_INTERVAL_SECONDS) * 1_000,
     }
+    this.dependencyWaitSeconds = config.dependencyWaitSeconds ?? DEFAULT_DEPENDENCY_WAIT_SECONDS
     this.ready = ctx.storageDomain.open(scheduleDomain).then(async (domain) => {
       try {
         for (const [key, task] of domain.table('tasks').entries()) {
@@ -450,6 +465,62 @@ export class ScheduleService extends TypertRemoteService {
   }
 
   /**
+   * Put one existing Session on hold until an outside dependency clears.
+   *
+   * The wait is an active `every` task that targets the Session and carries the `dependencyWait` marker reported by
+   * every task read. Its first occurrence is the acceptance instant, so once the task is stored the Host delivers the
+   * setup prompt through the ordinary delivery path, restoring the Session when needed; later occurrences follow every
+   * configured `dependencyWaitSeconds` and deliver the task's current prompt. The setup prompt asks the Agent to end
+   * the wait by deleting the task or to rename it and replace that prompt with its own check instruction through
+   * `schedule_edit`. Any deletion of the task ends the wait. The call replaces the Session's earlier active waits and
+   * leaves its other tasks alone; the replaced waits are announced to their involved Sessions as deleted, while the
+   * new wait is announced only by its setup delivery. A missing, blank, or over-long title, an archived or missing
+   * Session, and a Session a delegated child owns reject with `schedule/input-invalid`. Replacement is two writes:
+   * the earlier waits are deleted before the new task is stored, so a failure between them leaves the Session
+   * without a wait and rejects.
+   * @param request - Waiting Session and provisional task name.
+   * @param signal - Cancellation checked before persistence begins, including after FIFO waits.
+   * @returns The stored wait, due at its creation. Cancellation does not roll back an in-flight write.
+   */
+  @Remote('wait')
+  async wait(request: ScheduleWaitRequest, signal?: AbortSignal): Promise<ScheduleCatalogEntry> {
+    try {
+      const id = brandString<ScheduleId>(`schedule-${randomUUID()}`)
+      const now = Date.now()
+      const createdAt = new Date(now).toISOString()
+      // Unlike a created `every` task, the first occurrence is the acceptance instant itself,
+      // so the setup prompt arrives at once and the checks then follow one interval apart.
+      const record: ScheduleRecord = Object.freeze({
+        ...createEveryScheduleRecord(id, renderDependencyWaitSetupPrompt(), this.dependencyWaitSeconds, now, request.title),
+        scheduledAt: createdAt,
+      })
+      const target = await this.resolveTarget({ kind: 'session', sessionId: request.sessionId }, signal)
+      return await this.serialize(async () => {
+        const tasks = (await this.getDomain()).table('tasks')
+        signal?.throwIfAborted()
+        await this.validateTarget(target, signal)
+        signal?.throwIfAborted()
+        const earlier = activeSessionTasks(await this.getDomain(), request.sessionId)
+          .filter(task => task.dependencyWait !== undefined)
+        await this.removeRows(earlier.map(task => task.record.id), 'schedule wait replacement failed', true)
+        for (const task of earlier) this.queueNotification(task, undefined, 'deleted')
+        const task = scheduleTaskSchema.parse({
+          record, target, involvedSessionIds: involved(undefined, target, []), status: 'active',
+          createdAt, updatedAt: createdAt,
+          deliveryHistory: { records: [], earlierRecordsUnavailable: false, earlierRecordsPruned: false },
+          dependencyWait: {},
+        })
+        await tasks.put(id, task)
+        this.emitChanged()
+        this.runtime?.requestDrive()
+        return this.entry(task)
+      })
+    } catch (error: unknown) {
+      throwRemoteScheduleInput(error)
+    }
+  }
+
+  /**
    * Read one page of Host tasks without activating target Sessions.
    * @param request - Optional activity filter, page size, and offset.
    * @returns The requested page and total matching task count.
@@ -589,7 +660,9 @@ export class ScheduleService extends TypertRemoteService {
    * Update or delete one task and record the acting Agent's Session as involved; the Remote form omits that Session.
    *
    * An update applies every patch field in one write and recomputes the next occurrence when the rule changes or
-   * the task resumes. A supplied `expectedUpdatedAt` that differs from the stored value returns `schedule_conflict`.
+   * the task resumes. An update that changes a dependency wait's title also sets `dependencyWait.description` to the
+   * new title; any other update keeps the marker as stored, and deleting the task ends the wait. A supplied
+   * `expectedUpdatedAt` that differs from the stored value returns `schedule_conflict`.
    * @param request - Task identity and one update or delete operation.
    * @param actorSessionId - Session of the acting Agent, or undefined for a human caller.
    * @param signal - Cancellation checked before the durable write begins, including after FIFO waits.
@@ -739,6 +812,9 @@ export class ScheduleService extends TypertRemoteService {
       ...(this.runtime?.isExecutionActive(task.record.id) === true ? { executionActive: true as const } : {}),
       ...(floorEnd === undefined ? {} : { deliveryFloorEndsAt: new Date(floorEnd).toISOString() }),
       ...(task.lastDelivery === undefined ? {} : { lastDelivery: task.lastDelivery }),
+      ...(task.dependencyWait === undefined ? {} : {
+        dependencyWait: task.dependencyWait.description === undefined ? {} : { description: task.dependencyWait.description },
+      }),
     }
   }
 

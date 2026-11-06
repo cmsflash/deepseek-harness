@@ -18,7 +18,7 @@ export const inject = ['remote', 'remote.sessionStatus', 'remoteAccess', 'sessio
  * @param ctx - Client root context.
  */
 export function apply(ctx: Context): void {
-  const status = new UiSessionStatus(ctx, ctx.sessions, ctx.uiSession.pendingInteractions)
+  const status = new UiSessionStatus(ctx, ctx.sessions, ctx.uiSession.pendingInteractions, ctx.uiSession.dependencyWaits)
   ctx.slots.provideRoot({ hooks: { sessionStatus: status } })
   installReading(ctx, status)
 }

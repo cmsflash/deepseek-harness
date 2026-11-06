@@ -181,6 +181,15 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+/** What one Session waits on outside the user and its Agent. */
+export interface SessionDependencyWait {
+  /** Name of the dependency; absent until the publishing domain knows one. */
+  readonly description?: string
+}
+
+/** Dependency waits one domain publishes, indexed by Session identity. */
+export type SessionDependencyWaits = ReadonlyMap<SessionId, SessionDependencyWait>
+
 /**
  * Type of `ctx.uiSession`: the {@link UiSession} service plus the sub-services other Client packages provide beneath
  * it. A package declares its sub-service `x`, provided as the Cordis service `uiSession.x` and read as
@@ -278,6 +287,9 @@ export class UiSession extends Service {
   private readonly pendingDomains: RuntimePendingDomain[] = []
   private pendingSnapshot: ReadonlyMap<SessionId, SessionPendingInteractionBase> = new Map()
   private readonly pendingListeners = new Set<() => void>()
+  private readonly waitSources: HostObservable<SessionDependencyWaits>[] = []
+  private waitSnapshot: SessionDependencyWaits = new Map()
+  private readonly waitListeners = new Set<() => void>()
   private mainRetainId: SessionId | undefined
   private disposeMainRetain = (): void => {}
   private active = true
@@ -414,6 +426,51 @@ export class UiSession extends Service {
       }
     }, 'uiSession.registerPendingInteraction()')
     return (interaction, delegate) => domain.publish(interaction, delegate)
+  }
+
+  /**
+   * Read-only view of every Session's dependency wait, combined from the sources domains provide. The snapshot keeps
+   * its reference until a wait starts, ends, or changes its description; a throwing listener is reported without
+   * stopping later listeners.
+   */
+  readonly dependencyWaits: HostObservable<SessionDependencyWaits> = {
+    getSnapshot: () => this.waitSnapshot,
+    subscribe: (listener) => {
+      this.waitListeners.add(listener)
+      return () => { this.waitListeners.delete(listener) }
+    },
+  }
+
+  /**
+   * Publish one domain's dependency waits into {@link UiSession.dependencyWaits}, which the Session status table reads.
+   * When two sources name the same Session, the earlier registration wins.
+   * @param source - waits indexed by Session; its snapshot keeps its identity between changes.
+   * @returns disposer owned by the caller's Cordis fiber.
+   */
+  provideDependencyWaits(source: HostObservable<SessionDependencyWaits>): () => void {
+    const dispose = this.ctx.effect(() => {
+      this.waitSources.push(source)
+      const unsubscribe = source.subscribe(() => { this.publishDependencyWaits() })
+      this.publishDependencyWaits()
+      return () => {
+        unsubscribe()
+        this.waitSources.splice(this.waitSources.indexOf(source), 1)
+        this.publishDependencyWaits()
+      }
+    }, 'uiSession.provideDependencyWaits()')
+    return () => { void dispose() }
+  }
+
+  private publishDependencyWaits(): void {
+    const next = new Map<SessionId, SessionDependencyWait>()
+    for (const source of this.waitSources) {
+      for (const [sessionId, wait] of source.getSnapshot()) {
+        if (!next.has(sessionId)) next.set(sessionId, wait)
+      }
+    }
+    if (sameDependencyWaits(this.waitSnapshot, next)) return
+    this.waitSnapshot = next
+    notifySubscribers(this.waitListeners, '[ui-session] dependency waits')
   }
 
   private rebuildBindings(): void {
@@ -646,6 +703,16 @@ function samePendingInteractions(
   if (left.size !== right.size) return false
   for (const [sessionId, interaction] of left) {
     if (right.get(sessionId) !== interaction) return false
+  }
+  return true
+}
+
+// Compared by value: a publisher may rebuild equal waits on every catalog read.
+function sameDependencyWaits(left: SessionDependencyWaits, right: SessionDependencyWaits): boolean {
+  if (left.size !== right.size) return false
+  for (const [id, wait] of left) {
+    const candidate = right.get(id)
+    if (candidate === undefined || candidate.description !== wait.description) return false
   }
   return true
 }

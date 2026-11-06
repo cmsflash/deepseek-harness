@@ -88,6 +88,7 @@ async function harness(initiallyAllowed: boolean, driven = false) {
   ctx.provide('slots', { provideRoot: () => () => {} } as never)
   ctx.provide('uiSession', {
     pendingInteractions: createSnapshotStore<ReadonlyMap<SessionId, SessionPendingInteraction>>(new Map()),
+    dependencyWaits: createSnapshotStore(new Map()),
   } as never)
   const report = vi.spyOn(console, 'error').mockImplementation(() => {})
   await ctx.plugin({ inject, apply }).await()

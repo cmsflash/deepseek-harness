@@ -107,14 +107,17 @@ All callers use the same `ScheduleCreateRequest`, `ScheduleCatalogEntry`, `Sched
 | `deleteInactive()` | Remove only `ended` tasks in one batch, preserve active and paused tasks, and return `{ deleted }`. An empty set performs no write. |
 | `run({ id }, signal?)` | Deliver now through normal admission without changing the scheduled occurrence or lifecycle. |
 | `deliveryLimits()` | Read the configured minimum spacing for `new` targets. |
+| `wait({ sessionId, title }, signal?)` | Hold one existing Session until an outside dependency clears, replacing that Session's earlier active waits. |
 
-Remote routes expose `create`, `list`, `catalog`, `view`, `history`, `edit`, `deleteInactive`, `run`, and `deliveryLimits`; the transport wrappers delegate to the same management methods. Remote validation failures use `schedule/input-invalid` with the Schedule input code. Native callers receive `ScheduleInputError`.
+Remote routes expose `create`, `list`, `catalog`, `view`, `history`, `edit`, `deleteInactive`, `run`, `deliveryLimits`, and `wait`; the transport wrappers delegate to the same management methods. Remote validation failures use `schedule/input-invalid` with the Schedule input code. Native callers receive `ScheduleInputError`.
 
 A successful nonempty `deleteInactive` batch emits `schedule/changed` for readers to refresh; it queues no Agent notices. A rejected batch also emits that event so readers discard stale state. A normal failure preserves all rows; an `unknown-state` failure can have removed rows and quarantines the domain until reopening. The failed call rejects instead of reporting a deletion count.
 
 An update may replace title, prompt, typed timing, target, or activity. Omitted fields keep their values. A changed rule or explicit resume computes a future occurrence at FIFO acceptance; equivalent timing and descriptive edits keep the committed target. A delivered one-shot needs new future timing to resume. Retargeting does not require converting its timing kind.
 
 `expectedUpdatedAt` is an optional optimistic comparison. A string compares with the saved revision; explicit `null` compares with an absent revision. Mismatch returns `schedule_conflict`. An edit of a row without a revision creates one; later revisions advance monotonically even if the clock rolls back. Cancellation is checked before the write begins, and a started durable write is not rolled back.
+
+`wait` stores an active `every` task with a `session` target whose first occurrence is due at once, so the Host delivers its setup prompt through the ordinary delivery path immediately; later occurrences follow every Host `dependencyWaitSeconds`. The setup prompt asks the Agent to work out what the work waits on, then either delete the task or rename it and replace the prompt with its own check instruction through `schedule_edit`. The task's `ScheduleCatalogEntry` carries `dependencyWait`, whose `description` becomes the task's title whenever an update changes that title. Every deletion path, including `edit` with `action: "delete"` and an archiving stop, ends the wait. The [package README](../../packages/schedule/schedule/README.md#model-experience) quotes the setup prompt and lists the costs of a wait.
 
 <a id="timing-edits"></a>
 ## Timing edits
@@ -200,6 +203,26 @@ async submit(id: ScheduleId, candidate: AutomationCandidate): Promise<void>
 async create( request: ScheduleCreateRequest, actorSessionId?: SessionId, signal?: AbortSignal, ): Promise<ScheduleCatalogEntry>
 
 /**
+ * Put one existing Session on hold until an outside dependency clears.
+ *
+ * The wait is an active `every` task that targets the Session and carries the `dependencyWait` marker reported by
+ * every task read. Its first occurrence is the acceptance instant, so once the task is stored the Host delivers the
+ * setup prompt through the ordinary delivery path, restoring the Session when needed; later occurrences follow every
+ * configured `dependencyWaitSeconds` and deliver the task's current prompt. The setup prompt asks the Agent to end
+ * the wait by deleting the task or to rename it and replace that prompt with its own check instruction through
+ * `schedule_edit`. Any deletion of the task ends the wait. The call replaces the Session's earlier active waits and
+ * leaves its other tasks alone; the replaced waits are announced to their involved Sessions as deleted, while the
+ * new wait is announced only by its setup delivery. A missing, blank, or over-long title, an archived or missing
+ * Session, and a Session a delegated child owns reject with `schedule/input-invalid`. Replacement is two writes:
+ * the earlier waits are deleted before the new task is stored, so a failure between them leaves the Session
+ * without a wait and rejects.
+ * @param request - Waiting Session and provisional task name.
+ * @param signal - Cancellation checked before persistence begins, including after FIFO waits.
+ * @returns The stored wait, due at its creation. Cancellation does not roll back an in-flight write.
+ */
+@Remote('wait') async wait(request: ScheduleWaitRequest, signal?: AbortSignal): Promise<ScheduleCatalogEntry>
+
+/**
  * Read one page of Host tasks without activating target Sessions.
  * @param request - Optional activity filter, page size, and offset.
  * @returns The requested page and total matching task count.
@@ -280,7 +303,9 @@ async history(request: ScheduleDeliveryHistoryRequest): Promise<ScheduleDelivery
  * Update or delete one task and record the acting Agent's Session as involved; the Remote form omits that Session.
  *
  * An update applies every patch field in one write and recomputes the next occurrence when the rule changes or
- * the task resumes. A supplied `expectedUpdatedAt` that differs from the stored value returns `schedule_conflict`.
+ * the task resumes. An update that changes a dependency wait's title also sets `dependencyWait.description` to the
+ * new title; any other update keeps the marker as stored, and deleting the task ends the wait. A supplied
+ * `expectedUpdatedAt` that differs from the stored value returns `schedule_conflict`.
  * @param request - Task identity and one update or delete operation.
  * @param actorSessionId - Session of the acting Agent, or undefined for a human caller.
  * @param signal - Cancellation checked before the durable write begins, including after FIFO waits.

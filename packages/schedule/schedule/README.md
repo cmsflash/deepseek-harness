@@ -57,6 +57,7 @@ The service requires `agents`, `sessions`, `storageDomain`, and `sessionPersiste
 | `deliveryHistoryDays` | `30` | Retain 1–3650 days of receipts, measured back from each appended delivery. |
 | `deliveryHistoryRecords` | `200` | Retain the newest 1–10,000 receipts per task. |
 | `newSessionIntervalSeconds` | `60` | Delivery floor for `new` targets, from 60 through 604,800 seconds. |
+| `dependencyWaitSeconds` | `3600` | Interval between the checks of a dependency wait, in whole seconds of at least 60; an existing wait keeps the interval it was created with. |
 
 The [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-schedule) defines all fields. Remote `deliveryLimits()` exposes the effective new-Session interval for UI hints.
 
@@ -75,6 +76,8 @@ The `session` target reuses an existing, unarchived, non-delegated Session; unlo
 `list({ active?, limit?, offset? })`, `catalog()`, `view({ id })`, `history({ id, limit, before? })`, and `run({ id })` serve every Host task. Remote `create` and `edit` delegate to the same native methods. The package root and `/client` expose the same unprefixed types. `ScheduleId` is type-only; `brandString<ScheduleId>(value)` from `dsh-brand` brands an admitted string without validating or generating an id. Remote input failures use `schedule/input-invalid` with `details.code`.
 
 `deleteInactive()` removes all ended tasks in one domain batch and preserves active and paused tasks. It returns the removed count; an empty ended set performs no write. A successful nonempty batch emits `schedule/changed` without Agent notices. A rejected batch also emits the event and rejects without a count; normal failure preserves all rows, while an `unknown-state` failure may have removed rows and quarantines the domain until reopening.
+
+`wait({ sessionId, title }, signal?)` puts one existing Session on hold until an outside dependency clears; `title` is a provisional task name that follows the creation rules. It stores an active `every` task with a `session` target whose first occurrence is the call's acceptance instant, so the Host delivers the setup prompt quoted under [Model Experience](#model-experience) at once; later checks follow every `dependencyWaitSeconds`. The setup prompt asks the Agent to work out what the work waits on and then either delete the task or name it: a `schedule_edit` update sets the task's title and replaces its prompt with the Agent's own check instruction. The task carries a `dependencyWait` marker in every `ScheduleCatalogEntry`; an update that changes the title sets `dependencyWait.description` to the new title, and any other update keeps the marker as stored. The model tools omit the marker from their results. The call replaces the Session's earlier active waits, announcing them to involved Sessions as deleted, and leaves the Session's other tasks alone; the new wait is announced only by its setup delivery. Every deletion path, including `edit` with `action: "delete"` and an archiving stop, ends the wait. Target and title failures reject with `schedule/input-invalid`.
 
 <a id="storage-format"></a>
 ### Storage format and upgrades
@@ -115,6 +118,7 @@ One current JSON task has this envelope; the table key must equal `record.id`:
 | `createdAt`, `updatedAt` | Optional known timestamps. Unknown historical values stay absent. |
 | `lastDelivery`, `deliveryHistory` | Optional receipt and history. A missing history exposes the latest receipt and marks earlier records unavailable; no stored instruction snapshot or destination is invented. [Saved deliveries](../../../docs/subsystems/schedule.md#saved-delivery-records) defines receipt fields and retention. |
 | `pendingDelivery` | Optional `{ targetSessionId }` reservation before creating a per-delivery Session. |
+| `dependencyWait` | Optional `{ description? }` marker of a task that `wait` created, accepted on rows of both versions; every later write keeps it, and a rename sets `description` to the new title. |
 
 Current writers store explicit target, status, involvement, and history, omit top-level `sessionId`, and keep timestamps absent when unknown. Both versions decode into one task type using optional fields and defaults, without row-level versions. Existing timing kinds and committed occurrences are preserved. Custom text starting with `DTSTART` selects RRULE; other text selects Cron with the chosen zone, and the Host validates it. Model authoring tools expose RRULE only; user labels say Custom/Customize.
 
@@ -333,6 +337,30 @@ Each notice adds fixed text and the JSON-encoded id and title to the next reques
 
 Notices append at the next step boundary and preserve the existing request prefix.
 
+### Dependency-wait setup
+
+#### What the model sees
+
+A new wait's first occurrence is due at its creation, so the setup prompt below arrives at once as the `reminder_prompt` of a due recurring reminder, JSON-encoded inside the recurring batch framing above; the `schedule_id` beside it names the task. The setup prompt asks the Agent to write the instruction for the later checks itself with `schedule_edit`, so later checks carry the Agent's own text; until the Agent replaces the prompt, every check repeats the setup prompt.
+
+##### Setup prompt
+
+```markdown
+The user has put this conversation on hold until something outside it happens, such as a colleague's reply or review, or a job finishing. This scheduled task repeats until it is deleted.
+Work out from the conversation what the work is waiting on, then do one of these:
+- If nothing outside the conversation is blocking the work, delete this task with schedule_edit (action delete) and say so in one line.
+- If it has already happened, delete this task with schedule_edit (action delete) and continue the work.
+- Otherwise, use schedule_edit (action update) to set this task's title to a short noun phrase naming what the work is waiting on, such as "Nico's review of PR 123", and its prompt to a self-contained instruction for the later checks: what to check and how, ending with "If it has happened, delete this task with schedule_edit (action delete), then <the next step of the work>. Otherwise, reply with one short line saying what you checked, and do nothing else." Leave its rrule and target unchanged. Then reply with one short line naming what the work is waiting on.
+```
+
+#### Token effect
+
+Creating a wait costs one setup turn in the waiting Session at once: the batch framing and the setup prompt join its history, and the Agent's reply costs a model request. After that, each check adds the framing and the task's current prompt and costs one turn every `dependencyWaitSeconds` until the wait ends.
+
+#### KV Cache effect
+
+Check messages append to the waiting Session's history and preserve its existing request prefix. Storing, replacing, or deleting a wait rewrites no model-visible message.
+
 ## Known Limitations and Deferred Work
 
 <a id="known-limitations-and-deferred-work"></a>
@@ -345,6 +373,9 @@ Notices append at the next step boundary and preserve the existing request prefi
 - JSON serializes the whole unit including retained histories, and open loads all tasks. Pagination bounds response counts, not storage, memory, prompt bytes, or write cost.
 - The delivery floor is 60 seconds, or the configured interval for `new` targets, measured from the previous occurrence. Late deliveries collapse missed occurrences; per-delivery Sessions can overlap without a concurrency cap.
 - Recovery checks the latest receipt Session before delivery. Change notices are best-effort and reach only loaded involved Agents.
+- Each dependency-wait check, starting with the setup delivery at creation, is a turn in the waiting Session: it adds the task message and the Agent's reply to that Session's history and costs a model request, then again every `dependencyWaitSeconds` until the wait ends. The Host never evaluates the dependency; the Agent decides at each check whether it still blocks the work.
+- An Agent whose preset lacks the schedule tools can neither name nor end its wait, so it receives the setup prompt every interval until the user deletes the wait. If the Agent skips the setup and leaves the prompt unchanged, the setup prompt repeats every interval; it still works as a check, because it asks the Agent to delete the task and continue once the dependency has happened.
+- Replacing a wait is two writes: the earlier waits are deleted before the new task is stored, so a failure between them leaves the Session without a wait and rejects.
 
 <a id="dev-note"></a>
 ### Dev Note

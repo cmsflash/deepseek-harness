@@ -11,6 +11,7 @@ import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-
 import type {
   SessionStatusSnapshot,
 } from '@deepseek-ai/dsh-client-ui-session-status/client'
+import type { SessionDependencyWait } from '@deepseek-ai/dsh-client-ui-session/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { TextSearchIndex, type SearchKeys } from '@deepseek-ai/dsh-util-text-search'
 import type {} from '@deepseek-ai/dsh-token-meter/client'
@@ -72,6 +73,8 @@ export interface SessionNode {
   completed: boolean
   /** Latest unread completion ended with an execution error. */
   failed: boolean
+  /** What the Session waits on outside the user and its Agent, while a domain publishes it. */
+  dependencyWait?: SessionDependencyWait
   /** In the registry-global pin set: leads its section, reorderable only among pinned rows. */
   pinned: boolean
   /** In the registry-global archive set: shown grayed in place and not openable. */
@@ -122,6 +125,8 @@ export interface SearchResultNode {
   completed: boolean
   /** Latest unread completion ended with an execution error. */
   failed: boolean
+  /** What the Session waits on outside the user and its Agent, while a domain publishes it. */
+  dependencyWait?: SessionDependencyWait
   /** In the registry-global archive set: shown grayed and not openable. */
   archived: boolean
   snippet?: string
@@ -470,6 +475,7 @@ function sessionNode(
     ...(root === undefined || root === '' ? {} : { cwd: root }),
     costUsd: threadCostUsd(list, s.id),
     ...(pendingInteraction === undefined ? {} : { pendingInteraction }),
+    ...(status?.dependencyWait === undefined ? {} : { dependencyWait: status.dependencyWait }),
   }
 }
 
@@ -689,6 +695,7 @@ export function deriveSearchResults(
           : { pendingInteraction }),
         completed: status?.completionUnread === true,
         failed: status?.completionFailed === true,
+        ...(status?.dependencyWait === undefined ? {} : { dependencyWait: status.dependencyWait }),
         archived: archived.has(summary.id),
         ...match === undefined ? {} : { snippet: match.snippet },
       }

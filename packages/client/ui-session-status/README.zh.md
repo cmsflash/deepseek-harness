@@ -62,7 +62,7 @@ Web bundle 中唯一的 `ui-session-status` 行同时加载两个面：宿主阅
 
 只有有序订阅流更新前端记录，修改请求仅回复成功或失败。同步流先发送有权访问的完整快照，再推送完整记录。只有 `ctx.remoteAccess` 允许 `sessionStatus/follow` 时，前端才通过 `ctx.remote.$stream` 和 Gateway 的 `RemoteSnapshotStream` 跟随这些记录，因此 LiveShare 查看者不打开该流，`readingReady` 保持 false；流正常结束时返回带 Gateway `gateway/carrier-lost` code 的错误，因此流会重连，下一个快照替换记录。已有的访问流在授权变化时结束阅读订阅，前端重连后取得新快照。卸载会关闭订阅并清空记录，尚未返回的元数据查询不能再提交标记。
 
-前端插件把会话列表基线、`api-session/status` 事件、ui-session 的待交互请求和阅读记录汇总为状态表，并以 `uiSession.sessionStatus` 的名字挂在 `ctx.uiSession` 下。它还确认主视图持有的会话。确认需要窗口可见且聚焦、会话已打开、经过一个渲染帧，且已加载的正文到达完成轮次。窗口聚焦只推进自然已读位置。主视图切换到另一个会话时，插件会在阅读基线就绪后检查该会话的手动未读标记，并在下一次确认时清除已有标记；同一会话只是更换 binding 不算切换，之后的确认保留手动标记。
+前端插件把会话列表基线、`api-session/status` 事件、ui-session 的待交互请求与依赖等待，以及阅读记录汇总为状态表，并以 `uiSession.sessionStatus` 的名字挂在 `ctx.uiSession` 下。它还确认主视图持有的会话。确认需要窗口可见且聚焦、会话已打开、经过一个渲染帧，且已加载的正文到达完成轮次。窗口聚焦只推进自然已读位置。主视图切换到另一个会话时，插件会在阅读基线就绪后检查该会话的手动未读标记，并在下一次确认时清除已有标记；同一会话只是更换 binding 不算切换，之后的确认保留手动标记。
 
 </details>
 

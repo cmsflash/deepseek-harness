@@ -454,6 +454,12 @@ export interface ScheduleDeliveryHistoryMiss {
 /** One saved-delivery page, or a non-mutating lookup miss. */
 export type ScheduleDeliveryHistoryResult = ScheduleDeliveryHistoryPage | ScheduleDeliveryHistoryMiss
 
+/** Marks a recurring task that holds its target Session until an outside dependency clears. */
+export interface ScheduleDependencyWait {
+  /** What the Session waits on, as the wait task's current title names it; absent until that title changes after creation. */
+  readonly description?: string
+}
+
 /** Browser-safe Host task state. */
 export type ScheduleCatalogEntry = ScheduleRecord & {
   /** Destination of the next delivery. */
@@ -478,6 +484,8 @@ export type ScheduleCatalogEntry = ScheduleRecord & {
   readonly deliveryFloorEndsAt?: string
   /** Most recent durably acknowledged inbox delivery, when available. */
   readonly lastDelivery?: ScheduleDeliveryReceipt
+  /** Present when the task holds its target Session until an outside dependency clears; names the dependency once the task is renamed. */
+  readonly dependencyWait?: ScheduleDependencyWait
 }
 
 /** Host task creation request. */
@@ -490,6 +498,14 @@ export interface ScheduleCreateRequest {
   readonly timing: ScheduleTiming
   /** Delivery destination; omission creates one Session at first delivery and reuses it. */
   readonly target?: ScheduleTargetRequest
+}
+
+/** Request that holds one existing Session until an outside dependency clears, replacing that Session's earlier waits. */
+export interface ScheduleWaitRequest {
+  /** Existing Session that waits and receives each check. */
+  readonly sessionId: SessionId
+  /** Provisional task name of at most 120 characters, non-empty after trimming, kept until the Agent names the dependency. */
+  readonly title: string
 }
 
 /** Host-wide task list request. */

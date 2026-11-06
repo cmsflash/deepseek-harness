@@ -14,6 +14,7 @@ kind: "package-reference"
 
 ## 目录
 
+- [依赖等待](#dependency-waits)
 - [访问 Hook](#access-hooks)
 - [子服务](#sub-services)
 - [模型体验](#model-experience)
@@ -21,6 +22,11 @@ kind: "package-reference"
 - [开发备注](#dev-note)
 
 -----
+
+<a id="dependency-waits"></a>
+## 依赖等待
+
+各领域通过 `ctx.uiSession.provideDependencyWaits(source)` 发布依赖等待，即从 Session 映射到其在用户与 Agent 之外所等待事项的可观察 map。`ctx.uiSession.dependencyWaits` 合并各来源；来源列出某个等待期间，[Session 状态表](../ui-session-status/README.zh.md)把它报告为该 Session 的 `dependencyWait`。等待按描述比较，因此重建出的相同等待不会通知任何订阅者。两个来源指向同一 Session 时以先注册者为准；来源随提供它的插件一同移除。
 
 <a id="access-hooks"></a>
 ## 访问 Hook

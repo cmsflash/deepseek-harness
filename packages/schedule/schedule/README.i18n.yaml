@@ -21,11 +21,11 @@
   en: 2eff756820c6825c
   zh: df7fab103eeb9545
 /deepseek-ai-dsh-schedule/understand-the-implementation/configuration-and-management-api:
-  en: 27110a754a4e6b96
-  zh: f9680531aef71650
+  en: 4957af0de862c654
+  zh: 4e764e408e26052a
 /deepseek-ai-dsh-schedule/understand-the-implementation/storage-format-and-upgrades:
-  en: ef3d3bc02b5edb29
-  zh: 820b13f2d28e4df6
+  en: 5f7935a6ec6fd2d2
+  zh: 5006eb2ca2941bf0
 /deepseek-ai-dsh-schedule/understand-the-implementation/storage-format-and-upgrades/timing-record-fields:
   en: 93d9eb94a142fc0c
   zh: c997efbe182ab062
@@ -116,9 +116,24 @@
 /deepseek-ai-dsh-schedule/model-experience/change-notices-in-involved-sessions/kv-cache-effect:
   en: ded4518f433d2ed9
   zh: 8a9fb97f9926189c
+/deepseek-ai-dsh-schedule/model-experience/dependency-wait-setup:
+  en: bb1891fe7d9eef54
+  zh: 265a42f6ffa9164c
+/deepseek-ai-dsh-schedule/model-experience/dependency-wait-setup/what-the-model-sees:
+  en: 8cd9c1deb401651f
+  zh: f76639c912bace4b
+/deepseek-ai-dsh-schedule/model-experience/dependency-wait-setup/what-the-model-sees/setup-prompt:
+  en: d84314bc4f7e0821
+  zh: ce3dc509cbc0fa3f
+/deepseek-ai-dsh-schedule/model-experience/dependency-wait-setup/token-effect:
+  en: a5be8cb1596899b3
+  zh: 8c928bfe1c8dc811
+/deepseek-ai-dsh-schedule/model-experience/dependency-wait-setup/kv-cache-effect:
+  en: 307845cfd9378081
+  zh: 468c61335fa30a3e
 /deepseek-ai-dsh-schedule/known-limitations-and-deferred-work:
-  en: 04c9146348ff703d
-  zh: c2e6775c965d8548
+  en: 0e078e29645db9aa
+  zh: e516563637443cf1
 /deepseek-ai-dsh-schedule/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: e88aeb617ffb74ea

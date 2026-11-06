@@ -3,6 +3,7 @@
   - menuitem "Rename"
   - menuitem "Mark as unread"
   - menuitem "Fork session"
+  - menuitem "Wait on dependency"
   - separator
   - menuitem "Copy Session ID"
   - menuitem "Open in"

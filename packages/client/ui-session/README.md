@@ -14,6 +14,7 @@ Domain plugins publish requests awaiting the user through `ctx.uiSession.registe
 
 ## Table of Contents
 
+- [Dependency waits](#dependency-waits)
 - [Access Hooks](#access-hooks)
 - [Sub-services](#sub-services)
 - [Model Experience](#model-experience)
@@ -21,6 +22,11 @@ Domain plugins publish requests awaiting the user through `ctx.uiSession.registe
 - [Dev Note](#dev-note)
 
 -----
+
+<a id="dependency-waits"></a>
+## Dependency waits
+
+Domains publish dependency waits with `ctx.uiSession.provideDependencyWaits(source)`, an observable map from a Session to what it waits on outside the user and its Agent. `ctx.uiSession.dependencyWaits` combines the sources, and the [Session status table](../ui-session-status/README.md) reports a wait as that Session's `dependencyWait` while its source lists it. Waits are compared by description, so an equal rebuilt wait notifies nobody. When two sources name one Session, the earlier registration wins; a source leaves with the plugin that provided it.
 
 <a id="access-hooks"></a>
 ## Access Hooks

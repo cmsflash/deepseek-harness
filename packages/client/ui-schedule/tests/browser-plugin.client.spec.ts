@@ -10,10 +10,12 @@ import { apply, inject } from '../src/client/index.ts'
 import { apply as applyNode } from '../src/index.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionDependencyWaits } from '@deepseek-ai/dsh-client-ui-session/client'
+import type { ContextMenus, MenuAction, MenuContribution } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type { WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {
   ScheduleEditRequest, ScheduleEditResult, ScheduleId, ScheduleInputErrorCode, ScheduleRunRequest, ScheduleRunResult,
-  ScheduleCatalogEntry, ScheduleCreateRequest, ScheduleDeleteInactiveResult,
+  ScheduleCatalogEntry, ScheduleCreateRequest, ScheduleDeleteInactiveResult, ScheduleDependencyWait,
 } from '@deepseek-ai/dsh-schedule/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-api-remotes/client'
 import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
@@ -87,6 +89,36 @@ class RemoteStub extends Service {
   }
 }
 
+const uiSessionStubs = new WeakMap<Context, UiSessionStub>()
+
+// Records the dependency-wait sources a caller provides, held by the caller's fiber like ui-session's own.
+class UiSessionStub extends Service {
+  readonly waitSources = new Set<HostObservable<SessionDependencyWaits>>()
+
+  constructor(ctx: Context) {
+    super(ctx, 'uiSession')
+  }
+
+  provideDependencyWaits(source: HostObservable<SessionDependencyWaits>): () => void {
+    const dispose = this.ctx.effect(() => {
+      this.waitSources.add(source)
+      return () => { this.waitSources.delete(source) }
+    })
+    return () => { void dispose() }
+  }
+}
+
+const sessionMenus = new WeakMap<Context, Set<MenuContribution<'session'>>>()
+
+/** Resolve the dependency-wait row the plugin contributed for one Session. */
+async function waitAction(ctx: Context, sessionId: SessionId): Promise<MenuAction> {
+  const [contribution] = sessionMenus.get(ctx)!
+  if (contribution === undefined) throw new Error('no Session menu contribution')
+  const [action] = await contribution.resolve({ sessionId, displayTitle: sessionId }, new AbortController().signal)
+  if (action === undefined) throw new Error('the Session menu offered no wait row')
+  return action
+}
+
 async function baseContext(
   remote: RemoteStubInput = { $on: () => () => {} },
   sidebar: SidebarStubs = sidebarStubs(),
@@ -105,6 +137,16 @@ async function baseContext(
     provider.provide('remote.schedule', (remote.schedule ?? {}) as never)
   } }).await()
   ctx.provide('uiWorkspace', { openSession: vi.fn(), startSession: vi.fn() } as never)
+  uiSessionStubs.set(ctx, new UiSessionStub(ctx))
+  const menus = new Set<MenuContribution<'session'>>()
+  sessionMenus.set(ctx, menus)
+  const register: ContextMenus['register'] = (contribution) => {
+    if (contribution.target !== 'session') throw new Error(`unexpected menu target ${contribution.target}`)
+    const session = contribution as MenuContribution<'session'>
+    menus.add(session)
+    return () => { menus.delete(session) }
+  }
+  ctx.provide('contextMenus', { register } as never)
   ctx.provide('sidebarRightTabs', { register: sidebar.register } as never)
   ctx.provide('sidebarRight', { openTab: sidebar.openTab, tabsIn: sidebar.tabsIn } as never)
   const id = 'cold-original' as SessionId
@@ -130,6 +172,25 @@ function declareHeader(ctx: Context): () => void {
       'conversation.session.header.utilities': { kind: 'list', scope: 'session' },
     },
   } as never, Empty)
+}
+
+function declareWaitSeats(ctx: Context): () => void {
+  return ctx.slots.register({
+    name: 'root',
+    children: {
+      'contextMenu.icon': { kind: 'keyed', scope: 'root', inline: true },
+      'shell.overlay': { kind: 'list', scope: 'root' },
+    },
+  } as never, Empty)
+}
+
+function waitEntry(id: string, sessionId: SessionId, dependencyWait?: ScheduleDependencyWait): ScheduleCatalogEntry {
+  return {
+    id: id as ScheduleId, target: { kind: 'session', sessionId }, involvedSessionIds: [sessionId], status: 'active',
+    kind: 'every', title: `Task ${id}`, prompt: 'Check',
+    everySeconds: 3600, scheduledAt: '2099-01-01T00:00:00.000Z',
+    ...(dependencyWait === undefined ? {} : { dependencyWait }),
+  }
 }
 
 function declareTranscriptSeats(ctx: Context): () => void {
@@ -205,8 +266,8 @@ describe('ui-schedule browser half', () => {
 
   it('declares only the services used by registration', () => {
     expect(inject).toEqual([
-      'slots', 'locale', 'remote', 'remote.schedule', 'conversation', 'uiConversation', 'uiWorkspace', 'sessions',
-      'workspaces', 'sidebarRightTabs', 'sidebarRight', 'remoteAccess',
+      'slots', 'locale', 'remote', 'remote.schedule', 'conversation', 'uiConversation', 'uiWorkspace', 'uiSession', 'sessions',
+      'workspaces', 'sidebarRightTabs', 'sidebarRight', 'remoteAccess', 'contextMenus',
     ])
   })
 
@@ -733,6 +794,138 @@ describe('ui-schedule browser half', () => {
       expect(ctx.slots.entries('sidebar.session.row.leading')).toEqual([])
       expect(ctx.slots.entries('sidebar.session.row.hover')).toEqual([])
     } finally {
+      owner()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('publishes the catalog\'s dependency waits to the Session status while its fiber lives', async () => {
+    const waiting = 'waiting-session' as SessionId
+    const catalog = vi.fn().mockResolvedValue({
+      ok: true, value: [waitEntry('wait', waiting, { description: 'Nico' }), waitEntry('plain', 'other' as SessionId)],
+    })
+    const ctx = await baseContext({ schedule: { catalog }, $on: () => () => {} })
+    const stub = uiSessionStubs.get(ctx)!
+    const fiber = ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    try {
+      expect(stub.waitSources.size).toBe(1)
+      const source = [...stub.waitSources][0]!
+      const off = source.subscribe(vi.fn())
+      await vi.waitFor(() => { expect(source.getSnapshot()).toEqual(new Map([[waiting, { description: 'Nico' }]])) })
+      off()
+      await fiber.dispose()
+      expect(stub.waitSources.size).toBe(0)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('offers the wait row only while the current Peer may start a wait', async () => {
+    for (const allowed of [false, true]) {
+      const ctx = await baseContext(undefined, undefined, action => action !== 'schedule/wait' || allowed)
+      const owner = declareWaitSeats(ctx)
+      const fiber = ctx.plugin({ inject: [...inject], apply })
+      await fiber.await()
+      try {
+        const rows = [...sessionMenus.get(ctx)!]
+        const icons = ctx.slots.entries('contextMenu.icon').map(entry => entry.options.key)
+        if (!allowed) {
+          expect(rows).toEqual([])
+          expect(icons).toEqual([])
+          continue
+        }
+        expect(rows).toEqual([expect.objectContaining({ id: 'schedule.dependency-wait', target: 'session', order: 350 })])
+        expect(icons).toEqual(['schedule.wait', 'schedule.stopWait'])
+        expect(await waitAction(ctx, 'cold-original' as SessionId))
+          .toMatchObject({ id: 'wait', label: en['wait.menu'], icon: { key: 'schedule.wait' } })
+        await fiber.dispose()
+        expect([...sessionMenus.get(ctx)!]).toEqual([])
+        expect(ctx.slots.entries('contextMenu.icon')).toEqual([])
+      } finally {
+        await fiber.dispose()
+        owner()
+        await ctx.fiber.dispose()
+      }
+    }
+  })
+
+  it('starts the wait on the Host with the row\'s title and reports a start the Host did not confirm', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const wait = vi.fn()
+      .mockResolvedValueOnce({ ok: true, value: waitEntry('new', 'cold-original' as SessionId, {}) })
+      .mockResolvedValueOnce({ ok: false, error: new RemoteError('gateway/internal', 'Refused', {}) })
+      .mockRejectedValueOnce(new Error('carrier gone'))
+    const ctx = await baseContext({ schedule: { wait }, $on: () => () => {} })
+    const owner = declareWaitSeats(ctx)
+    const fiber = ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    try {
+      const start = await waitAction(ctx, 'cold-original' as SessionId)
+      const toastEntry = ctx.slots.entries('shell.overlay').find(entry => entry.component === ScheduleDeleteToast)!
+      const toast = injectedFace(toastEntry) as Pick<DeleteToastSource, 'hooks'>
+      const request = { sessionId: 'cold-original' as SessionId, title: en['wait.taskTitle'] }
+
+      await start.run?.()
+      await vi.waitFor(() => { expect(wait).toHaveBeenCalledTimes(1) })
+      expect(wait).toHaveBeenLastCalledWith(request)
+      await Promise.resolve()
+      expect(toast.hooks.toast.getSnapshot()).toBeNull()
+
+      await start.run?.()
+      await vi.waitFor(() => { expect(toast.hooks.toast.getSnapshot()).toEqual({ kind: 'waitFailed', seq: 1 }) })
+      expect(warn).toHaveBeenCalledWith('dependency wait refused:', 'Refused')
+
+      await start.run?.()
+      await vi.waitFor(() => { expect(toast.hooks.toast.getSnapshot()).toEqual({ kind: 'waitFailed', seq: 2 }) })
+      expect(warn).toHaveBeenCalledWith('dependency wait rejected:', new Error('carrier gone'))
+    } finally {
+      warn.mockRestore()
+      await fiber.dispose()
+      owner()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('stops every wait of the Session and reports only a stop the Host did not confirm', async () => {
+    const waiting = 'cold-original' as SessionId
+    const catalog = vi.fn().mockResolvedValue({ ok: true, value: [
+      waitEntry('wait-1', waiting, {}), waitEntry('wait-2', waiting, { description: 'CI' }),
+      waitEntry('plain', waiting), waitEntry('elsewhere', 'other' as SessionId, {}),
+    ] })
+    const remove = vi.fn()
+      .mockResolvedValueOnce({ ok: true, value: { id: 'wait-1', deleted: true } })
+      .mockResolvedValueOnce({ ok: true, value: { id: 'wait-2', deleted: true } })
+      .mockResolvedValueOnce({ ok: false, error: new RemoteError('gateway/internal', 'Unavailable', {}) })
+      .mockResolvedValueOnce({ ok: true, value: { id: 'wait-2', deleted: true } })
+    const ctx = await baseContext({ schedule: { catalog, edit: remove }, $on: () => () => {} })
+    const owner = declareWaitSeats(ctx)
+    const fiber = ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    try {
+      const toastEntry = ctx.slots.entries('shell.overlay').find(entry => entry.component === ScheduleDeleteToast)!
+      const toast = injectedFace(toastEntry) as Pick<DeleteToastSource, 'hooks'>
+      // The published wait source reads the same shared catalog the menu row resolves from.
+      const waits = [...uiSessionStubs.get(ctx)!.waitSources][0]!
+      const off = waits.subscribe(vi.fn())
+      await vi.waitFor(() => { expect(waits.getSnapshot().has(waiting)).toBe(true) })
+      const stop = await waitAction(ctx, waiting)
+      expect(stop).toMatchObject({ id: 'wait', label: en['wait.stop'], icon: { key: 'schedule.stopWait' } })
+      await stop.run?.()
+      // Each confirmed deletion reads the catalog back before the stop settles.
+      await vi.waitFor(() => {
+        expect(catalog).toHaveBeenCalledTimes(3)
+        expect(remove).toHaveBeenCalledTimes(2)
+      })
+      expect(remove).toHaveBeenNthCalledWith(1, { id: 'wait-1', action: 'delete' })
+      expect(remove).toHaveBeenNthCalledWith(2, { id: 'wait-2', action: 'delete' })
+      await Promise.resolve()
+      expect(toast.hooks.toast.getSnapshot()).toBeNull()
+      await (await waitAction(ctx, waiting)).run?.()
+      await vi.waitFor(() => { expect(toast.hooks.toast.getSnapshot()).toEqual({ kind: 'stopWaitFailed', seq: 1 }) })
+      off()
+    } finally {
+      await fiber.dispose()
       owner()
       await ctx.fiber.dispose()
     }

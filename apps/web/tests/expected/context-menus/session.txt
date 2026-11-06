@@ -2,5 +2,6 @@ Pin session
 Rename
 Mark as unread
 Fork session
+Wait on dependency
 Copy Session ID
 Archive session

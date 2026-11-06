@@ -540,6 +540,27 @@ describe('Schedule model tools', () => {
     expect(await stored(test, task.id)).toEqual(task)
   })
 
+  it('names a dependency wait when the Agent renames it and replaces its prompt with a check instruction', async () => {
+    const test = await setup()
+    test.resolve.mockResolvedValue({ agent: test.agent })
+    const sessionId = test.agent.session.id
+    const wait = await test.service.wait({ sessionId, title: 'Dependency check' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(test.agent.followup).toHaveBeenCalledOnce()
+    const prompt = 'Check whether Nico approved PR 123. If it has happened, delete this task with schedule_edit (action delete), '
+      + 'then merge PR 123. Otherwise, reply with one short line saying what you checked, and do nothing else.'
+    const updated = await call(test, 'schedule_edit', { id: wait.id, action: 'update', title: "Nico's review of PR 123", prompt })
+    expect(updated).toMatchObject({
+      id: wait.id, kind: 'every', title: "Nico's review of PR 123", prompt, everySeconds: 3600,
+      scheduledAt: '2026-09-16T01:00:00.000Z',
+    })
+    expect(updated).not.toHaveProperty('dependencyWait')
+    expect((await test.service.catalog()).find(entry => entry.id === wait.id)?.dependencyWait)
+      .toEqual({ description: "Nico's review of PR 123" })
+    expect(await call(test, 'schedule_edit', { id: wait.id, action: 'delete' })).toEqual({ id: wait.id, deleted: true })
+    expect(await test.service.catalog()).toEqual([])
+  })
+
   it('requires a future RRULE to resume an ended one-shot task', async () => {
     const id = brandString<ScheduleId>('ended-task')
     const rule = createAfterScheduleRecord(id, 'Ended prompt', 1, Date.parse('2026-09-15T00:00:00.000Z'), 'Ended')

@@ -40,7 +40,7 @@ function bench() {
   const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
   const service = new UiSessionStatus(ctx, { list, binding: (id: SessionId) => bindings.get(id) as never },
-    createSnapshotStore<ReadonlyMap<SessionId, SessionPendingInteraction>>(new Map()))
+    createSnapshotStore<ReadonlyMap<SessionId, SessionPendingInteraction>>(new Map()), createSnapshotStore(new Map()))
   const reading: { set(value: SessionReadSnapshot): void } = service.reading.state
   reading.set({ ready: true, items: { [viewed]: record(viewed, {}), [other]: record(other, {}) } })
   const status = (id: SessionId) => service.getSnapshot().get(id)

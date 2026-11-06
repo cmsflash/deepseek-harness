@@ -6,7 +6,7 @@ import { notifySubscribers } from '@deepseek-ai/dsh-client-store'
 import type { HostObservable, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only service merge for ctx.slots.
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type { SessionPendingInteraction } from '@deepseek-ai/dsh-client-ui-session/client'
+import type { SessionDependencyWait, SessionDependencyWaits, SessionPendingInteraction } from '@deepseek-ai/dsh-client-ui-session/client'
 // Retains ui-session's Context and Slot prop declarations for every consumer of this face.
 export type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -25,6 +25,8 @@ export interface SessionStatus {
   readonly completionUnread: boolean
   /** Latest unread completion ended with an execution error this Host observed. */
   readonly completionFailed: boolean
+  /** Outside dependency the Session waits on while a domain publishes one; absent otherwise. */
+  readonly dependencyWait?: SessionDependencyWait
 }
 
 /** Current UI status indexed by Session identity. */
@@ -69,11 +71,13 @@ export class UiSessionStatus extends Service implements HostObservable<SessionSt
    * @param ctx - Client root context; its generated `sessionStatus` Remote namespace sends reading marks.
    * @param sessions - Controller-owned Session catalog and bindings.
    * @param pendingInteractions - effective pending request by Session, published by ui-session.
+   * @param dependencyWaits - dependency wait by Session, published by ui-session.
    */
   constructor(
     ctx: Context,
     private readonly sessions: Pick<ISessions, 'list' | 'binding'>,
     private readonly pendingInteractions: HostObservable<ReadonlyMap<SessionId, SessionPendingInteraction>>,
+    private readonly dependencyWaits: HostObservable<SessionDependencyWaits>,
   ) {
     super(ctx, 'uiSession.sessionStatus')
     const reading = new SessionReadModel(ctx.remote.sessionStatus)
@@ -88,6 +92,7 @@ export class UiSessionStatus extends Service implements HostObservable<SessionSt
         this.observeRunning(sessionId, running)
       })
       const disposePending = pendingInteractions.subscribe(() => { this.publishStatus() })
+      const disposeWaits = dependencyWaits.subscribe(() => { this.publishStatus() })
       const disposeReading = reading.state.subscribe(() => { this.publishStatus() })
       const disposeView = watchViewVisibility(() => { this.publishStatus() })
       this.reconcileStatus()
@@ -95,6 +100,7 @@ export class UiSessionStatus extends Service implements HostObservable<SessionSt
         disposeStatus()
         disposeRemoteStatus()
         disposePending()
+        disposeWaits()
         disposeReading()
         disposeView()
         this.releaseViewed()
@@ -172,6 +178,7 @@ export class UiSessionStatus extends Service implements HostObservable<SessionSt
 
   private publishStatus(): void {
     const pending = this.pendingInteractions.getSnapshot()
+    const waits = this.dependencyWaits.getSnapshot()
     const reading = this.reading.state.getSnapshot().items
     const list = this.sessions.list.getSnapshot()
     // The visible, focused main view acknowledges its open Session's completions; hiding them meanwhile avoids a flash.
@@ -180,6 +187,7 @@ export class UiSessionStatus extends Service implements HostObservable<SessionSt
       ...(Object.keys(list.byId) as SessionId[]),
       ...this.running.keys(),
       ...pending.keys(),
+      ...waits.keys(),
       ...(Object.keys(reading) as SessionId[]),
     ])
     const next = new Map<SessionId, SessionStatus>()
@@ -187,11 +195,13 @@ export class UiSessionStatus extends Service implements HostObservable<SessionSt
       const record = reading[id]
       const unread = record !== undefined
         && (record.manualUnread || (id !== viewing && record.completedTurn > record.readTurn))
+      const dependencyWait = waits.get(id)
       next.set(id, {
         running: this.running.get(id),
         pendingInteraction: pending.get(id),
         completionUnread: unread,
         completionFailed: unread && record.failed,
+        ...(dependencyWait === undefined ? {} : { dependencyWait }),
       })
     }
     if (sameSessionStatus(this.statusSnapshot, next)) return
@@ -230,7 +240,9 @@ function sameSessionStatus(left: SessionStatusSnapshot, right: SessionStatusSnap
       || candidate.running !== status.running
       || candidate.pendingInteraction !== status.pendingInteraction
       || candidate.completionUnread !== status.completionUnread
-      || candidate.completionFailed !== status.completionFailed) return false
+      || candidate.completionFailed !== status.completionFailed
+      || candidate.dependencyWait?.description !== status.dependencyWait?.description
+      || (candidate.dependencyWait === undefined) !== (status.dependencyWait === undefined)) return false
   }
   return true
 }

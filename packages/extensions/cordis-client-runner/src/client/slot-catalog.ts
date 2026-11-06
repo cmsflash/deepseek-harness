@@ -277,6 +277,8 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       'client-ui-open-in-app Icon',
       'client-ui-open-in-app ContextMenuApplicationIcon key \'open-in-app.application\'',
       'client-ui-reference IconPlusOutlineRegular key \'reference.addToChat\'',
+      'client-ui-schedule IconPauseOutlineRegular',
+      'client-ui-schedule IconCloseOutlineRegular',
       'client-ui-sidebar-right IconCloseOutlineRegular key \'sidebar.close\'',
       'client-ui-workspace Icon',
       'session-log-export Icon',

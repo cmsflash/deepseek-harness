@@ -3682,6 +3682,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'The stored task. Cancellation does not roll back an in-flight write.',
       },
       {
+        signature: '@Remote(\'wait\') async wait(request: ScheduleWaitRequest, signal?: AbortSignal): Promise<ScheduleCatalogEntry>',
+        description: 'Put one existing Session on hold until an outside dependency clears.\n\nThe wait is an active `every` task that targets the Session and carries the `dependencyWait` marker reported by every task read. Its first occurrence is the acceptance instant, so once the task is stored the Host delivers the setup prompt through the ordinary delivery path, restoring the Session when needed; later occurrences follow every configured `dependencyWaitSeconds` and deliver the task\'s current prompt. The setup prompt asks the Agent to end the wait by deleting the task or to rename it and replace that prompt with its own check instruction through `schedule_edit`. Any deletion of the task ends the wait. The call replaces the Session\'s earlier active waits and leaves its other tasks alone; the replaced waits are announced to their involved Sessions as deleted, while the new wait is announced only by its setup delivery. A missing, blank, or over-long title, an archived or missing Session, and a Session a delegated child owns reject with `schedule/input-invalid`. Replacement is two writes: the earlier waits are deleted before the new task is stored, so a failure between them leaves the Session without a wait and rejects.',
+        parameters: [{ name: 'request', description: 'Waiting Session and provisional task name.' }, { name: 'signal', description: 'Cancellation checked before persistence begins, including after FIFO waits.' }],
+        returns: 'The stored wait, due at its creation. Cancellation does not roll back an in-flight write.',
+      },
+      {
         signature: 'async list(request: ScheduleListRequest = {}): Promise<ScheduleListResult>',
         description: 'Read one page of Host tasks without activating target Sessions.',
         parameters: [{ name: 'request', description: 'Optional activity filter, page size, and offset.' }],
@@ -3737,7 +3743,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async edit( request: ScheduleEditRequest, actorSessionId?: SessionId, signal?: AbortSignal, ): Promise<ScheduleEditResult>',
-        description: 'Update or delete one task and record the acting Agent\'s Session as involved; the Remote form omits that Session.\n\nAn update applies every patch field in one write and recomputes the next occurrence when the rule changes or the task resumes. A supplied `expectedUpdatedAt` that differs from the stored value returns `schedule_conflict`.',
+        description: 'Update or delete one task and record the acting Agent\'s Session as involved; the Remote form omits that Session.\n\nAn update applies every patch field in one write and recomputes the next occurrence when the rule changes or the task resumes. An update that changes a dependency wait\'s title also sets `dependencyWait.description` to the new title; any other update keeps the marker as stored, and deleting the task ends the wait. A supplied `expectedUpdatedAt` that differs from the stored value returns `schedule_conflict`.',
         parameters: [{ name: 'request', description: 'Task identity and one update or delete operation.' }, { name: 'actorSessionId', description: 'Session of the acting Agent, or undefined for a human caller.' }, { name: 'signal', description: 'Cancellation checked before the durable write begins, including after FIFO waits.' }],
         returns: 'The updated task, the deletion outcome, or a non-mutating miss or conflict.',
       },
@@ -10632,7 +10638,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ScheduleCatalogEntry',
-    declaration: 'export type ScheduleCatalogEntry = ScheduleRecord & {\n    readonly target: ScheduleTarget;\n    readonly involvedSessionIds: SessionId[];\n    readonly status: \'active\' | \'paused\' | \'ended\';\n    readonly createdAt?: string;\n    readonly updatedAt?: string;\n    readonly executionActive?: true;\n    readonly deliveryFloorEndsAt?: string;\n    readonly lastDelivery?: ScheduleDeliveryReceipt;\n};',
+    declaration: 'export type ScheduleCatalogEntry = ScheduleRecord & {\n    readonly target: ScheduleTarget;\n    readonly involvedSessionIds: SessionId[];\n    readonly status: \'active\' | \'paused\' | \'ended\';\n    readonly createdAt?: string;\n    readonly updatedAt?: string;\n    readonly executionActive?: true;\n    readonly deliveryFloorEndsAt?: string;\n    readonly lastDelivery?: ScheduleDeliveryReceipt;\n    readonly dependencyWait?: ScheduleDependencyWait;\n};',
   },
   {
     name: 'ScheduleConflictResult',
@@ -10673,6 +10679,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ScheduleDeliveryRecord',
     declaration: 'export interface ScheduleDeliveryRecord extends ScheduleDeliveryReceipt {\n    readonly prompt?: string;\n}',
+  },
+  {
+    name: 'ScheduleDependencyWait',
+    declaration: 'export interface ScheduleDependencyWait {\n    readonly description?: string;\n}',
   },
   {
     name: 'ScheduleEditRequest',
@@ -10741,6 +10751,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ScheduleViewResult',
     declaration: 'export type ScheduleViewResult = ScheduleCatalogEntry | ScheduleNotFoundResult;',
+  },
+  {
+    name: 'ScheduleWaitRequest',
+    declaration: 'export interface ScheduleWaitRequest {\n    readonly sessionId: SessionId;\n    readonly title: string;\n}',
   },
   {
     name: 'Scoped',

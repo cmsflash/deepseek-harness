@@ -323,11 +323,12 @@ interface SessionStatus {
 }
 
 /**
- * Session status presentation; pending interaction is primary and live activity
- * outranks completion reminders.
+ * Session status presentation; pending interaction is primary, live activity
+ * outranks a dependency wait, and a wait outranks the completion reminder its
+ * own checks would otherwise raise.
  */
 function sessionStatuses(
-  node: Pick<SessionNode, 'pendingInteraction' | 'running' | 'runningSubagentCount' | 'completed' | 'failed'>,
+  node: Pick<SessionNode, 'pendingInteraction' | 'running' | 'runningSubagentCount' | 'completed' | 'failed' | 'dependencyWait'>,
   t: RowTranslate,
 ): readonly [SessionStatus, ...SessionStatus[]] {
   const subagents: SessionStatus | undefined = node.runningSubagentCount === 0
@@ -341,6 +342,15 @@ function sessionStatuses(
         { n: node.runningSubagentCount },
       ),
     }
+  const waiting: SessionStatus | undefined = node.dependencyWait === undefined
+    ? undefined
+    : {
+      state: 'blocked',
+      label: node.dependencyWait.description === undefined
+        ? t('status.waitingDependency')
+        : t('status.waitingOn', { dependency: node.dependencyWait.description }),
+    }
+  const secondary = [subagents, waiting].filter(status => status !== undefined)
   let pending: SessionStatus | undefined
   switch (node.pendingInteraction) {
     case 'approval':
@@ -372,12 +382,10 @@ function sessionStatuses(
     ? { state: 'error', label: t('status.failed') }
     : { state: 'done', label: t('status.unread') }
   const unread: SessionStatus[] = node.completed ? [completion] : []
-  if (pending !== undefined) return subagents === undefined ? [pending, ...unread] : [pending, subagents, ...unread]
-  if (node.running) {
-    const primary: SessionStatus = { state: 'ongoing', label: t('status.running') }
-    return subagents === undefined ? [primary, ...unread] : [primary, subagents, ...unread]
-  }
-  if (subagents !== undefined) return [subagents, ...unread]
+  if (pending !== undefined) return [pending, ...secondary, ...unread]
+  if (node.running) return [{ state: 'ongoing', label: t('status.running') }, ...secondary, ...unread]
+  const [first, ...rest] = secondary
+  if (first !== undefined) return [first, ...rest, ...unread]
   if (node.completed) return [completion]
   return [{ state: 'idle', label: t('status.idle') }]
 }
@@ -431,7 +439,7 @@ function SessionHoverContent({ node, cwd, now, renderSlot, t }: {
       {renderSlot('sidebar.session.row.hover', { sessionId: node.id })}
       {statuses.map(status => (
         <div className={css.hoverStatus} key={status.label}>
-          <StateDot state={status.state} />
+          <span className={css.hoverStatusDot}><StateDot state={status.state} /></span>
           <span>{status.label}</span>
         </div>
       ))}

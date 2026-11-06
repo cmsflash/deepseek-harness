@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The Automation tasks page and right Sidebar task tab use the same editor for task rules, saved delivery records, deletion, and conversation navigation. Manual creation and target selection use the Host Schedule service; conversation cards, header clocks, and Session row marks retain their existing locations.
+The Automation tasks page and right Sidebar task tab use the same editor for task rules, saved delivery records, deletion, and conversation navigation. Manual creation and target selection use the Host Schedule service; conversation cards, header clocks, and Session row marks retain their existing locations. A Session's menu can put it on hold until an outside dependency clears.
 
 ## Table of Contents
 
@@ -44,6 +44,8 @@ The list, detail, header, and Session hover show the later of the scheduled occu
 Records lazily requests 20 saved deliveries, supports newest-first pagination, retains loaded records after failure, and ignores superseded or unmounted requests. Each record shows its occurrence and saved prompt, with Expand / Collapse for long prompts; legacy records without prompt text never substitute the current instruction. A receipt's actual destination has a conversation link when the Session is available. Confirmed pruning is stated only after the final saved page and offers the current retention explanation. These records acknowledge inbox delivery, not model execution success.
 
 The conversation header shows a clock after the first successful catalog read if the conversation is the fixed delivery target of an active task. One task opens its right Sidebar tab. Several open the existing popover. Idle, unarchived Session rows with those tasks show a clock mark and hover list. `schedule_create` continues to render a Turn-level card with a task title, repeat description, and Open action. Persisted legacy and current tool results both render; an authoritative read newer than the card resolves later edits or deletion.
+
+Each unarchived Session's menu offers **Wait on dependency** between Fork session and Copy Session ID while the current Peer may call `schedule/wait`. It asks the user nothing: the call stores a wait under a localized provisional task name such as `Dependency check`, and the Host at once asks the Session's own agent to work out what the work is waiting on, rename the task after it, and write its own check. A request the Host does not confirm raises the app-wide `Could not put the session on hold.` notice. The shared catalog publishes every active task carrying `dependencyWait` to ui-session, and the Session status shows the row's blue blocked dot: `Waiting on a dependency` until the agent names the wait, then `Waiting on` and the task's new name. The wait task also lists in the hover section with its frequency and next check. On a waiting Session the row reads **Stop waiting** and deletes every wait task of that Session; a deletion the Host does not confirm raises the app-wide notice.
 
 ### Time-zone data source
 
