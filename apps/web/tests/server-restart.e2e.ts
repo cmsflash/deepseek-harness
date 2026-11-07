@@ -169,7 +169,7 @@ it.each([false, true])('keeps the same revision, Session and page across a serve
       if (message.type !== 'item') return
       const endpoint = endpoints.get(message.streamId)
       if (message.value?.type === 'ready') readyFrames++
-      if (endpoint === 'session/follow' && message.value?.type === 'snapshot') sessionBaselines++
+      if (endpoint === 'session/follow' && (message.value?.type === 'snapshot' || message.value?.type === 'resumed')) sessionBaselines++
       // Every plugin-events stream generation opens with a baseline graph; later graph changes arrive as `graph`.
       if (endpoint === 'pluginEvents/follow' && message.value?.graph !== undefined) graphs.push(message.value.graph)
     })

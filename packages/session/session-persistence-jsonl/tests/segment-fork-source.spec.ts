@@ -10,7 +10,7 @@ import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
 import { SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
 import * as plugin from '../src/index.ts'
 import * as sqlitePersistence from '@deepseek-ai/dsh-session-persistence-sqlite'
-import { eventLines, generationLogPath, toHeaderLine } from '../src/format.ts'
+import { eventLine, generationLogPath, toHeaderLine } from '../src/format.ts'
 import { JsonlSessionHandle, type JsonlHandleStorage } from '../src/storage.ts'
 
 const parentId = SessionId('parent'), childId = SessionId('child')
@@ -136,7 +136,7 @@ it('shares an imported JSONL parent through its SQLite root segment', async () =
   const parentHeader = header(id)
   const path = generationLogPath(root, undefined, id, SESSION_FORMAT_VERSION, 'none')
   await mkdir(join(path, '..'), { recursive: true })
-  await writeFile(path, JSON.stringify(toHeaderLine(parentHeader)) + '\n' + eventLines([first]) + '\n')
+  await writeFile(path, JSON.stringify(toHeaderLine(parentHeader)) + '\n' + eventLine(first) + '\n')
   const parent = await storage.open(id, 'read')
   await parent.close()
   const child = await storage.create(header(childId, true), { ...options, parentSource: { ...options.parentSource, sessionId: id } })

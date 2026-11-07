@@ -11,7 +11,7 @@ import { describe, expect, it, onTestFinished } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import * as persistence from '../src/index.ts'
-import { eventLines, generationLogPath, toHeaderLine } from '../../session-persistence-jsonl/src/format.ts'
+import { eventLine, generationLogPath, toHeaderLine } from '../../session-persistence-jsonl/src/format.ts'
 import { meta, oneTurnLog } from '../../session-persistence/tests/contract.ts'
 
 const opener = fileURLToPath(new URL('./fixtures/legacy-opener.mjs', import.meta.url))
@@ -39,7 +39,7 @@ async function fixture() {
     const header = meta(target)
     const path = generationLogPath(root, header.cwd, target, header.version, 'none')
     await mkdir(dirname(path), { recursive: true })
-    await writeFile(path, JSON.stringify(toHeaderLine(header)) + '\n' + eventLines(oneTurnLog()) + '\n')
+    await writeFile(path, JSON.stringify(toHeaderLine(header)) + '\n' + oneTurnLog().map(eventLine).join('\n') + '\n')
     return path
   }
   function launch(access = 'read', pause = '', target = id) {
