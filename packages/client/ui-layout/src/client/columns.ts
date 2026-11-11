@@ -24,7 +24,7 @@ export const SIDEBAR_DRAWER_BREAKPOINT = 768
  * (stores.ts narrowExpanded). */
 export const SIDEBAR_AUTO_COLLAPSE = 1024
 /** Right column drag clamp floor. */
-export const RIGHTBAR_MIN = 300
+export const RIGHTBAR_MIN = 280
 /** Maximum normal right panel width as a fraction of the frame. */
 export const RIGHTBAR_MAX_RATIO = 0.7
 /** First-open right panel preference as a fraction of the frame. */

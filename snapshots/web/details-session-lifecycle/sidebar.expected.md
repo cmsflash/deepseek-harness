@@ -410,24 +410,24 @@
 }
 ```
 
-## A automatic fullscreen at 767px
+## A automatic fullscreen at 679px
 
 ```json
 {
   "viewport": [
-    767,
+    679,
     1000
   ],
   "columns": [
     0,
-    767,
+    679,
     0
   ],
   "columnTransition": "none",
   "expanded": true,
   "mode": "fullscreen",
-  "panelContentWidth": 768,
-  "panelOuterWidth": 768,
+  "panelContentWidth": 680,
+  "panelOuterWidth": 680,
   "coversBesideSidebar": true,
   "resizeHandleWidth": 0,
   "expandedDirectories": [],

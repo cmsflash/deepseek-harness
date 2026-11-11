@@ -682,7 +682,7 @@ describe('web e2e: shipped right Sidebar', () => {
       expect(tripwire.warnings).toEqual([])
     })
 
-    it.each([390, 767])('keeps the mobile conversation title still while the right sidebar slides at %ipx', async (viewportWidth) => {
+    it.each([390, 679])('keeps the mobile conversation title still while the right sidebar slides at %ipx', async (viewportWidth) => {
       const caseName = `mobile-title-${viewportWidth}`
       const mobilePage = await browser.newPage({
         viewport: { width: viewportWidth, height: 844 },
@@ -770,9 +770,9 @@ describe('web e2e: shipped right Sidebar', () => {
         await expandOf(page).click()
         await expect.poll(async () => await column.locator('[data-sidebar-right-open]').count()).toBe(1)
 
-        await page.setViewportSize({ width: 767, height: viewport.height })
+        await page.setViewportSize({ width: 679, height: viewport.height })
         await expect.poll(async () => await panel.getAttribute('data-sidebar-right-panel')).toBe('fullscreen')
-        await expect.poll(async () => await width(panel)).toBe(768)
+        await expect.poll(async () => await width(panel)).toBe(680)
         await expect.poll(() => frame.getAttribute('data-rightbar-fullscreen')).toBe('true')
         expect(await expandOf(page).count()).toBe(0)
         expect(await frame.locator('[data-side="rightbar"]').count()).toBe(0)
@@ -834,7 +834,7 @@ describe('web e2e: shipped right Sidebar', () => {
         await page.mouse.up()
         // The panel holds its floor, still open, with its grip still rendered.
         await expect.poll(async () => await width(panel)).toBeLessThanOrEqual(302)
-        expect(await width(panel)).toBeGreaterThanOrEqual(300)
+        expect(await width(panel)).toBeGreaterThanOrEqual(280)
         expect(await column.locator('[data-sidebar-right-open]').count()).toBe(1)
         expect(await grip.count()).toBe(1)
         // Widen with overshoot to the far left: clamped by the frame's range.
