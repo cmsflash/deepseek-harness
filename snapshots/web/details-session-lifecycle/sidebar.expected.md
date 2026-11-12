@@ -314,17 +314,17 @@
 }
 ```
 
-## A capacity-closed: wide left preference protected
+## A capacity-closed: expanded left sidebar protected
 
 ```json
 {
   "viewport": [
-    1024,
+    860,
     1000
   ],
   "columns": [
-    420,
-    604,
+    280,
+    580,
     0
   ],
   "columnTransition": "all",
@@ -371,8 +371,8 @@
     1000
   ],
   "columns": [
-    420,
-    1260,
+    280,
+    1400,
     0
   ],
   "columnTransition": "all",
@@ -410,24 +410,24 @@
 }
 ```
 
-## A automatic fullscreen at 679px
+## A automatic fullscreen at 599px
 
 ```json
 {
   "viewport": [
-    679,
+    599,
     1000
   ],
   "columns": [
     0,
-    679,
+    599,
     0
   ],
   "columnTransition": "none",
   "expanded": true,
   "mode": "fullscreen",
-  "panelContentWidth": 680,
-  "panelOuterWidth": 680,
+  "panelContentWidth": 600,
+  "panelOuterWidth": 600,
   "coversBesideSidebar": true,
   "resizeHandleWidth": 0,
   "expandedDirectories": [],
@@ -467,8 +467,8 @@
     1000
   ],
   "columns": [
-    420,
-    1260,
+    280,
+    1400,
     0
   ],
   "columnTransition": "all",
