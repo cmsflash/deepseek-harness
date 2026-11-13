@@ -102,6 +102,7 @@ async function sidebarSnapshot(page: Page) {
     const rect = panel.getBoundingClientRect()
     const style = getComputedStyle(panel)
     const handle = frame.querySelector('[data-side="rightbar"]')
+    const dockedComposer = Number.parseFloat(document.documentElement.style.getPropertyValue('--dsh-main-composer-height')) || 0
     return {
       viewport: [window.innerWidth, window.innerHeight],
       columns: getComputedStyle(frame).gridTemplateColumns.split(' ').map(value => Math.round(Number.parseFloat(value))),
@@ -112,7 +113,7 @@ async function sidebarSnapshot(page: Page) {
       panelOuterWidth: expanded ? Math.round(rect.width) : 0,
       coversBesideSidebar: expanded
         && rect.x === Number.parseFloat(frame.style.getPropertyValue('--dsh-sidebar-width')) - 1 && rect.y === 0
-        && Math.round(rect.right) === window.innerWidth && Math.round(rect.height) === window.innerHeight,
+        && Math.round(rect.right) === window.innerWidth && Math.round(rect.height) === Math.round(window.innerHeight - dockedComposer),
       resizeHandleWidth: handle === null ? 0 : Math.round(handle.getBoundingClientRect().width),
       expandedDirectories: [...panel.querySelectorAll('[data-files-entry="directory"] button[aria-expanded="true"]')]
         .map(button => button.textContent?.trim()),

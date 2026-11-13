@@ -25,10 +25,12 @@ describe('docked composer seat styles', () => {
   it('keeps the seat at one stacking rank in every state', () => {
     expect(seat).toMatch(/position:\s*sticky;/)
     expect(seat).toMatch(/z-index:\s*9;/)
-    // No other rule ranks the seat, so opening a menu inside it changes nothing.
+    // No other rule ranks the seat in its column, so opening a menu inside it changes nothing.
+    // Docked beneath a fullscreen right panel the seat leaves the column for the panel's layers.
     const ranked = [...conversationCss.matchAll(/([^{}]*\.composerSeat[^{}]*)\{([^}]*)\}/g)]
       .filter(([, , body]) => body !== undefined && /z-index/.test(body))
-    expect(ranked).toHaveLength(1)
+      .map(([, selector]) => selector?.includes('[data-rightbar-fullscreen]') === true)
+    expect(ranked).toEqual([false, true])
   })
 
   it('lets a forwarded Session View own its scroller when it contains a composer overlay', () => {

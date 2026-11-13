@@ -51,11 +51,16 @@ export function ConversationContent(props: ConversationContentProps) {
   // from it for the scrollport and the width handles alike; the width counts
   // the scrollport's padding, so the inset it sizes does not change it.
   // Callback ref, not an effect; stable identity prevents observer churn
-  // while the first blank session fills the resident body outlet.
+  // while the first blank session fills the resident body outlet. The main
+  // occurrence's docked seat also publishes its height on the document root as
+  // --dsh-main-composer-height: a fullscreen right panel is outside this
+  // subtree and ends above the seat that docks beneath it.
+  const docked = props.variant !== 'embedded' && phase === 'active'
   const seatObserver = useRef<ResizeObserver | null>(null)
   const seatResizeRef = useCallback((seat: HTMLDivElement | null): void => {
     seatObserver.current?.disconnect()
     seatObserver.current = null
+    if (docked) document.documentElement.style.removeProperty('--dsh-main-composer-height')
     const scroller = seat?.parentElement ?? null
     if (seat === null || scroller === null) return
     const content = scroller.closest<HTMLElement>('[data-conversation-content]')
@@ -64,6 +69,10 @@ export function ConversationContent(props: ConversationContentProps) {
     let width: number | undefined
     seatObserver.current = new ResizeObserver(() => {
       scroller.style.setProperty('--dsh-composer-height', `${seat.offsetHeight}px`)
+      if (docked) {
+        // Unrounded: the panel's edge meets the seat's hairline rule.
+        document.documentElement.style.setProperty('--dsh-main-composer-height', `${seat.getBoundingClientRect().height}px`)
+      }
       scroller.style.setProperty(
         '--dsh-conversation-viewport-height',
         `${scroller.clientHeight}px`,
@@ -77,7 +86,7 @@ export function ConversationContent(props: ConversationContentProps) {
     seatObserver.current.observe(seat)
     // The scrollport's border box: its end inset changes only the content box, and no published length depends on that.
     seatObserver.current.observe(scroller, { box: 'border-box' })
-  }, [])
+  }, [docked])
 
   const sessionWorkspace = sessionId === undefined
     ? undefined

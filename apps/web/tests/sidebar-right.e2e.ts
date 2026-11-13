@@ -625,7 +625,8 @@ describe('web e2e: shipped right Sidebar', () => {
 
         await held.evaluate((state) => { (state.animation as Animation).finish() })
         await expect.poll(() => frame.getAttribute('data-rightbar-fullscreen')).toBe('true')
-        expect(await besideSidebar(page, panel)).toBe('beside sidebar')
+        // The panel's bottom edge rises above the docked composer on its own animation.
+        await expect.poll(() => besideSidebar(page, panel)).toBe('beside sidebar')
         expect(await geometry()).toEqual({ columns: normalColumns, transition: 'none', handles: ['none'], animatingGrid: false })
 
         const exit = await holdPanelSlide(panel)

@@ -645,8 +645,10 @@ export async function hideSessionPanel(page: Page): Promise<void> {
  * Whether the right Sidebar's fullscreen panel spans the viewport right of the
  * left sidebar column, starting 1px inside it so the first column's divider
  * sits on that column's last pixel (past the window's left edge when the column
- * has no width). The column width is the frame's `--dsh-sidebar-width`, read
- * with the box so a settling sidebar cannot race the comparison.
+ * has no width) and ending above a composer docked beneath it. The column width
+ * is the frame's `--dsh-sidebar-width` and the docked composer's height the
+ * root's `--dsh-main-composer-height`, both read with the box so a settling
+ * sidebar or composer cannot race the comparison.
  * @param page - page hosting the AppFrame.
  * @param panel - the right Sidebar panel.
  * @returns `beside sidebar`, or a description of the mismatch.
@@ -659,7 +661,8 @@ export async function besideSidebar(page: Page, panel: Locator): Promise<string>
     const left = Number.parseFloat(frame.style.getPropertyValue('--dsh-sidebar-width'))
     const box = target.getBoundingClientRect()
     const actual = [box.x, box.y, box.width, box.height]
-    const expected = [left - 1, 0, window.innerWidth - left + 1, window.innerHeight]
+    const composer = Number.parseFloat(document.documentElement.style.getPropertyValue('--dsh-main-composer-height')) || 0
+    const expected = [left - 1, 0, window.innerWidth - left + 1, window.innerHeight - composer]
     return actual.every((value, index) => value === expected[index])
       ? 'beside sidebar'
       : `panel ${JSON.stringify(actual)} != ${JSON.stringify(expected)}`
