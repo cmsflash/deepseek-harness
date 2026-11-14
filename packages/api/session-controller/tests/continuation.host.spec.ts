@@ -7,7 +7,7 @@ import type { SessionEvent, TurnEndReason } from '@deepseek-ai/dsh-session/types
 import { expect, it, onTestFinished, vi } from 'vitest'
 
 import { continuationProjectionDefinition as definition } from '../src/continuation.ts'
-import { paginate } from '../src/history.ts'
+import { paginate } from '../src/history-shared/paging.ts'
 import { continuationTurn as turn } from '../../../client/ui-conversation/tests/continuation-fixture.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 

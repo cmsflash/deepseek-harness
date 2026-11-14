@@ -1,0 +1,4 @@
+# Release a Session's history stream as soon as the main view leaves it.
+- id: ui-workspace
+  config:
+    recentViewLimit: 0

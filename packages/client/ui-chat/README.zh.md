@@ -26,6 +26,7 @@ kind: "package-reference"
 - [分组渲染](#grouped-rendering)
 - [已落定步骤折叠](#settled-step-collapse)
 - [滚动归属](#scroll-ownership)
+- [离线提示](#offline-notice)
 - [模型体验](#model-experience)
 - [已知限制与暂缓事项](#known-limitations-and-deferred-work)
 - [开发备注](#dev-note)
@@ -225,6 +226,13 @@ Chat view 在标记了 `data-text-interaction-source` 的业务节点上检测�
 `ctx.uiConversation.interactions` 将有效手势分发给插件注册项，并把对应组件交给 Chat view。操作展示位置在已有 Chat 列内绝对定位，限制在 composer seat 及其 dock 上方。外层容器保留组件的外描边与阴影，内部滚动由组件负责。选区滚出该可见范围时暂时隐藏操作，滚回后恢复。Chat 负责视口可见性、定位、外部指针按下、Escape、新选区、来源失效与卸载清理；主动关闭保留浏览器选区，布局变化不会重新打开操作。[Message quotes](../../session/message-quotes/README.zh.md) 负责引用的接管条件和插入。
 
 Markdown 文件、链接、图片、引用 chip 和工具文件控件将明确的右键目标转发给 [ui-context-menu](../ui-context-menu/README.zh.md)。文件目标保留工作目录和行号；普通链接点击仍遵循配置的打开偏好。
+
+-----
+
+<a id="offline-notice"></a>
+### 离线提示
+
+当 `ctx.remote.$offline` 为 true 时，聊天视图在对话记录上方显示一条置顶的单行状态提示（"离线。正在显示已保存的副本；主机恢复后将收到新消息。"，`chat.offline`，所有已发布语言均已本地化）。当会话快照的 `incompleteCopy` 为 true（其未确认窗口来自不完整的本地副本）时，提示会追加"此会话的已保存副本不完整。"（`chat.offlineIncomplete`）。该提示横跨整个对话滚动区域，包括停靠的会话面板预留的末端留白；聊天侧边层从提示下方开始：视图把提示的高度以 `--dsh-chat-offline-height` 发布在聊天框架上。该提示只读取注入的 `offline` 钩子与这一快照字段，不改变对话记录、输入框或会话状态。
 
 <a id="model-experience"></a>
 ## 模型体验

@@ -15,14 +15,14 @@
   en: 1fdf707322fb6996
   zh: 0204f7e9d4aa3cce
 /session-controller/use-this-package:
-  en: 0d063f1eaad5b60b
-  zh: 6af6a6ae6eeaf6ba
+  en: e4e3b18131573102
+  zh: 337e2dac6a1a59e9
 /session-controller/client-references:
-  en: 8c9fb80b590c47ff
-  zh: db2902daf76e46f8
+  en: bccd7ac12a7888c2
+  zh: ffd21cf1183d25f5
 /session-controller/session-media-references:
-  en: ac6765a7e4785fac
-  zh: 9b36f91c4fc037cd
+  en: 189a6952bb7a8695
+  zh: a4712535985f0a95
 /session-controller/configuration:
   en: e2f3bce80e0f1ec0
   zh: 84575c9cd2713de0
@@ -33,8 +33,8 @@
   en: 22fc0c9dbedd3bb6
   zh: fad040ca55fd0e0a
 /session-controller/known-limitations-and-deferred-work:
-  en: fa9df36d06b02341
-  zh: eef2ec6fb90db161
+  en: f06c5405cb4c4dcc
+  zh: a102cf1289844ef1
 /session-controller/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: e88aeb617ffb74ea

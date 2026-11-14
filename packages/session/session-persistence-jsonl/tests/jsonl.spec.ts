@@ -2104,15 +2104,15 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
 
   it('forwards list cancellation and awaits in-flight discovery cleanup', async () => {
     const persistence = ctx.sessionPersistence as unknown as {
-      listArtifacts(signal?: AbortSignal): Promise<{ artifacts: never[]; revisions: never[] }>
+      listGenerationHeaders(signal?: AbortSignal): Promise<never[]>
     }
     const started = Promise.withResolvers<AbortSignal>()
     const cleanup = Promise.withResolvers<undefined>()
-    vi.spyOn(persistence, 'listArtifacts').mockImplementation(async (signal) => {
+    vi.spyOn(persistence, 'listGenerationHeaders').mockImplementation(async (signal) => {
       if (signal === undefined) throw new Error('expected list signal')
       started.resolve(signal)
       await cleanup.promise
-      return { artifacts: [], revisions: [] }
+      return []
     })
     const reason = new Error('JSONL list discovery cancelled')
     const controller = new AbortController()

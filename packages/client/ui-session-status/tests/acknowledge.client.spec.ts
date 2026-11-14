@@ -36,7 +36,7 @@ function harness({ manual = false, completedTurn = 1, selected = true, ready = t
   } } }, { flush: 'sync' })
   const lifecycle = createSnapshotStore<SessionFixtureSnapshot>({
     sessionId: id, pendingSubmissions: [], running: false, subagent: null, removed: false,
-    openState: 'open', openError: null, hasMore: false, loadingOlder: false, promptError: null,
+    openState: 'open', unconfirmed: false, incompleteCopy: false, openError: null, hasMore: false, loadingOlder: false, promptError: null,
     historyLoadStatus: 'idle', historyWasPartial: false,
     stepDigests: new Map(), stepAccounts: new Map(), expandingTurns: new Set(), loadingStepDetail: false, stepDetailError: null,
     blank: false, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false,

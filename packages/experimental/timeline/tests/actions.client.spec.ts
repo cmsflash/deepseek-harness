@@ -26,6 +26,8 @@ function fixture(running = false) {
     running,
     removed: false,
     openState: 'open',
+    unconfirmed: false,
+    incompleteCopy: false,
     pendingSubmissions: [],
     subagent: null,
     openError: null,
@@ -58,6 +60,7 @@ function fixture(running = false) {
     setStepDetail: vi.fn(),
     requireFullHistory: vi.fn(),
     expandTurn: vi.fn(),
+    markViewed: vi.fn(),
     command: vi.fn(),
   }
   const binding = { session }

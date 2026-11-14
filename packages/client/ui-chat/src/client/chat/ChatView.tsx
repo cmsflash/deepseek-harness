@@ -18,8 +18,10 @@ import { markdownLabels } from '../markdown-labels.ts'
 import { TurnNavigator } from './TurnNavigator.tsx'
 import { ChatAside } from './ChatAside.tsx'
 import { mergeTurnRailItems } from './turn-rail-items.ts'
+import { chatRowSeq } from './row-seq.ts'
 import { useTextInteraction } from './text-interaction.ts'
 import { useChatScroll } from './use-chat-scroll.ts'
+import { useOfflineNoticeHeight } from './use-offline-notice-height.ts'
 import { fileMediaUrl, resolveWorkspacePath, sessionFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
 import { selectSessionDirectory } from '@deepseek-ai/dsh-api-session-controller/client/directories'
 import css from './ChatView.module.css'
@@ -65,8 +67,8 @@ const MOTION_TAIL_MS = 800
 export function ChatView({
   useSession, useChat, useConversation, useSessions, renderSlot,
   sessionId, openFile, openExternalLink, resolveFilePath, useContextMenu,
-  loadOlder, consumeOlder, loadThrough, loadImage, inspectCall, inspectRequest, chatScroll, forkAt,
-  usePresentation, useProjection, useInteractionIds, dispatchInteraction, t, fileDrag,
+  loadOlder, consumeOlder, loadThrough, loadImage, inspectCall, inspectRequest, chatScroll, forkAt, markViewed,
+  usePresentation, useOffline, useProjection, useInteractionIds, dispatchInteraction, t, fileDrag,
 }: ChatViewSlotProps) {
   const { getTriggerProps } = useContextMenu()
   const getMarkdownTriggerProps = useCallback((target: MarkdownMenuTarget) => getTriggerProps(() => {
@@ -85,6 +87,11 @@ export function ChatView({
   const entries = useMemo<readonly RenderEntry[]>(() => groupedEntries
     ?? order.map(key => ({ kind: 'node', key: key as NodeKey })), [groupedEntries, order])
   const nodeStore = useChat(s => s.nodes)
+  const locations = useChat(s => s.locations)
+  const seqOfRow = useCallback(
+    (anchorKey: string, turn: number | null): number | null => chatRowSeq(anchorKey, turn, nodeStore, locations),
+    [nodeStore, locations],
+  )
   const deferCompletedTurns = usePresentation(policy => policy.collapseTiming === 'next-input')
   const transcriptView = usePresentation(policy => policy.mode)
   // The rail's items are accumulated in the Chat snapshot, so this selector is
@@ -121,6 +128,9 @@ export function ChatView({
       <FenceCodeBlock lang={fence.lang} code={fence.code} streaming={fence.streaming} labels={codeLabels} diff={false} />
     ),
   }), [renderSlot, codeLabels])
+  const offline = useOffline(isOffline => isOffline)
+  const incompleteCopy = useSession(s => s.incompleteCopy)
+  const offlineNotice = useOfflineNoticeHeight(offline)
   const running = useSession(s => s.running)
   // Fold transitions run while a Turn is live, while an input is pending, and briefly after settling.
   const [motionTail, setMotionTail] = useState(false)
@@ -226,6 +236,8 @@ export function ChatView({
     submissionSteers: visibleSubmissions.at(-1)?.placement === 'steering',
     loadedTurns: turnNavigationItems,
     transcriptView,
+    markViewed,
+    seqOfRow,
   })
   const interactionSurfaceRef = useRef<HTMLDivElement>(null)
   const interactionIds = useInteractionIds(ids => ids)
@@ -234,6 +246,12 @@ export function ChatView({
 
   return (
     <div className={css.frame}>
+      {offline && (
+        <div ref={offlineNotice} className={css.offline} role="status">
+          <span>{t('chat.offline')}</span>
+          {incompleteCopy && <span className={css.offlineIncomplete}>{t('chat.offlineIncomplete')}</span>}
+        </div>
+      )}
       {scroll.initialized && (
         <TurnNavigator
           items={railItems}

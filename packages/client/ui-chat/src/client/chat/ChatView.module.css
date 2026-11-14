@@ -337,6 +337,30 @@
   }
 }
 
+/* Reaches across the Conversation body's end inset, as the aside layer does,
+   and keeps its text over the transcript column. */
+.offline {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex: none;
+  margin-inline-end: calc(-1 * var(--dsh-chat-end-inset, 0px));
+  padding: 6px calc(var(--dsh-composer-side-clearance) + 16px);
+  padding-inline-end: calc(var(--dsh-chat-end-inset, 0px) + var(--dsh-composer-side-clearance) + 16px);
+  transition:
+    margin-inline-end var(--dsh-chat-end-reserve-transition, 0s),
+    padding-inline-end var(--dsh-chat-end-reserve-transition, 0s);
+  background: var(--dsw-alias-state-warn-tertiary);
+  color: var(--dsw-alias-state-warn-label);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(18px + var(--dsh-content-font-delta-secondary, 0px));
+  text-align: center;
+}
+
+.offlineIncomplete {
+  margin-inline-start: 0.25em;
+}
+
 .openError {
   color: var(--dsw-alias-state-error-primary);
   font-size: var(--dsh-content-font-size-secondary, 13px);
@@ -409,6 +433,18 @@
 
 .asideSlot:is(:global([data-conversation-scroll]) *) {
   position: sticky;
+}
+
+/* The offline notice sticks to the same top edge, so the layer starts below
+   it and its occupant counts the notice's height (ChatView publishes it) out
+   of the room above the composer. */
+.frame:has(> .offline) {
+  --dsh-chat-frame-composer-height: var(--dsh-composer-height, 152px);
+}
+
+.offline ~ .asideSlot {
+  top: var(--dsh-chat-offline-height, 0px);
+  --dsh-composer-height: calc(var(--dsh-chat-frame-composer-height) + var(--dsh-chat-offline-height, 0px));
 }
 
 .toBottomSlot {

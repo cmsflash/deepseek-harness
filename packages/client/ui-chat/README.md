@@ -26,6 +26,7 @@ File-mention providers receive the viewed Session ID with the closing-turn owner
 - [Grouped rendering](#grouped-rendering)
 - [Settled Step Collapse](#settled-step-collapse)
 - [Scroll ownership](#scroll-ownership)
+- [Offline notice](#offline-notice)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 - [Dev Note](#dev-note)
@@ -225,6 +226,13 @@ The Chat view detects selection and context-menu gestures on business nodes mark
 `ctx.uiConversation.interactions` dispatches eligible gestures to plugin registrations and supplies their component to the Chat view. The action surface is absolutely positioned inside the existing Chat column, above the composer seat and its dock. Its wrapper preserves the component's outer stroke and shadow; components own internal scrolling. Scrolling the selection outside that visible region temporarily hides the surface; returning restores it. Chat owns viewport visibility, placement, outside pointer presses, Escape, new selections, source invalidation, and disposal; explicit dismissal preserves browser selection and layout changes do not reopen the surface. [Message quotes](../../session/message-quotes/README.md) owns quotation eligibility and insertion.
 
 Markdown files, links, images, reference chips, and tool-file controls forward explicit right-click targets to [ui-context-menu](../ui-context-menu/README.md). File targets retain their working directory and line; ordinary link clicks retain the configured opening preference.
+
+-----
+
+<a id="offline-notice"></a>
+### Offline notice
+
+While `ctx.remote.$offline` is true, the Chat view shows a sticky one-line status notice above the transcript ("Offline. Showing the saved copy; new messages arrive when the Host is back.", `chat.offline`, localized in every shipped locale). While the Session snapshot's `incompleteCopy` is true (its unconfirmed window came from a partial local copy), the notice adds "The saved copy of this thread is incomplete." (`chat.offlineIncomplete`). The notice spans the Conversation scrollport, across the end inset a docked Session panel reserves, and the Chat aside layer starts below it: the view publishes the notice's height on the Chat frame as `--dsh-chat-offline-height`. The notice reads the injected `offline` hook and that snapshot field only; it does not change the transcript, composer or Session state.
 
 <a id="model-experience"></a>
 ## Model Experience
