@@ -23,6 +23,9 @@
 /deepseek-ai-dsh-client-ui-workspace/use-this-package/workspace-hierarchy:
   en: cd8635fa6516441d
   zh: c06e251fe3dd895b
+/deepseek-ai-dsh-client-ui-workspace/use-this-package/nested-sessions:
+  en: e43cf9233b9ea797
+  zh: 187c279048269dfe
 /deepseek-ai-dsh-client-ui-workspace/use-this-package/search:
   en: 1a1e90c2ed1fd3c1
   zh: b57fedcec1f00367
@@ -57,8 +60,8 @@
   en: ad4a333892f2fe92
   zh: 3a670fd401f4d7a7
 /deepseek-ai-dsh-client-ui-workspace/understand-the-implementation/view-state:
-  en: c1a0fa2e509806ae
-  zh: ab6994400069653f
+  en: 91870c31e488454e
+  zh: 917e48a8e8579702
 /deepseek-ai-dsh-client-ui-workspace/understand-the-implementation/hover-cards:
   en: 6ff4a88c01b588a3
   zh: 665849e2f2390c60
@@ -72,8 +75,8 @@
   en: ca75c51c89c2c9b0
   zh: de54f3467ef3b9be
 /deepseek-ai-dsh-client-ui-workspace/known-limitations-and-deferred-work:
-  en: dd237469690b26c7
-  zh: f4305918adb4d073
+  en: 42af7fffd19067be
+  zh: 1bd67074ca1f7761
 /deepseek-ai-dsh-client-ui-workspace/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98
