@@ -104,6 +104,7 @@ function fakeSessions(ctx: Context): {
   }
   const sessions: ISessions = {
     list,
+    runningKnown: createSnapshotStore(true),
     registerHistorySource: () => () => {},
     searchResultLimit: 50,
     create: () => Promise.reject(new Error('unused fake Sessions operation')),
