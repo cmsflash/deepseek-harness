@@ -14,7 +14,6 @@ Each change is one commit on the `zhuoran` branch, which is rebased onto upstrea
 
 - **Billed cost everywhere**: each model call records its cost in USD when the provider publishes prices. A call through a gateway is priced at the origin model's rates when its model ID names that model, such as `anthropic/claude-opus-5`. A model the installed price list lacks can declare its rates in the profile ([`cost`](packages/llm/llm-pi-ai/README.md)). The Web UI shows cost per turn, per session, and per subagent, and sidebar rows can show each session's total spend including its subagents (View options → Show → Total cost).
 - **Collapsed steps**: a Work details mode that folds the steps behind each reply into one summary row with the time, model calls, tokens, and changed lines and files, while the reply stays visible. In this mode the server sends folded steps only when you expand them, so scrolling back through a long session takes far fewer page loads.
-- **Phone layout**: on screens 640px wide or narrower, the UI is one full-width column and the session list opens as a drawer.
 - **Offline reading**: already-loaded content supports local read-only access.
 - **Image row**: inside the composer's **+** menu, an Image row under File opens a picker limited to PNG, JPEG, WebP, and GIF images, so phones offer their photo library instead of a file browser.
 - **Per-model reasoning effort**: switching to a model restores the effort you last used with it.
@@ -30,8 +29,6 @@ Each change is one commit on the `zhuoran` branch, which is rebased onto upstrea
 It also fixes these upstream bugs, which are still open:
 
 - A plugin that injects only `connection` can register RPC channels with `connection.rpc.handle()` instead of throwing `cannot get property "webServer" without inject` ([report](https://github.com/deepseek-ai/deepseek-harness/discussions/6105)).
-- Sessions that 0.1.x releases wrote with subagents open instead of failing with `unsupported descriptor version 2` ([report](https://github.com/deepseek-ai/deepseek-harness/discussions/7995)).
-- The sign-in page accepts a pasted `token` value, so a web app added to the iOS Home Screen can sign in ([report](https://github.com/deepseek-ai/deepseek-harness/discussions/5519)).
 
 ## Developer preview
 

@@ -14,7 +14,6 @@ DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的�
 
 - **全程计费**：只要提供商公布价格，每次模型调用都会记录其美元费用。经由网关的调用，若模型 ID 指明了原始模型（例如 `anthropic/claude-opus-5`），则按该模型的价格计费。已安装价格表中没有的模型可以在 profile 中声明其价格（[`cost`](packages/llm/llm-pi-ai/README.zh.md)）。Web UI 按轮次、会话和 subagent 显示费用，侧栏行还可显示每个会话连同其 subagent 的总费用（视图选项 → 显示内容 → 总费用）。
 - **折叠步骤**：「工作步骤展示」中的一种模式，把每条回复背后的步骤折叠为一行摘要，显示耗时、模型调用、token 以及变更的行数和文件，回复本身保持可见。该模式下，服务器只在你展开时才发送被折叠的步骤，因此回看长会话所需的分页加载大幅减少。
-- **手机布局**：在宽度不超过 640px 的屏幕上，界面为单列全宽，会话列表以抽屉形式打开。
 - **离线阅读**：已加载的内容支持本地只读访问。
 - **图片行**：输入框 **+** 菜单中「文件」下方的「图片」行打开只显示 PNG、JPEG、WebP、GIF 图片的选择器，手机上会直接提供相册而不是文件浏览器。
 - **按模型记住推理等级**：切换到某个模型时，会恢复你上次在该模型上使用的推理等级。
@@ -30,8 +29,6 @@ DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的�
 它还修复了以下在上游仍未解决的 bug：
 
 - 只注入 `connection` 的插件可以用 `connection.rpc.handle()` 注册 RPC 通道，不再抛出 `cannot get property "webServer" without inject`（[报告](https://github.com/deepseek-ai/deepseek-harness/discussions/6105)）。
-- 0.1.x 版本写入的、含 subagent 的会话可以打开，不再报错 `unsupported descriptor version 2`（[报告](https://github.com/deepseek-ai/deepseek-harness/discussions/7995)）。
-- 登录页接受粘贴的 `token` 值，因此添加到 iOS 主屏幕的 Web 应用也能登录（[报告](https://github.com/deepseek-ai/deepseek-harness/discussions/5519)）。
 
 ## 开发者预览
 

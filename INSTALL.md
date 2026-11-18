@@ -7,7 +7,6 @@ This branch (`zhuoran` on [cmsflash/deepseek-harness](https://github.com/cmsflas
 - **Billed cost everywhere**: every model call records its billed USD, and the Web UI shows it per turn, per session, and per subagent. Sidebar rows can show each thread's spend (View options → Show → Total cost).
 - **Collapsed steps**: a turn's settled tool steps fold into one row per human input, and step details load on expand.
 - **Per-model reasoning effort**: each model remembers the last effort you picked.
-- **Phone layout**: one full-width column with an overlay drawer on narrow screens.
 - **Session counts** per Workspace and in total.
 - **Copy table as Markdown**: copying a rendered table yields its Markdown source.
 - **Sidebar beside fullscreen panels**: a fullscreen right panel leaves the left sidebar visible.
