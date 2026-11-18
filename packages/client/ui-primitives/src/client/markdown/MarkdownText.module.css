@@ -705,3 +705,17 @@
 .markdown .fenceSeat :is(:global(.md-code-block), :global(.katex-display)) {
   margin-block: 0;
 }
+
+/* Narrow message columns. A cell's 100px floor plus its 32px of horizontal
+   padding sets a table's minimum at 132px per column, so a three-column table
+   cannot wrap inside a phone's ~320px message column and scrolls sideways.
+   Both budgets shrink together: the floor still clears a short word and the
+   padding still separates columns. Last in the file because it overrides the
+   same properties at equal specificity. */
+@media (max-width: 640px) {
+  .tableScroll th,
+  .tableScroll td {
+    padding-inline: 8px;
+    min-width: 64px;
+  }
+}
