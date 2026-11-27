@@ -226,6 +226,8 @@ export function ChatView({
   const latestSteering = pendingInputs.findLast(item => 'source' in item)
   const steeringId = latestSteering?.source.kind === 'user' && 'rpcId' in latestSteering.source
     ? latestSteering.source.rpcId : latestSteering?.id ?? null
+  // A saved offset can lie below the row's estimate and outside the observer's reveal margin.
+  const [restoreAnchorKey] = useState(() => chatScroll.read()?.anchorKey)
   const scroll = useChatScroll({
     isOpen: openState === 'open',
     order, firstSeq, lastKey, running, loadingOlder, historyLoadStatus, hasMore, chatScroll,
@@ -264,7 +266,7 @@ export function ChatView({
       <ChatAside renderSlot={renderSlot} />
       <div className={css.root} data-chat-following-tail={scroll.followingTail ? '' : undefined}
         data-conversation-overscroll="none" data-conversation-scroll-anchor={scroll.followingTail ? 'none' : undefined}>
-        <div ref={scroll.listRef} className={css.scroll}>
+        <div ref={scroll.listRef} className={css.scroll} data-chat-scroll="">
           <div ref={scroll.columnRef} className={css.column} data-chat-flow=""
             data-chat-motion={deferCompletedTurns && scroll.initialized
               && (running || motionTail || pendingInputs.length > 0) ? '' : undefined}>
@@ -303,7 +305,7 @@ export function ChatView({
               renderCode={renderCode}
             >
               {renderSlot('conversation.chat.flow', {
-                entries, pendingInputs, lastInputTurn, deferCollapse,
+                entries, pendingInputs, lastInputTurn, deferCollapse, restoreAnchorKey, commitHistory: scroll.commitHistory,
                 cwd, openFile: requestOpenFile, inspectCall, inspectRequest, forkAt, loadImage,
               }, { hookContext: flowContext })}
             </MarkdownDelegateProvider>

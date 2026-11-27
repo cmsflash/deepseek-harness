@@ -22,9 +22,15 @@ export function chatRowSeq(
   nodes: ChatRowNodes,
   locations: Pick<ChatLocationNodeIndex, 'getTurn'>,
 ): number | null {
+  const direct = nodes.get(anchorKey)?.anchorSeq
+  if (direct !== undefined) return direct
   const parts = parsedKey(anchorKey)
   if (Array.isArray(parts) && parts[0] === 'node' && typeof parts[1] === 'string') {
     return nodes.get(parts[1])?.anchorSeq ?? null
+  }
+  if (Array.isArray(parts) && parts.length === 2 && typeof parts[0] === 'string') {
+    const split = nodes.get(parts[0])?.anchorSeq
+    if (split !== undefined) return split
   }
   if (turn === null) return null
   const nodeKey = locations.getTurn(turn)[0]

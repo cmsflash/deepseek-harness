@@ -1,5 +1,6 @@
 /** Follow-tail ownership, saved-position restoration, and sampled reader movement. */
 import { useLayoutEffect, useState } from 'react'
+import { SessionSeq } from '@deepseek-ai/dsh-session/types'
 import type { ChatScrollPosition, ChatViewSlotProps } from '../contract/slots.ts'
 import type { ChatViewport, ViewportLanding, ViewportScroll } from './use-chat-viewport.ts'
 import { useScrollFollow, type ScrollFollow } from './use-scroll-follow.ts'
@@ -23,10 +24,20 @@ export interface ReadingSample {
 
 type PositionStore = ChatViewSlotProps['chatScroll']
 
+interface ChatReadingRecovery {
+  readonly resolveAnchorSeq: (anchorKey: string) => number | null
+  readonly loadThrough: ChatViewSlotProps['loadThrough']
+  readonly firstSeq: number | null
+  readonly hasMore: boolean
+}
+
 /** Owns reading policy and its cancellable sampling work, without DOM access. */
 export class ChatReading {
   private sampleTimer: number | null = null
   private probeFrame: number | null = null
+  private restoreFrame: number | null = null
+  private recoveryAttempt: string | null = null
+  private restoringAnchor: string | null = null
   private sampled: ((sample: ReadingSample) => void) | null = null
 
   constructor(
@@ -35,6 +46,7 @@ export class ChatReading {
     private state: ChatReadingState,
     private readonly onChange: (state: ChatReadingState) => void,
     private readonly follow: ScrollFollow,
+    private recovery?: ChatReadingRecovery,
   ) {}
 
   /**
@@ -47,12 +59,23 @@ export class ChatReading {
    * @returns whether content growth retains bottom-follow ownership.
    */
   get followingTail(): boolean { return this.state.followingTail }
+  /**
+   * Expose an unfinished saved-anchor recovery to content commits.
+   * @returns whether restoration still needs the saved semantic row.
+   */
+  get restoring(): boolean { return this.restoringAnchor !== null }
 
   /**
    * Adopt the committed Session's scroll memory.
    * @param store - scroll memory for the current Session.
    */
   setStore(store: PositionStore): void { this.store = store }
+
+  /**
+   * Adopt the current Session's sequence resolver and older-history loader.
+   * @param recovery - semantic anchor recovery operations.
+   */
+  setRecovery(recovery: ChatReadingRecovery | undefined): void { this.recovery = recovery }
 
   /**
    * Connect history policy to settled reading observations.
@@ -67,6 +90,10 @@ export class ChatReading {
   /** Cancel timers and animation frames and detach the sample listener. */
   dispose(): void {
     this.cancelPending()
+    if (this.restoreFrame !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this.restoreFrame)
+    this.restoreFrame = null
+    this.recoveryAttempt = null
+    this.restoringAnchor = null
     this.sampled = null
   }
 
@@ -81,6 +108,8 @@ export class ChatReading {
    * @param behavior - immediate positioning, or one native animation when the reader's own input moved the tail.
    */
   followTail(behavior: 'instant' | 'smooth' = 'instant'): void {
+    this.restoringAnchor = null
+    this.recoveryAttempt = null
     const landing = this.viewport.scrollToBottom(this.follow, behavior)
     if (landing === null) return
     this.cancelPending()
@@ -124,20 +153,50 @@ export class ChatReading {
    */
   restore(): void {
     const saved = this.store.read()
-    if (saved === null) { this.followTail(); return }
+    if (saved === null) {
+      this.recoveryAttempt = null
+      this.followTail()
+      return
+    }
     const landing = this.viewport.restore(saved)
     if (landing === null) return
+    if (saved.anchorSeq !== undefined && landing.position === null && this.recovery !== undefined) {
+      this.restoringAnchor = saved.anchorKey
+      if (this.recovery.hasMore && (this.recovery.firstSeq === null || this.recovery.firstSeq > saved.anchorSeq)) {
+        this.recover(saved.anchorKey, saved.anchorSeq)
+      }
+      return
+    }
+    this.restoringAnchor = null
     this.cancelPending()
     const following = this.follow.nearBottom(landing.metrics)
     this.commit(landing, following, following ? this.viewport.latestTurn : this.state.activeTurn, following)
     if (!this.state.followingTail) {
       const position = landing.position ?? this.viewport.capturePosition()
       if (position !== null) {
-        if (landing.position === null) this.store.save(position)
+        if (landing.position === null) this.savePosition(position)
         this.viewport.beginPreserving(position)
       }
     }
     this.refreshActiveTurn()
+  }
+
+  /** Fetch an evicted semantic anchor instead of converting a clamped raw fallback into bottom-follow. */
+  private recover(anchorKey: string, anchorSeq: number): void {
+    if (this.recoveryAttempt === anchorKey || this.restoreFrame !== null || this.recovery === undefined) return
+    this.recoveryAttempt = anchorKey
+    const settled = (): void => {
+      if (this.recoveryAttempt !== anchorKey || this.restoreFrame !== null) return
+      this.recoveryAttempt = null
+      const restore = (): void => {
+        this.restoreFrame = null
+        const current = this.store.read()
+        if (current?.anchorKey === anchorKey && current.anchorSeq === anchorSeq) this.restore()
+      }
+      if (typeof requestAnimationFrame === 'function') this.restoreFrame = requestAnimationFrame(restore)
+      else restore()
+    }
+    void this.recovery.loadThrough(SessionSeq(anchorSeq)).then(settled, settled)
   }
 
   /**
@@ -145,6 +204,8 @@ export class ChatReading {
    * @param landing - measured navigation result that replaces pending reader input.
    */
   acceptNavigation(landing: ViewportLanding): void {
+    this.restoringAnchor = null
+    this.recoveryAttempt = null
     this.cancelPending()
     const following = this.follow.nearBottom(landing.metrics)
     this.commit(landing, following, landing.turn ?? (following ? this.viewport.latestTurn : this.state.activeTurn))
@@ -215,11 +276,17 @@ export class ChatReading {
     else this.probeFrame = requestAnimationFrame(this.probe)
   }
 
+  private savePosition(position: ChatScrollPosition | null): void {
+    if (position === null) { this.store.save(null); return }
+    const anchorSeq = this.recovery?.resolveAnchorSeq(position.anchorKey) ?? position.anchorSeq
+    this.store.save(anchorSeq === undefined ? position : { ...position, anchorSeq })
+  }
+
   private commit(
     landing: ViewportLanding, followingTail: boolean, activeTurn: number | null, initialized = true,
   ): void {
     if (followingTail) this.store.save(null)
-    else if (landing.position !== null) this.store.save(landing.position)
+    else if (landing.position !== null) this.savePosition(landing.position)
     this.publish({ initialized, followingTail, activeTurn })
   }
 
@@ -258,7 +325,7 @@ export class ChatReading {
     else {
       position = followingTail ? null : this.viewport.capturePosition()
       this.viewport.acknowledge(scroll.metrics)
-      if (followingTail || position !== null) this.store.save(position)
+      if (followingTail || position !== null) this.savePosition(position)
       const activeTurn = this.follow.nearBottom(scroll.metrics) ? this.viewport.latestTurn : this.viewport.readVisibleTurn(scroll.metrics)
       this.publish({ initialized: true, followingTail, activeTurn })
     }
@@ -271,10 +338,11 @@ export class ChatReading {
  * @param viewport - turn-aware DOM operations.
  * @param store - Session-owned semantic scroll memory.
  * @param initialTurn - latest loaded turn before the first landing.
+ * @param recovery - optional sequence resolver and older-history loader for an evicted saved anchor.
  * @returns the reading owner and its React-visible state.
  */
 export function useChatReading(
-  viewport: ChatViewport, store: PositionStore, initialTurn: number | null,
+  viewport: ChatViewport, store: PositionStore, initialTurn: number | null, recovery?: ChatReadingRecovery,
 ): { reading: ChatReading; state: ChatReadingState } {
   const [state, setState] = useState<ChatReadingState>(() => ({
     initialized: false,
@@ -282,8 +350,9 @@ export function useChatReading(
     activeTurn: initialTurn,
   }))
   const follow = useScrollFollow(state.followingTail, FOLLOW_THRESHOLD + 1)
-  const [reading] = useState(() => new ChatReading(viewport, store, state, setState, follow))
+  const [reading] = useState(() => new ChatReading(viewport, store, state, setState, follow, recovery))
   useLayoutEffect(() => { reading.setStore(store) }, [reading, store])
+  useLayoutEffect(() => { reading.setRecovery(recovery) }, [reading, recovery])
   useLayoutEffect(() => reading.bindFolds(), [reading])
   useLayoutEffect(() => () => { reading.dispose() }, [reading])
   return { reading, state }

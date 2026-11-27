@@ -48,6 +48,7 @@ interface ChatScrollState extends ChatReadingState {
   readonly historyPending: boolean
   readonly historyEdgeRef: (element: HTMLDivElement | null) => void
   readonly returnToBottom: () => void
+  readonly commitHistory: (commit: () => void) => void
   readonly motion: FlowMotionRows
 }
 
@@ -67,7 +68,11 @@ export function useChatScroll(input: ChatScrollInput): ChatScrollState {
   } = input
   const { viewport, listRef, columnRef } = useChatViewport()
   const [historyInputHeld, setHistoryInputHeld] = useState(false)
-  const { reading, state } = useChatReading(viewport, chatScroll, loadedTurns.at(-1)?.turn ?? null)
+  const recovery = useMemo(() => ({
+    resolveAnchorSeq: (anchorKey: string): number | null => seqOfRow?.(anchorKey, null) ?? null,
+    loadThrough, firstSeq, hasMore,
+  }), [firstSeq, hasMore, loadThrough, seqOfRow])
+  const { reading, state } = useChatReading(viewport, chatScroll, loadedTurns.at(-1)?.turn ?? null, recovery)
   const navigationInput = useMemo(() => ({
     firstSeq, loadingOlder, hasMore, historyLoadStatus, isOpen, loadOlder, consumeOlder, loadThrough,
   }), [firstSeq, loadingOlder, hasMore, historyLoadStatus, isOpen, loadOlder, consumeOlder, loadThrough])
@@ -89,7 +94,8 @@ export function useChatScroll(input: ChatScrollInput): ChatScrollState {
     if (!content.current.opened) return
     const now = Date.now()
     if (now - lastViewReport.current < VIEW_REPORT_INTERVAL_MS) return
-    const bounds = list.getBoundingClientRect()
+    const scroller = list.closest<HTMLElement>('[data-conversation-scroll]') ?? list
+    const bounds = scroller.getBoundingClientRect()
     let from: number | null = null
     let to: number | null = null
     for (const row of list.querySelectorAll<HTMLElement>('[data-chat-anchor-key]:not([hidden]):not([hidden] *)')) {
@@ -136,6 +142,10 @@ export function useChatScroll(input: ChatScrollInput): ChatScrollState {
       reading.followTail(current.deferCompletedTurns && !steering ? 'smooth' : 'instant')
       return
     }
+    if (reading.restoring) {
+      reading.restore()
+      return
+    }
     if (navigation.contentCommitted()) {
       navigation.reconcile()
       return
@@ -162,6 +172,7 @@ export function useChatScroll(input: ChatScrollInput): ChatScrollState {
       scrollEnd: (outer) => {
         reading.onScrollEnd(outer)
         navigation.requestHistoryCheck()
+        navigation.readerSettled()
         reportViewed()
       },
       interact: () => { navigation.readerInteracted() },
@@ -257,5 +268,6 @@ export function useChatScroll(input: ChatScrollInput): ChatScrollState {
     historyInputHeld,
     historyEdgeRef: viewport.setHistoryEdge,
     returnToBottom,
+    commitHistory: viewport.commitHistory,
   }
 }

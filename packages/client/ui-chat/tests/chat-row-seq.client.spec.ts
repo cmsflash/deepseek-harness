@@ -11,6 +11,12 @@ const turns = new Map([[1, ['user-1', 'reply-1']], [2, []]])
 const locations = { getTurn: (turn: number): readonly string[] => turns.get(turn) ?? [] }
 
 describe('chatRowSeq', () => {
+  it('maps plain Node and split-part DOM keys besides grouped render keys', () => {
+    expect(chatRowSeq('reply-1', null, nodes, locations)).toBe(7)
+    expect(chatRowSeq(JSON.stringify(['reply-1', 'reasoning']), null, nodes, locations)).toBe(7)
+    expect(chatRowSeq('gone', null, nodes, locations)).toBeNull()
+  })
+
   it('maps a node row to its node, whatever group part or Turn it carries', () => {
     expect(chatRowSeq(chatRenderKey({ kind: 'node', key: 'reply-1' as NodeKey }), null, nodes, locations)).toBe(7)
     expect(chatRowSeq('["node","user-2",{"part":1}]', 1, nodes, locations)).toBe(12)
