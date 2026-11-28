@@ -106,6 +106,8 @@ type TextActions = {
   page: (draft: TextState, tabId: TabId, page: WorkspaceFileText) => void
   failed: (draft: TextState, tabId: TabId, failure: RemoteFailure) => void
   reset: (draft: TextState, tabId: TabId) => void
+  refreshing: (draft: TextState, tabId: TabId, observedVersion?: string) => void
+  replaced: (draft: TextState, tabId: TabId, pages: readonly WorkspaceFileText[]) => void
   scrolled: (draft: TextState, tabId: TabId, scrollTop: number) => void
   toggledWrap: (draft: TextState, tabId: TabId) => void
   navigated: (draft: TextState, tabId: TabId, revision: number) => void
@@ -216,6 +218,37 @@ export function createTextStore(): EngineStoreHandle<TextState, TextActions> {
         state.eof = false
         state.version = undefined
         state.observedVersion = undefined
+        state.loading = false
+        state.failure = undefined
+      },
+      /**
+       * Begin a re-read that keeps the held pages on screen until {@link replaced} swaps them.
+       * @param d - draft state.
+       * @param tabId - the tab being drawn.
+       * @param observedVersion - metadata version that prompted the re-read.
+       */
+      refreshing: (d, tabId: TabId, observedVersion?: string) => {
+        const state = bucket(d, tabId)
+        state.resourcesDirty = false
+        state.observedVersion = observedVersion
+        state.loading = true
+        state.failure = undefined
+      },
+      /**
+       * Swap every held page for a newer version of the file in one step.
+       * @param d - draft state.
+       * @param tabId - the tab being drawn.
+       * @param pages - consecutive pages of one version, from the first line; never empty.
+       */
+      replaced: (d, tabId: TabId, pages: readonly WorkspaceFileText[]) => {
+        const state = bucket(d, tabId)
+        state.loadRevision++
+        state.pages = {}
+        for (const page of pages) {
+          state.pages[page.offset] = { text: page.text, lines: page.lines }
+          state.version = page.version
+          state.eof = page.eof
+        }
         state.loading = false
         state.failure = undefined
       },

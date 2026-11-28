@@ -9,7 +9,7 @@
  * set to. Both are the browser's job; the specs assert the body's arithmetic
  * over them.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
@@ -316,6 +316,37 @@ describe('TextPreview — pages', () => {
 })
 
 describe('TextPreview — the file\'s metadata', () => {
+  it('keeps the old lines until the changed file is read, then holds the line the reader was on in place', async () => {
+    const rows = Array.from({ length: 30 }, (_, index) => `line ${index}`)
+    const h = harness({ 1: page(1, rows, true) })
+    const view = render(<TextPreview {...h.props()} />)
+    await settle()
+    // Lines are 20px rows under the body's top edge, following its scroll offset.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const line = this.getAttribute('data-textpreview-line')
+      if (line === null) return new DOMRect(0, 0, 0, 0)
+      return new DOMRect(0, (Number(line) - 1) * LINE_HEIGHT - body(view.container).scrollTop, 300, LINE_HEIGHT)
+    })
+    onTestFinished(() => { vi.restoreAllMocks() })
+    fireEvent.scroll(body(view.container), { target: { scrollTop: 205 } })
+    h.script(1, page(1, ['inserted one', 'inserted two', ...rows], true, 'v2'))
+    h.setVersion('v2')
+    view.rerender(<TextPreview {...h.props()} />)
+    expect(lines(view.container)).toHaveLength(30)
+    expect(view.container.querySelector('[data-textpreview-changed]')).toBeNull()
+    await settle()
+    expect(lines(view.container)).toHaveLength(32)
+    expect(body(view.container).scrollTop).toBe(245)
+    // A reader at the start of the file stays there.
+    fireEvent.scroll(body(view.container), { target: { scrollTop: 0 } })
+    h.script(1, page(1, ['newest', 'inserted one', 'inserted two', ...rows], true, 'v3'))
+    h.setVersion('v3')
+    view.rerender(<TextPreview {...h.props()} />)
+    await settle()
+    expect(lines(view.container)).toHaveLength(33)
+    expect(body(view.container).scrollTop).toBe(0)
+  })
+
   it('refreshes by default with the toggle hidden and catches up when automatic refresh resumes', async () => {
     const h = harness({ 1: page(1, ['old'], true) })
     const view = render(<TextPreview {...h.props()} />)
