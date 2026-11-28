@@ -19,6 +19,7 @@ Each change is one commit on the `zhuoran` branch, which is rebased onto upstrea
 - **Image row**: inside the composer's **+** menu, an Image row under File opens a picker limited to PNG, JPEG, WebP, and GIF images, so phones offer their photo library instead of a file browser.
 - **Per-model reasoning effort**: switching to a model restores the effort you last used with it.
 - **Copy table as Markdown**: each rendered table has a button that copies its Markdown source.
+- **Pinned file preview**: when a previewed text, Markdown, or code file changes on disk, the preview keeps showing the old content until the new content is read, then keeps the block you were reading at the same place on screen instead of jumping to the top.
 - **Session counts**: each Workspace shows how many sessions it holds, and the sidebar header shows the total.
 - **Sidebar beside fullscreen panels**: a fullscreen right panel leaves the left sidebar visible.
 - **Enter key choice**: each browser can make Enter add a new line instead of sending (Settings → General → Enter key); the Send button and Cmd/Ctrl+Enter still send.

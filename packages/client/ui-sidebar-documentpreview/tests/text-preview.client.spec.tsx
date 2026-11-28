@@ -10,7 +10,7 @@ import { contextMenuHook } from '@deepseek-ai/dsh-client-test-runtime'
  * set to. Both are the browser's job; the specs assert the body's arithmetic
  * over them.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
 import type { FileNavigatorInput } from '@deepseek-ai/dsh-client-ui-sidebar-files/client'
@@ -319,6 +319,37 @@ describe('TextPreview — pages', () => {
 })
 
 describe('TextPreview — the file\'s metadata', () => {
+  it('keeps the old lines until the changed file is read, then holds the line the reader was on in place', async () => {
+    const rows = Array.from({ length: 30 }, (_, index) => `line ${index}`)
+    const h = harness({ 1: page(1, rows, true) })
+    const view = render(<TextPreview {...h.props()} />)
+    await settle()
+    // Lines are 20px rows under the body's top edge, following its scroll offset.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const line = this.getAttribute('data-textpreview-line')
+      if (line === null) return new DOMRect(0, 0, 0, 0)
+      return new DOMRect(0, (Number(line) - 1) * LINE_HEIGHT - body(view.container).scrollTop, 300, LINE_HEIGHT)
+    })
+    onTestFinished(() => { vi.restoreAllMocks() })
+    fireEvent.scroll(body(view.container), { target: { scrollTop: 205 } })
+    h.script(1, page(1, ['inserted one', 'inserted two', ...rows], true, 'v2'))
+    h.setVersion('v2')
+    view.rerender(<TextPreview {...h.props()} />)
+    expect(lines(view.container)).toHaveLength(30)
+    expect(view.container.querySelector('[data-textpreview-changed]')).toBeNull()
+    await settle()
+    expect(lines(view.container)).toHaveLength(32)
+    expect(body(view.container).scrollTop).toBe(245)
+    // A reader at the start of the file stays there.
+    fireEvent.scroll(body(view.container), { target: { scrollTop: 0 } })
+    h.script(1, page(1, ['newest', 'inserted one', 'inserted two', ...rows], true, 'v3'))
+    h.setVersion('v3')
+    view.rerender(<TextPreview {...h.props()} />)
+    await settle()
+    expect(lines(view.container)).toHaveLength(33)
+    expect(body(view.container).scrollTop).toBe(0)
+  })
+
   it('refreshes by default with the toggle hidden and catches up when automatic refresh resumes', async () => {
     const h = harness({ 1: page(1, ['old'], true) })
     const view = render(<TextPreview {...h.props()} />)
@@ -559,8 +590,9 @@ describe('TextPreview — navigation and view', () => {
     expect(body(second.container).scrollTop).toBe(300)
     h.script(1, page(1, ['A', 'B', 'C'], true, 'v2'))
     click(second.container, '[data-textpreview-tool="reload"]')
-    body(second.container).scrollTop = 0
     await settle()
+    expect(h.read).toHaveBeenCalledTimes(2)
+    expect(h.read).toHaveBeenLastCalledWith(SESSION, PATH, 1, h.controller.signal)
     expect(body(second.container).scrollTop).toBe(300)
   })
 
@@ -810,7 +842,7 @@ describe('TextPreview — reading position across reloads', () => {
     })
   }
 
-  it('returns to an offset past the first page after a reload emptied the body', async () => {
+  it('returns to an offset past the first page after a reload re-read the same lines', async () => {
     const h = harness({ 1: page(1, numbered(1, 10), false), 11: page(11, numbered(11, 10), true) })
     const view = render(<TextPreview {...h.props()} />)
     await settle()
@@ -822,10 +854,8 @@ describe('TextPreview — reading position across reloads', () => {
     h.script(1, page(1, numbered(1, 10), false, 'v2'))
     h.script(11, page(11, numbered(11, 10), true, 'v2'))
     click(view.container, '[data-textpreview-tool="reload"]')
-    // The emptied body pins the browser's offset to 0 and reports it as a scroll.
-    expect(scrolled.scrollTop).toBe(0)
-    fireEvent.scroll(scrolled)
-    expect(h.instance.getSnapshot().byTab[TAB_ID]?.scrollTop).toBe(300)
+    // The old pages stay on screen while their line range is read again, so the reader never moves.
+    expect(scrolled.scrollTop).toBe(300)
     await settle()
     expect(h.read).toHaveBeenLastCalledWith(SESSION, PATH, 11, h.controller.signal)
     expect(scrolled.scrollTop).toBe(300)
@@ -849,7 +879,8 @@ describe('TextPreview — reading position across reloads', () => {
     h.setVersion('v3')
     view.rerender(<TextPreview {...h.props()} />)
     await settle()
-    expect(scrolled.scrollTop).toBe(300)
+    // The grown-back swap keeps the reader where the shorter file left them rather than jump to the remembered offset.
+    expect(scrolled.scrollTop).toBe(100)
   })
 
   it('remembers where the reader scrolls up to, and the next reload keeps that place', async () => {

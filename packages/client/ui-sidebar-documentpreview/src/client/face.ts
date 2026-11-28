@@ -7,10 +7,10 @@
  * the read runs under comes from the file's address, not from the slot's
  * session: the address is the read's whole authority.
  *
- * A tab's pages are one file version walked from the first line. Dropping them
- * — a reload, or a page of a newer version arriving past the first line, which
- * restarts the walk — retires every read still in flight for the tab: a
- * settlement from before the drop writes nothing. Cleanup rides the owner's
+ * A tab's pages are one file version walked from the first line. A reload, or a
+ * page of a newer version arriving past the first line, reads the held line
+ * range again and swaps the pages in one write, and retires every read still in
+ * flight for the tab: a settlement from before it writes nothing. Cleanup rides the owner's
  * `signal`, armed once per tab by its first read: the abort forgets the tab's
  * bucket and this bookkeeping, a request is not made for a record that already
  * ended, and a settlement arriving after the record is gone has nothing left to
@@ -21,6 +21,7 @@ import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ReadDocumentBytes, ReadWorkspaceFilePage, SessionFile } from './rpc.ts'
 import type { TextStore } from './store.ts'
+import type { WorkspaceFileText } from '@deepseek-ai/dsh-api-workspace-files/types'
 import type { DocumentLoadMode } from './document/registry.ts'
 import type { Resources } from '@deepseek-ai/dsh-client-resources/client'
 import { ResourceGroup } from './document/resource-group.ts'
@@ -33,9 +34,9 @@ export interface TextInjected {
   readonly setResources: (tabId: TabId, addresses: readonly string[], signal: AbortSignal) => void
   /**
    * Read one page into the store. A page of a newer file version than the pages
-   * held, arriving past the first line, is not kept: the tab's pages are dropped
-   * and the first page read again. The tab's first read arms the abort listener
-   * that forgets its bucket when the record ends.
+   * held, arriving past the first line, is not kept: the held line range is read
+   * again and the pages swapped in one store write. The tab's first read arms
+   * the abort listener that forgets its bucket when the record ends.
    * @param tabId - the tab being drawn.
    * @param file - the session and workspace path the tab's address names.
    * @param offset - 1-based line the page starts at.
@@ -44,9 +45,12 @@ export interface TextInjected {
    */
   readonly loadPage: (tabId: TabId, file: SessionFile, offset: number, signal: AbortSignal, observedVersion?: string) => void
   /**
-   * Drop every page and read the first one again, for a file the Host reports
-   * changed. The view is kept, so the reader stays where they were; a page read
-   * still in flight writes nothing when it settles.
+   * Read the file again, for a file the Host reports changed. Pages already held
+   * stay on screen while the same line range is read again, then all are swapped
+   * in one store write; a failed re-read leaves them in place. A file that keeps
+   * changing between page reads ends with its first page alone. A tab holding no
+   * page drops its state and reads the first page. A page read still in flight
+   * writes nothing when it settles.
    * @param tabId - the tab being drawn.
    * @param file - the session and workspace path the tab's address names.
    * @param signal - the tab record's lifetime.
@@ -93,10 +97,15 @@ interface TabReads {
   group: ResourceGroup
   generation: number
   version: string | undefined
+  /** Last source line of the pages held, or zero. */
+  through: number
   mode: DocumentLoadMode
   rendererId?: string
   controller?: AbortController
 }
+
+/** Walks of a changing file a re-read attempts before it settles for the first page. */
+const REFRESH_WALKS = 3
 
 /**
  * Bind the preview's face to one paged read and one complete-byte read.
@@ -118,7 +127,7 @@ export function textFace(
       const held = tabs.get(tabId)
       if (held !== undefined) return held
       const created: TabReads = {
-        generation: 0, version: undefined, mode: 'text-pages',
+        generation: 0, version: undefined, through: 0, mode: 'text-pages',
         group: new ResourceGroup(resources, () => { actions.resourceChanged(tabId) }),
       }
       tabs.set(tabId, created)
@@ -139,6 +148,7 @@ export function textFace(
         reads.mode = mode
         reads.generation++
         reads.version = undefined
+        reads.through = 0
         actions.reset(tabId)
       }
       return reads
@@ -161,8 +171,39 @@ export function textFace(
           return
         }
         reads.version = result.value.version
+        reads.through = Math.max(reads.through, offset + result.value.lines - 1)
         actions.page(tabId, result.value)
       })
+    }
+    const refresh = (
+      tabId: TabId, file: SessionFile, signal: AbortSignal, reads: TabReads, observedVersion: string | undefined, walk: number,
+    ): void => {
+      const { generation, through } = reads
+      const pages: WorkspaceFileText[] = []
+      const step = (offset: number): void => {
+        void read(file.sessionId, file.path, offset, signal).then((result) => {
+          if (signal.aborted || reads.generation !== generation) return
+          if (!result.ok) {
+            actions.failed(tabId, result.error)
+            return
+          }
+          const page = result.value
+          if (pages[0] !== undefined && page.version !== pages[0].version) {
+            refresh(tabId, file, signal, reads, observedVersion, walk + 1)
+            return
+          }
+          pages.push(page)
+          const last = offset + page.lines - 1
+          if (!page.eof && page.lines > 0 && last < through && walk < REFRESH_WALKS) {
+            step(last + 1)
+            return
+          }
+          reads.version = page.version
+          reads.through = last
+          actions.replaced(tabId, pages)
+        })
+      }
+      step(1)
     }
     const loadAll = (
       tabId: TabId, file: SessionFile, signal: AbortSignal, observedVersion?: string,
@@ -198,7 +239,13 @@ export function textFace(
       const reads = readsOf(tabId, signal)
       reads.controller?.abort()
       reads.generation += 1
+      if (mode === 'text-pages' && reads.mode === mode && reads.version !== undefined) {
+        actions.refreshing(tabId, observedVersion)
+        refresh(tabId, file, signal, reads, observedVersion, 1)
+        return
+      }
       reads.version = undefined
+      reads.through = 0
       actions.reset(tabId)
       if (mode === 'text-pages') loadPage(tabId, file, 1, signal, observedVersion)
       else loadAll(tabId, file, signal, observedVersion)

@@ -175,15 +175,90 @@ describe('textFace', () => {
     expect(tab()).toBeUndefined()
   })
 
-  it('reloads from the first line, dropping the pages and keeping the view', async () => {
-    const { instance, read, face, settle, tab } = bench()
+  it('keeps the held pages on screen while a reload reads the same lines again, then swaps them at once', async () => {
+    const { instance, read, face, settle, outstanding, tab } = bench()
     const controller = new AbortController()
     face.loadPage(TAB_1, FILE, 1, controller.signal)
-    await settle(page(1, ['a'], false))
+    await settle(page(1, ['a', 'b'], false))
+    face.loadPage(TAB_1, FILE, 3, controller.signal)
+    await settle(page(3, ['c', 'd'], false))
     instance.actions.scrolled(TAB_1, 77)
-    face.reloadPages(TAB_1, FILE, controller.signal)
-    expect(tab()).toMatchObject({ pages: {}, eof: false, version: undefined, loading: true, scrollTop: 77 })
+    instance.actions.resourceChanged(TAB_1)
+    face.reloadPages(TAB_1, FILE, controller.signal, 'meta-2')
+    expect(tab()).toMatchObject({
+      pages: { 1: { text: 'a\nb' }, 3: { text: 'c\nd' } }, version: 'v1', observedVersion: 'meta-2',
+      loading: true, resourcesDirty: false, scrollTop: 77,
+    })
     expect(read).toHaveBeenLastCalledWith(SESSION, PATH, 1, controller.signal)
+    // The first new page alone changes nothing: the walk continues to the last line held.
+    await settle(page(1, ['A', 'x', 'B'], false, 'v2'))
+    expect(tab()).toMatchObject({ pages: { 1: { text: 'a\nb' }, 3: { text: 'c\nd' } }, version: 'v1', loading: true })
+    expect(outstanding()).toEqual([4])
+    await settle(page(4, ['C', 'D'], false, 'v2'))
+    expect(tab()!.pages).toEqual({ 1: { text: 'A\nx\nB', lines: 3 }, 4: { text: 'C\nD', lines: 2 } })
+    expect(tab()).toMatchObject({ version: 'v2', eof: false, loading: false, scrollTop: 77 })
+    // Load-more continues from the swapped pages, whose version the face adopted.
+    face.loadPage(TAB_1, FILE, 6, controller.signal)
+    await settle(page(6, ['E'], true, 'v2'))
+    expect(Object.keys(tab()!.pages)).toEqual(['1', '4', '6'])
+  })
+
+  it('ends a reload early at a file that became shorter or empty', async () => {
+    const { face, settle, outstanding, tab } = bench()
+    const signal = new AbortController().signal
+    face.loadPage(TAB_1, FILE, 1, signal)
+    await settle(page(1, ['a', 'b'], false))
+    face.loadPage(TAB_1, FILE, 3, signal)
+    await settle(page(3, ['c'], true))
+    face.reloadPages(TAB_1, FILE, signal)
+    await settle(page(1, ['A'], true, 'v2'))
+    expect(outstanding()).toEqual([])
+    expect(tab()).toMatchObject({ pages: { 1: { text: 'A', lines: 1 } }, version: 'v2', eof: true, loading: false })
+    face.reloadPages(TAB_1, FILE, signal)
+    await settle(page(1, [], false, 'v3'))
+    expect(outstanding()).toEqual([])
+    expect(tab()).toMatchObject({ pages: { 1: { text: '', lines: 0 } }, version: 'v3', loading: false })
+  })
+
+  it('walks a file that changes mid-reload again, and settles for its first page when it keeps changing', async () => {
+    const { face, settle, outstanding, tab } = bench()
+    const signal = new AbortController().signal
+    face.loadPage(TAB_1, FILE, 1, signal)
+    await settle(page(1, ['a'], false))
+    face.loadPage(TAB_1, FILE, 2, signal)
+    await settle(page(2, ['b'], true))
+    face.reloadPages(TAB_1, FILE, signal)
+    await settle(page(1, ['A'], false, 'v2'))
+    await settle(page(2, ['B'], true, 'v3'))
+    expect(outstanding()).toEqual([1])
+    expect(tab()).toMatchObject({ version: 'v1', loading: true })
+    await settle(page(1, ['A'], false, 'v3'))
+    await settle(page(2, ['B'], true, 'v4'))
+    expect(outstanding()).toEqual([1])
+    await settle(page(1, ['A!'], false, 'v4'))
+    expect(outstanding()).toEqual([])
+    expect(tab()).toMatchObject({ pages: { 1: { text: 'A!', lines: 1 } }, version: 'v4', eof: false, loading: false })
+  })
+
+  it('leaves the held pages in place when a reload fails', async () => {
+    const { face, settle, tab } = bench()
+    const signal = new AbortController().signal
+    face.loadPage(TAB_1, FILE, 1, signal)
+    await settle(page(1, ['a'], true))
+    face.reloadPages(TAB_1, FILE, signal)
+    await settle(failure('workspace-file/outside-workspace', { path: PATH }))
+    expect(tab()).toMatchObject({ pages: { 1: { text: 'a' } }, version: 'v1', loading: false, failure: { code: 'workspace-file/outside-workspace' } })
+  })
+
+  it('drops every page for a reload when the tab holds none', async () => {
+    const { face, settle, tab } = bench()
+    const signal = new AbortController().signal
+    face.loadPage(TAB_1, FILE, 1, signal)
+    await settle(failure('workspace-file/outside-workspace', { path: PATH }))
+    face.reloadPages(TAB_1, FILE, signal)
+    expect(tab()).toMatchObject({ pages: {}, version: undefined, loading: true, failure: undefined })
+    await settle(page(1, ['a'], true))
+    expect(tab()).toMatchObject({ pages: { 1: { text: 'a' } }, version: 'v1', loading: false })
   })
 
   it('drops a page that settles after a reload retired it, whichever lands first', async () => {
@@ -195,14 +270,21 @@ describe('textFace', () => {
     face.loadPage(TAB_1, FILE, 4, signal)
     face.reloadPages(TAB_1, FILE, signal)
     expect(outstanding()).toEqual([4, 1])
-    await settle(page(1, ['A'], false, 'v2'), 1)
-    expect(tab()).toMatchObject({ pages: { 1: { text: 'A', lines: 1 } }, version: 'v2', eof: false, loading: false })
+    await settle(page(1, ['A', 'B', 'C'], false, 'v2'), 1)
+    expect(tab()).toMatchObject({ pages: { 1: { text: 'A\nB\nC', lines: 3 } }, version: 'v2', eof: false, loading: false })
     // The retired page lands afterwards and changes nothing, not even the end flag.
     await settle(page(4, ['d'], true), 4)
-    expect(tab()).toMatchObject({ pages: { 1: { text: 'A', lines: 1 } }, version: 'v2', eof: false, loading: false })
+    expect(tab()).toMatchObject({ pages: { 1: { text: 'A\nB\nC', lines: 3 } }, version: 'v2', eof: false, loading: false })
+    // A second reload retires the first one's read the same way.
+    face.reloadPages(TAB_1, FILE, signal)
+    face.reloadPages(TAB_1, FILE, signal)
+    await settle(page(1, ['stale'], true, 'v3'))
+    expect(tab()).toMatchObject({ version: 'v2', loading: true })
+    await settle(page(1, ['fresh'], true, 'v4'))
+    expect(tab()).toMatchObject({ pages: { 1: { text: 'fresh' } }, version: 'v4', loading: false })
   })
 
-  it('starts the walk over when a page of a newer version arrives past the first line', async () => {
+  it('reads the held lines again when a page of a newer version arrives past the first line', async () => {
     const { read, face, settle, outstanding, tab } = bench()
     const signal = new AbortController().signal
     face.loadPage(TAB_1, FILE, 1, signal)
@@ -210,7 +292,7 @@ describe('textFace', () => {
     face.loadPage(TAB_1, FILE, 4, signal)
     // The file changed between the two reads: the page is not kept beside the older ones.
     await settle(page(4, ['D'], true, 'v2'))
-    expect(tab()).toMatchObject({ pages: {}, version: undefined, eof: false, loading: true })
+    expect(tab()).toMatchObject({ pages: { 1: { text: 'a\nb\nc' } }, version: 'v1', eof: false, loading: true })
     expect(read).toHaveBeenCalledTimes(3)
     expect(outstanding()).toEqual([1])
     await settle(page(1, ['A', 'B'], true, 'v2'))

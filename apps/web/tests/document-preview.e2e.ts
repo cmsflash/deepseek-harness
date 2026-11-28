@@ -1613,8 +1613,9 @@ else process.exit(1);
 
     const rendered = await heading.elementHandle()
     await preview.locator('[data-textpreview-tool="reload"]').click()
-    await expect.poll(() => rendered!.evaluate(node => node.isConnected)).toBe(false)
+    // The manual reload re-reads the same lines without dropping the rendered document.
     await expect.poll(() => heading.textContent()).toBe('After  refresh')
+    expect(await rendered!.evaluate(node => node.isConnected)).toBe(true)
     await expect.poll(() => body.evaluate((node, top) => Math.abs(node.scrollTop - top), original)).toBeLessThanOrEqual(1)
     await rendered!.dispose()
     expect(tripwire.pageErrors).toEqual([])

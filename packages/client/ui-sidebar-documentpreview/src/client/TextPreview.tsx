@@ -4,7 +4,8 @@
  * Two sources meet here. The standard `useResource` hook gives the file's
  * metadata — its version — and this type's
  * own store holds the content it read through its face. Metadata changes reload
- * the current preview while automatic refresh is enabled. A failed metadata frame — the file gone, its
+ * the current preview while automatic refresh is enabled; a text reload keeps the
+ * block at the top of the viewport where the reader had it. A failed metadata frame — the file gone, its
  * workspace unknown — takes the same bar's place over the pages already loaded,
  * with the same reload. The type's controls, viewer choice, wrap and reload, sit at the end of
  * the path row; the Sidebar's strip carries none of them.
@@ -15,7 +16,7 @@
  * loading states. A document layer handling Escape calls `preventDefault()` to
  * keep the navigator from also closing.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import clsx from 'clsx'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
@@ -35,6 +36,8 @@ import type { DocumentContent } from './document/contract.ts'
 import { binaryDocumentPath, matchingDocumentPreviews } from './document/registry.ts'
 import type { DocumentPreviewDefinition } from './document/registry.ts'
 import { unviewableBinaryPath } from './document/unviewable.ts'
+import { captureAnchor, holdAnchor } from './document/scroll-anchor.ts'
+import type { ScrollAnchor } from './document/scroll-anchor.ts'
 import { PLAIN_BODY_ID } from './text/index.ts'
 import { clearLineMark, loadedPages, lastLineLoaded, markLine, scrollToLine } from './text/lines.ts'
 import css from './TextPreview.module.css'
@@ -125,6 +128,36 @@ export function TextPreview({
     if (next !== null) next.scrollTop = storedScrollTopRef.current
   }, [])
 
+  // A re-read swaps the held pages for another version in one commit. The block
+  // the reader was on is measured from the outgoing DOM while this render still
+  // has it, and put back before paint; CSS scroll anchoring cannot follow a block
+  // whose element the renderer replaced.
+  const pagesVersion = mode === 'text-pages' ? current?.version : undefined
+  const shownVersionRef = useRef(pagesVersion)
+  const anchorRef = useRef<ScrollAnchor | undefined>(undefined)
+  const swappedRef = useRef(false)
+  if (shownVersionRef.current !== pagesVersion) {
+    const scrollport = scrollportRef.current
+    swappedRef.current = shownVersionRef.current !== undefined && pagesVersion !== undefined
+    /* v8 ignore next -- callback refs bind the scrollport in the commit that first shows a version. */
+    if (shownVersionRef.current !== undefined && pagesVersion !== undefined && scrollport !== null) {
+      anchorRef.current = captureAnchor(scrollport)
+    }
+    shownVersionRef.current = pagesVersion
+  }
+  useLayoutEffect(() => {
+    const scrollport = scrollportRef.current
+    const anchor = anchorRef.current
+    anchorRef.current = undefined
+    /* v8 ignore next -- an anchor is captured from a bound scrollport. */
+    if (anchor === undefined || scrollport === null) return undefined
+    const release = holdAnchor(scrollport, anchor)
+    // The anchor's landing is the reader's place; record it now rather than
+    // wait for the scroll event, so a later remount restores it.
+    actions.scrolled(tab.id, scrollport.scrollTop)
+    return release
+  }, [pagesVersion])
+
   // First mount reads the first page; a body coming back to a tab with content
   // reads nothing, because the store outlives the body.
   const started = current !== undefined
@@ -140,15 +173,21 @@ export function TextPreview({
   // after another text page arrived. The offset only moves down to the remembered
   // one, and the next page is read while the remembered offset lies past the
   // loaded pages. A line navigation not answered yet positions the body itself.
-  // Scroll writes preserve every identity here, so they never re-land.
+  // Scroll writes preserve every identity here, so they never re-land. A version
+  // swap keeps the reader's place instead: the anchor put the block back, and the
+  // held line range reaches where it did.
   useEffect(() => {
+    const swapped = swappedRef.current
+    swappedRef.current = false
     const body = scrollportRef.current
     if (!hasContent || body === null || state === undefined) return
     if (mode === 'text-pages' && line !== undefined && current?.revision !== navigation.revision) return
-    body.scrollTop = Math.max(body.scrollTop, state.scrollTop)
-    if (mode === 'text-pages' && body.scrollTop + 1 < state.scrollTop && current !== undefined
-      && !current.eof && !current.loading && current.failure === undefined && canRead) {
-      loadPage(tab.id, file, loadedThrough + 1, signal, meta.value?.version)
+    if (!swapped) {
+      body.scrollTop = Math.max(body.scrollTop, state.scrollTop)
+      if (mode === 'text-pages' && body.scrollTop + 1 < state.scrollTop && current !== undefined
+        && !current.eof && !current.loading && current.failure === undefined && canRead) {
+        loadPage(tab.id, file, loadedThrough + 1, signal, meta.value?.version)
+      }
     }
   }, [hasContent, selected?.id, pages, current?.revision])
 

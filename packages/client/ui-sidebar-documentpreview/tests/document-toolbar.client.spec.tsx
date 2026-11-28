@@ -77,7 +77,7 @@ describe('document toolbar', () => {
     expect(view.container.textContent).toContain('held')
   })
 
-  it('shows document preparation before the first page and reload, retaining code during pagination', async () => {
+  it('shows document preparation before the first page, retaining code during pagination and reload', async () => {
     const h = harness()
     const first = Promise.withResolvers<Awaited<ReturnType<typeof h.read>>>()
     const next = Promise.withResolvers<Awaited<ReturnType<typeof h.read>>>()
@@ -112,9 +112,9 @@ describe('document toolbar', () => {
     expect(view.container.querySelector('[data-textpreview-more]')).toBeNull()
 
     fireEvent.click(view.getByRole('button', { name: 'reload' }))
-    expect(view.container.querySelector('[data-code-preview]')).toBeNull()
-    expect(renderer?.isConnected).toBe(false)
-    expect(body?.firstElementChild).toBe(view.getByRole('status'))
+    expect(view.container.querySelector('[data-code-preview]')).toBe(renderer)
+    expect(renderer?.querySelector('pre')?.textContent).toBe('const prefix = 1;\nconst tail = 2;')
+    expect(view.queryByRole('status')).toBeNull()
     expect(view.container.querySelector('[data-textpreview-more]')).toBeNull()
     await act(async () => { reload.resolve(page(1, ['const refreshed = 3;'], true, 'v2')); await reload.promise })
     expect(view.container.querySelector('[data-code-preview] pre')?.textContent).toBe('const refreshed = 3;')
