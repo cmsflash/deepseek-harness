@@ -93,8 +93,8 @@ export class SessionManager {
   private readonly sessions = new Map<SessionId, Session>()
   /** Deployment-wide step detail every Session pages with; see {@link setStepDetail}. */
   private stepDetail: SessionStepDetail = 'full'
-  /** Local copy that Sessions constructed from now on consult before the Host. */
-  private historySource: SessionHistorySource | undefined
+  /** Local copy that Sessions constructed from now on consult before the Host, with its tail bound. */
+  private historySource: { readonly source: SessionHistorySource; readonly tailEvents: number } | undefined
   /** In-flight Session disposals remain here after instances leave `sessions`, so manager disposal can await quiescence. */
   private readonly sessionDisposals = new Set<Promise<void>>()
   /**
@@ -311,10 +311,11 @@ export class SessionManager {
   /**
    * Set the local-copy source that every Session constructed afterwards reads
    * history from before asking the Host.
-   * @param source - the registered copy, or undefined once its registration is disposed.
+   * @param history - the registered copy with the most events a window held without a follow
+   *   appends from it in one read, or undefined once its registration is disposed.
    */
-  setHistorySource(source: SessionHistorySource | undefined): void {
-    this.historySource = source
+  setHistorySource(history: { readonly source: SessionHistorySource; readonly tailEvents: number } | undefined): void {
+    this.historySource = history
   }
 
   private createSession(sessionId: SessionId): Session {
@@ -323,7 +324,7 @@ export class SessionManager {
       stepDetail: this.stepDetail,
       ...(address === undefined ? {} : { address }),
       ...(address === undefined && this.historySource !== undefined
-        ? { historySource: this.historySource }
+        ? { historySource: this.historySource.source, tailEvents: this.historySource.tailEvents }
         : {}),
       // The sender's local first-send flip mirrors into the list row so the
       // session surfaces (lists filter on blank) before any host frame lands.

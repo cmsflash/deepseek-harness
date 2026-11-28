@@ -24,6 +24,14 @@ export interface LocalHistoryPage {
   readonly partial?: true
 }
 
+/** The events a local copy holds after one seq, read for a window held without a follow. */
+export interface LocalHistoryTail {
+  /** Every event after the requested seq, oldest first, each with its Host chain link. */
+  readonly records: readonly LocalHistoryRecord[]
+  /** Last seq the tail covers: the copy's head, or the requested seq when `records` is empty. */
+  readonly cursor: number
+}
+
 /** Window fields of a local read; `full` turns off stripping and collapse. */
 export type LocalHistoryWindow = Pick<SessionPageRequest, 'maxMessages' | 'turnWindow' | 'stepDetail'> & { readonly full: boolean }
 
@@ -75,6 +83,25 @@ export interface SessionHistorySource {
     },
   ): Promise<readonly LocalHistoryRecord[] | undefined>
   /**
+   * Read every event the copy holds after one held event, for a window held without a follow.
+   * @param sessionId - the Session.
+   * @param request - the held window's newest seq with its Host chain link, whether to keep heavy
+   *   parts, and the most events to return.
+   * @returns the events after `afterSeq` through the copy's head, with no records when the copy
+   *   ends there; or `undefined` when the copy cannot continue the window: it is not a complete
+   *   verified copy, its link at `afterSeq` differs from `afterLink`, or more than `maxEvents`
+   *   events follow.
+   */
+  tail(
+    sessionId: SessionId,
+    request: {
+      readonly afterSeq: number
+      readonly afterLink: SessionChainLink
+      readonly full: boolean
+      readonly maxEvents: number
+    },
+  ): Promise<LocalHistoryTail | undefined>
+  /**
    * Offer stored lines that arrived live or in a resumed opening, in seq order.
    * @param sessionId - the Session.
    * @param lines - consecutive stored lines with the Host's links.
@@ -90,6 +117,20 @@ export interface SessionHistorySource {
    * @param sessionId - the Session.
    */
   diverged(sessionId: SessionId): void
+  /**
+   * Report that the Host announced a newer end of a Session's log, so the copy downloads what it lacks.
+   * @param sessionId - the Session.
+   * @param seq - seq of the newest durable event the Host announced.
+   */
+  advanced(sessionId: SessionId, seq: number): void
+  /**
+   * Observe complete copies as they store events, so a window held without a follow appends the
+   * copy's tail while it is off screen.
+   * @param listener - called with a Session's identity and its copy's new head after the copy,
+   *   complete through that head, stored events for it.
+   * @returns the disposer that stops the calls.
+   */
+  watch(listener: (sessionId: SessionId, head: number) => void): () => void
 }
 
 /** Device budgets supplied with a history source. */
@@ -100,4 +141,9 @@ export interface SessionHistorySourceOptions {
   readonly warmFollowGraceMs: number
   /** How long a page the reader's own older-history load added stays out of eviction. */
   readonly readerLoadGraceMs: number
+  /**
+   * Most events a window held without a follow appends from the copy in one read. A copy further
+   * ahead leaves the catch-up to the Host's opening on the window's return, which then replaces it.
+   */
+  readonly tailEvents: number
 }

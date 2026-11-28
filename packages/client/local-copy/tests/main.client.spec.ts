@@ -270,6 +270,38 @@ describe('local copy worker main', () => {
     stop.stop()
   })
 
+  it('refreshes a complete copy after an announced seq and answers the tail a held window lacks', async () => {
+    let served = await script(SCRIPT2)
+    const scope = new Scope((input: URL | RequestInfo) => route(served)(input))
+    const stop = localCopyWorkerMain(scope)
+    await scope.call('init', {
+      linesUrl: 'http://harness.test/api/session/lines',
+      phone: false,
+      scope: 'opened',
+      chunkBytes: 1_048_576,
+      minPauseMs: 1,
+      diskBudgetBytes: 0,
+    })
+    await scope.call('opened', { sessionId })
+    await boot()
+    const store = new LocalCopyStore({ indexedDB: scope.factory, keyRange: IDBKeyRange })
+    await waitForCondition(async () => (await store.readThread(sessionId))?.complete === true)
+    const held = { afterSeq: 1, afterLink: served.links[1], full: true, maxEvents: 10 }
+    expect(await scope.call('tail', { sessionId, request: held })).toEqual({ records: [], cursor: 1 })
+    served = await script(SCRIPT3)
+    // The loop finishes its wait after the chunk and idles, so the announcement starts a scan.
+    await vi.advanceTimersByTimeAsync(30_000)
+    await flush()
+    await scope.call('advanced', { sessionId, seq: 2 })
+    await waitForCondition(async () => (await store.readThread(sessionId))?.head === 2)
+    const tail = await scope.call('tail', { sessionId, request: held }) as
+      { records: { event: { seq: number }; link?: string }[]; cursor: number } | undefined
+    expect(tail?.cursor).toBe(2)
+    expect(tail?.records.map(record => ({ seq: record.event.seq, link: record.link }))).toEqual([{ seq: 2, link: served.links[2] }])
+    expect(await scope.call('tail', { sessionId, request: { ...held, afterSeq: 0, afterLink: served.links[0], maxEvents: 1 } })).toBeUndefined()
+    stop.stop()
+  })
+
   it('migrates recorded follow keys once, then clears on request', async () => {
     const factory = new IDBFactory()
     await writeFollow(factory, 'stream session/follow {"args":{"request":{"address":{"kind":"session","sessionId":"session-migrated"}}}}')

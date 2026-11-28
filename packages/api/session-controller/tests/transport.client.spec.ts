@@ -103,9 +103,12 @@ interface LocalSource extends SessionHistorySource {
   readonly page: Mock<SessionHistorySource['page']>
   readonly interval: Mock<SessionHistorySource['interval']>
   readonly elided: Mock<SessionHistorySource['elided']>
+  readonly tail: Mock<SessionHistorySource['tail']>
   readonly append: Mock<SessionHistorySource['append']>
   readonly opened: Mock<SessionHistorySource['opened']>
   readonly diverged: Mock<SessionHistorySource['diverged']>
+  readonly advanced: Mock<SessionHistorySource['advanced']>
+  readonly watch: Mock<SessionHistorySource['watch']>
 }
 
 /** The local-copy stand-in: unprogrammed reads answer undefined, so every call falls back to the Host. */
@@ -115,9 +118,12 @@ function localSource(): LocalSource {
     page: vi.fn<SessionHistorySource['page']>(),
     interval: vi.fn<SessionHistorySource['interval']>(),
     elided: vi.fn<SessionHistorySource['elided']>(),
+    tail: vi.fn<SessionHistorySource['tail']>(),
     append: vi.fn<SessionHistorySource['append']>(),
     opened: vi.fn<SessionHistorySource['opened']>(),
     diverged: vi.fn<SessionHistorySource['diverged']>(),
+    advanced: vi.fn<SessionHistorySource['advanced']>(),
+    watch: vi.fn<SessionHistorySource['watch']>(),
   }
 }
 

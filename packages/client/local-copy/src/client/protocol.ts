@@ -1,6 +1,8 @@
 /** Messages between the local-copy page half and its worker. */
 
-import type { LocalHistoryPage, LocalHistoryRecord, LocalHistoryWindow } from '@deepseek-ai/dsh-api-session-controller/client'
+import type {
+  LocalHistoryPage, LocalHistoryRecord, LocalHistoryTail, LocalHistoryWindow,
+} from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionChainLink } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { LocalCopyScope } from './settings.ts'
@@ -50,9 +52,11 @@ export type LocalCopyMethod =
   | 'page'
   | 'interval'
   | 'elided'
+  | 'tail'
   | 'append'
   | 'opened'
   | 'diverged'
+  | 'advanced'
   | 'schedule'
   | 'state'
   | 'usage'
@@ -74,9 +78,19 @@ export interface LocalCopyParams {
     readonly sessionId: SessionId
     readonly request: { readonly turn: number; readonly fromSeq?: number; readonly throughSeq: number; readonly full: boolean }
   }
+  readonly tail: {
+    readonly sessionId: SessionId
+    readonly request: {
+      readonly afterSeq: number
+      readonly afterLink: SessionChainLink
+      readonly full: boolean
+      readonly maxEvents: number
+    }
+  }
   readonly append: { readonly sessionId: SessionId; readonly lines: readonly LocalCopyLine[] }
   readonly opened: { readonly sessionId: SessionId }
   readonly diverged: { readonly sessionId: SessionId }
+  readonly advanced: { readonly sessionId: SessionId; readonly seq: number }
   readonly schedule: { readonly listed: readonly LocalCopyListedThread[] }
   readonly state: { readonly offline: boolean; readonly hidden: boolean }
   readonly usage: undefined
@@ -90,9 +104,11 @@ export interface LocalCopyValue {
   readonly page: LocalHistoryPage | undefined
   readonly interval: readonly LocalHistoryRecord[] | undefined
   readonly elided: readonly LocalHistoryRecord[] | undefined
+  readonly tail: LocalHistoryTail | undefined
   readonly append: void
   readonly opened: void
   readonly diverged: void
+  readonly advanced: void
   readonly schedule: void
   readonly state: void
   readonly usage: LocalCopyUsage

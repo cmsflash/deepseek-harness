@@ -81,14 +81,28 @@ export function apply(ctx: Context, config: LocalCopyConfig = {}): void {
     page: async (id, request) => (await ready)?.source.page(id, request),
     interval: async (id, request) => (await ready)?.source.interval(id, request),
     elided: async (id, request) => (await ready)?.source.elided(id, request),
+    tail: async (id, request) => (await ready)?.source.tail(id, request),
     append: (id, lines) => { void ready.then((created) => { created?.source.append(id, lines) }) },
     opened: (id) => { void ready.then((created) => { created?.source.opened(id) }) },
     diverged: (id) => { void ready.then((created) => { created?.source.diverged(id) }) },
+    advanced: (id, seq) => { void ready.then((created) => { created?.source.advanced(id, seq) }) },
+    watch: (listener) => {
+      let stopped = false
+      let stop: (() => void) | undefined
+      void ready.then((created) => {
+        if (!stopped) stop = created?.source.watch(listener)
+      })
+      return () => {
+        stopped = true
+        stop?.()
+      }
+    },
   }
   ctx.effect(() => ctx.sessions.registerHistorySource(source, {
     memoryBudgetBytes: settings.memoryBudgetBytes,
     warmFollowGraceMs: settings.warmFollowGraceMs,
     readerLoadGraceMs: settings.readerLoadGraceMs,
+    tailEvents: settings.tailEvents,
   }))
 }
 

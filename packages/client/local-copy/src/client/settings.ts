@@ -15,6 +15,7 @@ export interface LocalCopySettings {
   readonly minPauseMs: number
   readonly warmFollowGraceMs: number
   readonly readerLoadGraceMs: number
+  readonly tailEvents: number
 }
 
 /** Whether a coarse pointer on a small screen selects the phone policy. */
@@ -49,6 +50,7 @@ function defaultSettings(device: DeviceClass): LocalCopySettings {
     minPauseMs: device === 'phone' ? 300 : 100,
     warmFollowGraceMs: 30_000,
     readerLoadGraceMs: 30_000,
+    tailEvents: 1_000,
   }
 }
 
@@ -62,6 +64,7 @@ export interface LocalCopyConfig {
   readonly minPauseMs?: number
   readonly warmFollowGraceMs?: number
   readonly readerLoadGraceMs?: number
+  readonly tailEvents?: number
 }
 
 /** Validated browser-local override of the local-copy settings (localStorage `dsh.localCopy`). */
@@ -74,6 +77,7 @@ export const Config: z<LocalCopyConfig> = z.object({
   minPauseMs: z.natural().min(1),
   warmFollowGraceMs: z.natural().min(1),
   readerLoadGraceMs: z.natural(),
+  tailEvents: z.natural().min(1),
 })
 
 /**

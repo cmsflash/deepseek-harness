@@ -6,7 +6,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 export interface WarmPoolHooks<Record> {
   /**
    * Stop the record's live follow so a warm generation stops drawing on the
-   * Host; the record's window stays exactly as the reader last saw it.
+   * Host; suspension itself leaves the record's window as the reader last saw it.
    * @param record - the generation entering suspension.
    */
   suspend(record: Record): void
@@ -63,6 +63,15 @@ export class WarmSessionPool<Record> {
     if (record === undefined) return undefined
     this.options.revive(record)
     return record
+  }
+
+  /**
+   * Read a warmed generation and leave it in the pool, neither revived nor retired.
+   * @param id - the Session identity.
+   * @returns the generation, or undefined when none is warm.
+   */
+  peek(id: SessionId): Record | undefined {
+    return this.entries.get(id)?.record
   }
 
   /**

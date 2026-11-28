@@ -407,7 +407,7 @@ Gateway 自有端点：非 owner 可订阅 `$events`，但从不收到需要回�
 
 | 规则 | 内容 |
 |---|---|
-| 已声明事件 | `api-session/activity`、`api-session/added`、`api-session/error`、`api-session/removed` 与 `api-session/status` 声明其 Session |
+| 已声明事件 | `api-session/activity`、`api-session/added`、`api-session/error`、`api-session/head`、`api-session/removed` 与 `api-session/status` 声明其 Session |
 | 未声明资源 | 未声明 `resources` 或声明为空 `resources: {}` 的事件访问 `global`，只有 `global` 级 role 列出 `event:<name>` 时才送达非 owner |
 | 缺失资源 | 事件携带其声明的每个资源，因此读取函数返回 `undefined` 时该事件的资源非法，Gateway 不询问 `decide()`，不送达任何非 owner；调用缺少资源时则为 `global` |
 | 整条放行或拒绝 | 允许的事件 payload 原样送达；不按 Peer 裁剪或投影 payload |

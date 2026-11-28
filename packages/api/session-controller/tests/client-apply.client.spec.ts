@@ -47,6 +47,7 @@ describe('Session Controller Client apply', () => {
   it('routes Remote events from the $events stream into the object layer and runs handleConnected once per generation', async ({ mock, start }) => {
     const connected = vi.spyOn(ClientSessions.prototype, 'handleConnected')
     const error = vi.spyOn(ClientSessions.prototype, 'handleSessionError')
+    const head = vi.spyOn(ClientSessions.prototype, 'handleSessionHead')
     const { client, sessions } = await bench(start)
     // The first generation's `connection/reset` already ran it; apply itself saw no Host yet.
     await vi.waitFor(() => { expect(connected).toHaveBeenCalledOnce() })
@@ -58,11 +59,13 @@ describe('Session Controller Client apply', () => {
 
     await emit(mock, 'api-session/status', sid('session-1'), true)
     await emit(mock, 'api-session/activity', sid('session-1'), 9)
+    await emit(mock, 'api-session/head', sid('session-1'), 12)
     await emit(mock, 'api-session/error', sid('session-1'), 'agent failed')
     await vi.waitFor(() => {
       expect(sessions.list.getSnapshot().byId[sid('session-1')]).toMatchObject({ running: true, updatedAt: 9 })
     })
     expect(error).toHaveBeenCalledWith(sid('session-1'), 'agent failed')
+    expect(head).toHaveBeenCalledExactlyOnceWith(sid('session-1'), 12)
 
     await emit(mock, 'api-session/removed', sid('session-1'))
     await vi.waitFor(() => { expect(sessions.list.getSnapshot().byId[sid('session-1')]).toBeUndefined() })

@@ -2,7 +2,7 @@
 
 import type { LockHost } from './downloader.ts'
 import { LocalCopyDownloader } from './downloader.ts'
-import { localElided, localInterval, localOpening, localPage } from './pages.ts'
+import { localElided, localInterval, localOpening, localPage, localTail } from './pages.ts'
 import { LocalCopyStore } from './store.ts'
 import type { LocalCopyMethod, LocalCopyRequest, LocalCopyRequestId, LocalCopyResponse, LocalCopyValue } from '../protocol.ts'
 
@@ -65,12 +65,19 @@ export function localCopyWorkerMain(scope: WorkerScope): { readonly stop: () => 
         return reply(message.id, () => localInterval(store, message.params.sessionId, message.params.request))
       case 'elided':
         return reply(message.id, () => localElided(store, message.params.sessionId, message.params.request))
+      case 'tail':
+        return reply(message.id, () => localTail(store, message.params.sessionId, message.params.request))
       case 'append':
         return reply(message.id, () => downloader.append(message.params.sessionId, message.params.lines))
       case 'opened':
         return reply(message.id, () => downloader.opened(message.params.sessionId))
       case 'diverged':
         return reply(message.id, () => downloader.diverged(message.params.sessionId))
+      case 'advanced':
+        return reply(message.id, () => {
+          downloader.advanced(message.params.sessionId, message.params.seq)
+          return Promise.resolve()
+        })
       case 'schedule':
         return reply(message.id, () => {
           downloader.schedule(message.params.listed)

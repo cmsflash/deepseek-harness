@@ -1414,6 +1414,28 @@ Types: [SessionId](core.md)
 
 Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/session-controller/src/types.ts)
 
+<a id="api-sessionhead--emit"></a>
+
+#### `api-session/head` — emit
+
+One ordinary Session's log grew. Events appended within the configured `headAnnounceMs` of a Session's first unannounced event share one announcement; subagent Sessions are never announced.
+
+```ts cordis-catalog
+/**
+ * One ordinary Session's log grew. Events appended within the configured
+ * `headAnnounceMs` of a Session's first unannounced event share one
+ * announcement; subagent Sessions are never announced.
+ * @mode emit
+ * @param sessionId - Session whose log grew.
+ * @param seq - newest event seq of that log when the announcement was sent.
+ */
+'api-session/head'(sessionId: SessionId, seq: number): void
+```
+
+Types: [SessionId](core.md)
+
+Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/session-controller/src/types.ts)
+
 <a id="api-sessionremoved--emit"></a>
 
 #### `api-session/removed` — emit

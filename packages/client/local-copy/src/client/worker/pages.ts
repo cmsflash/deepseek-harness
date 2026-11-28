@@ -1,6 +1,8 @@
-/** Copy-backed page, interval and step-expansion reads (§2.8, §2.9). */
+/** Copy-backed page, interval, step-expansion and tail reads (§2.8, §2.9). */
 
-import type { LocalHistoryPage, LocalHistoryRecord, LocalHistoryWindow } from '@deepseek-ai/dsh-api-session-controller/client'
+import type {
+  LocalHistoryPage, LocalHistoryRecord, LocalHistoryTail, LocalHistoryWindow,
+} from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionChainLink, SessionHistoryRecord, SessionWireEvent, StepDigest } from '@deepseek-ai/dsh-api-session-controller/types'
 import {
   DEFAULT_MAX_MESSAGES, decodeStoredLine, detailPage, elidedEventsOfTurn, historyTurnUsage, pageRecords, paginate,
@@ -34,6 +36,11 @@ export interface PagesStore {
   readChunks(sessionId: SessionId, fromSeq: number, throughSeq: number): Promise<readonly ChunkRecord[]>
 }
 
+/** Reads a tail answer needs: page reads plus the stored link the held window must continue from. */
+export interface TailStore extends PagesStore {
+  readLinks(sessionId: SessionId, seqs: readonly number[]): Promise<readonly (SessionChainLink | undefined)[]>
+}
+
 /** One page cut: the window plus the exclusive top and inclusive bottom request bounds. */
 type PageCut = LocalHistoryWindow & { readonly beforeSeq?: number; readonly throughSeq: number }
 
@@ -47,6 +54,14 @@ type ElidedRequest = {
 
 /** One exact-interval request (§3 C6). */
 type IntervalRequest = { readonly fromSeq: number; readonly throughSeq: number; readonly full: boolean }
+
+/** One tail request: the held window's newest seq and link, and the most events to answer with. */
+type TailRequest = {
+  readonly afterSeq: number
+  readonly afterLink: SessionChainLink
+  readonly full: boolean
+  readonly maxEvents: number
+}
 
 /**
  * Read the newest window of a complete copy, or of a partial one while the Host is unreachable.
@@ -142,6 +157,27 @@ export async function localElided(
   const reader = new RecordReader(run, !request.full)
   // The Host's expansion serves plain records without links or turn usage.
   return await finishRecords(reader, pageRecords(elidedEventsOfTurn(scope, request.turn, request.fromSeq)))
+}
+
+/**
+ * Read every event a complete copy holds after one held event, for a window that returns to the screen.
+ * @param store - the chunk store.
+ * @param sessionId - the thread.
+ * @param request - the held window's newest seq with its Host chain link, whether to keep heavy parts, and the most events to return.
+ * @returns the events after `afterSeq` through the head, with no records when the copy ends there; or
+ *   `undefined` when the copy is not complete, does not reach `afterSeq`, stores another link there,
+ *   or holds more than `maxEvents` events after it.
+ */
+export async function localTail(store: TailStore, sessionId: SessionId, request: TailRequest): Promise<LocalHistoryTail | undefined> {
+  const record = await readable(store, sessionId)
+  if (record === undefined || !record.complete || record.head < request.afterSeq || record.head - request.afterSeq > request.maxEvents) {
+    return undefined
+  }
+  const [stored] = await store.readLinks(sessionId, [request.afterSeq])
+  if (stored !== request.afterLink) return undefined
+  if (record.head === request.afterSeq) return { records: [], cursor: record.head }
+  const records = await localInterval(store, sessionId, { fromSeq: request.afterSeq + 1, throughSeq: record.head, full: request.full })
+  return records === undefined ? undefined : { records, cursor: record.head }
 }
 
 /** The thread a read can use; `unverifiable` bytes are not proven to match the Host. */

@@ -1081,12 +1081,15 @@ describe('local copy downloader', () => {
     const factory = new IDBFactory()
     const store = new LocalCopyStore({ indexedDB: factory, keyRange: IDBKeyRange })
     await seedPart(store, id, { ...base, events: base.events.slice(0, 1) })
+    let appended = false
     class Read extends LocalCopyStore {
-      private seen = 0
+      public override async appendChunks(...args: Parameters<LocalCopyStore['appendChunks']>): Promise<boolean> {
+        const written = await super.appendChunks(...args)
+        appended = true
+        return written
+      }
       public override async readThread(sessionId: SessionId): Promise<ThreadRecord | undefined> {
-        this.seen += 1
-        if (this.seen >= 3) return undefined
-        return await super.readThread(sessionId)
+        return appended ? undefined : await super.readThread(sessionId)
       }
     }
     const { downloader, notifications } = harness({
@@ -1095,8 +1098,9 @@ describe('local copy downloader', () => {
     })
     await downloader.opened(id)
     await vi.advanceTimersByTimeAsync(3_000)
-    await drain(() => notifications.length >= 1)
+    await drain(() => appended)
     await flush()
+    expect(await store.readThread(id)).toMatchObject({ head: 1 })
     expect(notifications.filter(entry => entry.sessionId === id && entry.head === 1)).toEqual([])
     downloader.dispose()
   })
@@ -1291,4 +1295,353 @@ describe('local copy downloader, refreshing complete copies', () => {
     expect(await store.readThread(id)).toMatchObject({ state: 'complete', activityAt: 2 })
     downloader.dispose()
   })
+
+  it('fetches only the new lines of a complete copy after the Host announces a seq past its head', async () => {
+    const route = new FakeRoute()
+    const id = sessionId('announced')
+    const first = await fixture(events(2), 'announced')
+    route.serve(first, id)
+    const requests = recorded(route)
+    const store = new LocalCopyStore({ indexedDB: new IDBFactory(), keyRange: IDBKeyRange })
+    const { downloader, notifications } = harness({ fetch: requests.fetch, store })
+    downloader.schedule([{ sessionId: id, activityAt: 1, activitySeq: -1, running: false }])
+    await vi.advanceTimersByTimeAsync(3_000)
+    await drain(() => notifications.some(entry => entry.state === 'complete'))
+    route.serve(await fixture(events(4), 'announced'), id)
+    // A seq the stored head already covers refreshes nothing.
+    downloader.advanced(id, 1)
+    await vi.advanceTimersByTimeAsync(2 * 60_000)
+    await flush()
+    expect(route.fetched).toEqual([id])
+
+    downloader.advanced(id, 3)
+    // An older announcement that arrives late leaves the newer seq in place.
+    downloader.advanced(id, 1)
+    await drain(() => notifications.at(-1)?.head === 3)
+    expect(notifications.at(-1)).toEqual({ type: 'thread', sessionId: id, state: 'complete', head: 3, cursorSeen: 3 })
+    expect(requests.haves.at(-1)?.startsWith(`1:${first.links[1] ?? ''}`)).toBe(true)
+    expect(await store.readThread(id)).toMatchObject({ head: 3, complete: true, chunkCount: 2, activityAt: 1 })
+    await vi.advanceTimersByTimeAsync(2 * 60_000)
+    await flush()
+    expect(route.fetched).toEqual([id, id])
+    downloader.dispose()
+  })
+
+  it('refreshes once for an announced seq the Host log does not reach', async () => {
+    const route = new FakeRoute()
+    const id = sessionId('announced-short')
+    route.serve(await fixture(events(2), 'announced-short'), id)
+    const store = new LocalCopyStore({ indexedDB: new IDBFactory(), keyRange: IDBKeyRange })
+    const { downloader, notifications } = harness({ fetch: route.fetch, store })
+    downloader.schedule([{ sessionId: id, activityAt: 1, activitySeq: -1, running: false }])
+    await vi.advanceTimersByTimeAsync(3_000)
+    await drain(() => notifications.some(entry => entry.state === 'complete'))
+    downloader.advanced(id, 9)
+    await drain(() => route.fetched.length === 2)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    await flush()
+    expect(route.fetched).toEqual([id, id])
+    expect(await store.readThread(id)).toMatchObject({ head: 1, complete: true })
+    downloader.dispose()
+  })
+
+  it('keeps a seq announced during the refresh that found the Host log short of an earlier one', async () => {
+    const route = new FakeRoute()
+    const id = sessionId('announced-during')
+    route.serve(await fixture(events(2), 'announced-during'), id)
+    let duringFetch: (() => void) | undefined
+    const { downloader, notifications } = harness({
+      fetch: async (input: URL | RequestInfo): Promise<Response> => {
+        duringFetch?.()
+        duringFetch = undefined
+        return await route.fetch(input)
+      },
+    })
+    downloader.schedule([{ sessionId: id, activityAt: 1, activitySeq: -1, running: false }])
+    await vi.advanceTimersByTimeAsync(3_000)
+    await drain(() => notifications.some(entry => entry.state === 'complete'))
+    duringFetch = () => { downloader.advanced(id, 7) }
+    downloader.advanced(id, 5)
+    await drain(() => route.fetched.length === 3)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    await flush()
+    // The refresh for seq 5 spends only that seq; seq 7 costs one refresh of its own.
+    expect(route.fetched).toEqual([id, id, id])
+    downloader.dispose()
+  })
+
+  it('leaves an announced copy out of the queue while a queue rule excludes it, and stores nothing for the announcement', async () => {
+    const route = new FakeRoute()
+    const factory = new IDBFactory()
+    const store = new LocalCopyStore({ indexedDB: factory, keyRange: IDBKeyRange })
+    const tagged = sessionId('announced-tag')
+    const quota = sessionId('announced-quota')
+    const unverifiable = sessionId('announced-unverifiable')
+    const ids = [tagged, quota, unverifiable]
+    for (const id of ids) {
+      await seedPart(store, id, await fixture(events(1), id))
+      await store.markThread(id, { state: 'complete', complete: true, cursorSeen: 0 })
+      route.serve(await fixture(events(3), id), id)
+    }
+    await store.markThread(quota, { state: 'paused', problem: { code: 'quota', at: Date.now() } })
+    await store.markThread(unverifiable, { state: 'unverifiable', problem: { code: 'chain-mismatch', at: Date.now() } })
+    const ownTag = await store.readThread(tagged)
+    if (ownTag === undefined) throw new Error('fixture: the tagged copy was not seeded')
+    await putThread(factory, { ...ownTag, chainTag: 'dsh-session-chain/2' })
+    const { downloader } = harness({ fetch: route.fetch, store })
+    downloader.schedule(ids.map(id => ({ sessionId: id, activityAt: 0, activitySeq: -1, running: false })))
+    await vi.advanceTimersByTimeAsync(3_000)
+    await flush()
+    const before = await Promise.all(ids.map(id => store.readThread(id)))
+    for (const id of ids) downloader.advanced(id, 2)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    await flush()
+    expect(route.fetched).toEqual([])
+    expect(await Promise.all(ids.map(id => store.readThread(id)))).toEqual(before)
+    downloader.dispose()
+  })
+
+  it('holds an announced copy out of the queue after its refresh failed unexpectedly, then retries it', async () => {
+    const route = new FakeRoute()
+    const id = sessionId('announced-failed')
+    route.serve(await fixture(events(2), 'announced-failed'), id)
+    const store = new LocalCopyStore({ indexedDB: new IDBFactory(), keyRange: IDBKeyRange })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { downloader, notifications } = harness({ fetch: route.fetch, store })
+    downloader.schedule([{ sessionId: id, activityAt: 1, activitySeq: -1, running: false }])
+    await vi.advanceTimersByTimeAsync(3_000)
+    await drain(() => notifications.some(entry => entry.state === 'complete'))
+    route.serve(await fixture(events(4), 'announced-failed'), id)
+    route.failWith = () => new Response('<html>a proxy page</html>', { status: 200 })
+    downloader.advanced(id, 3)
+    await drain(() => notifications.some(entry => entry.state === 'paused'))
+    expect(await store.readThread(id)).toMatchObject({ state: 'paused', head: 1, problem: { code: 'unexpected' } })
+    route.failWith = undefined
+    downloader.advanced(id, 3)
+    await vi.advanceTimersByTimeAsync(9 * 60_000)
+    await flush()
+    expect(route.fetched).toEqual([id, id])
+    await vi.advanceTimersByTimeAsync(2 * 60_000)
+    await drain(() => notifications.at(-1)?.head === 3)
+    expect(route.fetched).toEqual([id, id, id])
+    expect(await store.readThread(id)).toMatchObject({ state: 'complete', head: 3 })
+    warn.mockRestore()
+    downloader.dispose()
+  })
+
+  it('lets the wait after a chunk and a failure backoff run their course when the Host announces a seq', async () => {
+    const route = new FakeRoute()
+    const id = sessionId('announced-busy')
+    const lines = events(6)
+    route.serve(await fixture(lines, 'announced-busy'), id)
+    let requests = 0
+    let failing = false
+    const { downloader, notifications } = harness({
+      fetch: async (input: URL | RequestInfo): Promise<Response> => {
+        requests += 1
+        if (failing) throw new TypeError('fetch failed')
+        return await route.fetch(input)
+      },
+      init: { chunkBytes: Math.ceil(encoder.encode(lines.join('\n')).byteLength / 2) },
+    })
+    downloader.schedule([{ sessionId: id, activityAt: 1, activitySeq: -1, running: false }])
+    await vi.advanceTimersByTimeAsync(3_000)
+    await drain(() => notifications.length >= 1)
+    expect(notifications[0]).toMatchObject({ state: 'downloading' })
+    // The loop now waits out its pause after the first chunk.
+    await flush()
+    downloader.advanced(id, 5)
+    await flush()
+    expect(requests).toBe(1)
+    failing = true
+    await drain(() => requests === 2)
+    // The second request failed, so the loop now waits out its one-second backoff.
+    await flush()
+    failing = false
+    downloader.advanced(id, 5)
+    await vi.advanceTimersByTimeAsync(500)
+    await flush()
+    expect(requests).toBe(2)
+    await drain(() => notifications.some(entry => entry.state === 'complete'))
+    expect(requests).toBe(3)
+    expect(notifications.at(-1)).toMatchObject({ state: 'complete', head: 5 })
+    downloader.dispose()
+  })
+
+  it('refreshes an announced copy at its place in the queue order', async () => {
+    const route = new FakeRoute()
+    const store = new LocalCopyStore({ indexedDB: new IDBFactory(), keyRange: IDBKeyRange })
+    const tab = sessionId('order-tab')
+    const device = sessionId('order-device')
+    const listedNew = sessionId('order-listed-new')
+    const announced = sessionId('order-announced')
+    for (const id of [tab, device, listedNew]) route.serve(await fixture(events(1), id), id)
+    await seedPart(store, announced, await fixture(events(1), announced))
+    await store.markThread(announced, { state: 'complete', complete: true, cursorSeen: 0, activityAt: 3 })
+    route.serve(await fixture(events(2), announced), announced)
+    await store.ensureThread(device, 10)
+    const { downloader, notifications } = harness({ fetch: route.fetch, store })
+    downloader.schedule([
+      { sessionId: announced, activityAt: 3, activitySeq: -1, running: false },
+      { sessionId: listedNew, activityAt: 5, activitySeq: -1, running: false },
+    ])
+    downloader.advanced(announced, 1)
+    await downloader.opened(tab)
+    await vi.advanceTimersByTimeAsync(3_000)
+    await drain(() => notifications.some(entry => entry.sessionId === announced && entry.head === 1))
+    expect(route.fetched).toEqual([tab, device, listedNew, announced])
+    expect(await store.readThread(announced)).toMatchObject({ head: 1, complete: true })
+    downloader.dispose()
+  })
+
+  /** A store that counts the scans whose read of the stored threads has finished. */
+  function scannedStore(): { readonly store: LocalCopyStore; readonly scans: () => number } {
+    let scans = 0
+    class Scanned extends LocalCopyStore {
+      public override async listThreads(): Promise<ThreadRecord[]> {
+        const threads = await super.listThreads()
+        scans += 1
+        return threads
+      }
+    }
+    return { store: new Scanned({ indexedDB: new IDBFactory(), keyRange: IDBKeyRange }), scans: () => scans }
+  }
+
+  it('drops an announcement for a thread it stores no copy of', async () => {
+    const route = new FakeRoute()
+    const id = sessionId('announced-unstored')
+    route.serve(await fixture(events(3), 'announced-unstored'), id)
+    const { store, scans } = scannedStore()
+    const { downloader } = harness({ fetch: route.fetch, store, init: { scope: 'opened' } })
+    downloader.advanced(id, 2)
+    await vi.advanceTimersByTimeAsync(3_000)
+    await drain(() => scans() === 1)
+    // A complete copy another tab leaves afterwards is judged without the earlier announcement.
+    await seedPart(store, id, await fixture(events(1), 'announced-unstored'))
+    await store.markThread(id, { state: 'complete', complete: true, cursorSeen: 0, openedAt: 10 })
+    downloader.schedule([])
+    await drain(() => scans() === 2)
+    await vi.advanceTimersByTimeAsync(60_000)
+    await flush()
+    expect(route.fetched).toEqual([])
+    downloader.dispose()
+  })
+
+  it('tells the page the head of a complete copy that already covers an announced seq, once and without a fetch', async () => {
+    const route = new FakeRoute()
+    const covered = sessionId('announced-covered')
+    const partial = sessionId('announced-partial')
+    const unstored = sessionId('announced-nowhere')
+    const { store, scans } = scannedStore()
+    // Another tab's worker stored both copies; this tab never opened the threads, so its queue holds neither.
+    for (const id of [covered, partial]) {
+      await seedPart(store, id, await fixture(events(2), id))
+      route.serve(await fixture(events(2), id), id)
+    }
+    await store.markThread(covered, { state: 'complete', complete: true, cursorSeen: 1 })
+    route.serve(await fixture(events(2), unstored), unstored)
+    const { downloader, notifications } = harness({ fetch: route.fetch, store, init: { scope: 'opened' } })
+    for (const id of [covered, partial, unstored]) downloader.advanced(id, 1)
+    await vi.advanceTimersByTimeAsync(3_000)
+    await drain(() => scans() === 1)
+    expect(notifications).toEqual([{ type: 'thread', sessionId: covered, state: 'complete', head: 1, cursorSeen: 1 }])
+    downloader.schedule([])
+    await drain(() => scans() === 2)
+    await vi.advanceTimersByTimeAsync(60_000)
+    await flush()
+    expect(notifications).toHaveLength(1)
+    expect(route.fetched).toEqual([])
+    downloader.dispose()
+  })
 })
+
+describe('local copy downloader, queue scans', () => {
+  it('decides every candidate of a scan from one read of the stored threads', async () => {
+    const route = new FakeRoute()
+    class Counting extends LocalCopyStore {
+      public lists = 0
+      public reads = 0
+      public override async listThreads(): Promise<ThreadRecord[]> {
+        const threads = await super.listThreads()
+        this.lists += 1
+        return threads
+      }
+      public override async readThread(id: SessionId): Promise<ThreadRecord | undefined> {
+        this.reads += 1
+        return await super.readThread(id)
+      }
+    }
+    const store = new Counting({ indexedDB: new IDBFactory(), keyRange: IDBKeyRange })
+    const tab = sessionId('scan-tab')
+    const device = sessionId('scan-device')
+    const listedOnly = [sessionId('scan-listed-a'), sessionId('scan-listed-b'), sessionId('scan-listed-c')]
+    const all = [tab, device, ...listedOnly]
+    for (const id of all) {
+      await seedPart(store, id, await fixture(['{"seq":0}'], id))
+      await store.markThread(id, { state: 'complete', complete: true, cursorSeen: 0, ...(id === device ? { openedAt: 10 } : {}) })
+    }
+    const { downloader } = harness({ fetch: route.fetch, store })
+    await downloader.opened(tab)
+    downloader.schedule(all.map(id => ({ sessionId: id, activityAt: 0, activitySeq: -1, running: false })))
+    await vi.advanceTimersByTimeAsync(3_000)
+    await drain(() => store.lists === 1)
+    await flush()
+    expect({ lists: store.lists, reads: store.reads }).toEqual({ lists: 1, reads: 0 })
+    downloader.advanced(listedOnly[0] ?? tab, 0)
+    await drain(() => store.lists === 2)
+    await flush()
+    expect({ lists: store.lists, reads: store.reads }).toEqual({ lists: 2, reads: 0 })
+    expect(route.fetched).toEqual([])
+    downloader.dispose()
+  })
+
+  it('holds a listed thread whose record cannot be created out of the queue for the retry interval', async () => {
+    const route = new FakeRoute()
+    const broken = sessionId('no-record')
+    const healthy = sessionId('healthy-beside')
+    route.serve(await fixture(['{"seq":0}'], 'no-record'), broken)
+    route.serve(await fixture(['{"seq":0}'], 'healthy-beside'), healthy)
+    let attempts = 0
+    class NoRecord extends LocalCopyStore {
+      public override async ensureThread(id: SessionId, openedAt: number): Promise<ThreadRecord> {
+        if (id !== broken) return await super.ensureThread(id, openedAt)
+        attempts += 1
+        throw new Error('record write failed')
+      }
+    }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { downloader, notifications } = harness({
+      fetch: route.fetch,
+      store: new NoRecord({ indexedDB: new IDBFactory(), keyRange: IDBKeyRange }),
+    })
+    downloader.schedule([
+      { sessionId: broken, activityAt: 9, activitySeq: -1, running: false },
+      { sessionId: healthy, activityAt: 1, activitySeq: -1, running: false },
+    ])
+    await vi.advanceTimersByTimeAsync(3_000)
+    await drain(() => notifications.some(entry => entry.sessionId === healthy && entry.state === 'complete'))
+    expect(attempts).toBe(1)
+    await vi.advanceTimersByTimeAsync(9 * 60_000)
+    await flush()
+    expect(attempts).toBe(1)
+    await vi.advanceTimersByTimeAsync(2 * 60_000)
+    await drain(() => attempts === 2)
+    expect(attempts).toBe(2)
+    expect(route.fetched).toEqual([healthy])
+    warn.mockRestore()
+    downloader.dispose()
+  })
+})
+
+/** Overwrite one thread record directly in the database, as a tab with another schema would leave it. */
+function putThread(factory: IDBFactory, record: ThreadRecord): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const request = factory.open('dsh-local-copy')
+    request.onsuccess = () => {
+      const tx = request.result.transaction('threads', 'readwrite')
+      tx.objectStore('threads').put(record, record.sessionId)
+      tx.oncomplete = () => { request.result.close(); resolve() }
+      tx.onerror = () => { reject(tx.error ?? new Error('fixture: seed failed')) }
+    }
+  })
+}
