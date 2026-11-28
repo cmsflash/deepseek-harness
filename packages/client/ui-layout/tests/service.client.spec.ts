@@ -74,6 +74,8 @@ describe('LayoutController', () => {
     expect(panels.toggleSidebar).not.toHaveBeenCalled()
     expect(panels.openRightbar).not.toHaveBeenCalled()
     expect(panels.closeRightbar).not.toHaveBeenCalled()
+    service.selectPanel(null, { phoneView: 'list' })
+    expect(panels.selectPanel).toHaveBeenNthCalledWith(4, null, 'list')
   })
 
   it('keeps separately constructed controllers bound to their own instances', () => {

@@ -5,7 +5,7 @@ describe('Client Cordis inspect catalog', () => {
   it('publishes the split Workspace Controller and UI navigation services', () => {
     expect(SERVICE_API.find(service => service.key === 'layout')?.methods.map(method => method.signature))
       .toEqual([
-        'selectPanel(panelId: MainPanelId | null): void',
+        'selectPanel(panelId: MainPanelId | null, options?: { readonly phoneView?: \'list\' }): void',
         'beginNavigation(): AbortSignal',
         'toggleSidebar(): void',
         'openRightbar(track: boolean, fullscreen: boolean): void',

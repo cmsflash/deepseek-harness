@@ -58,7 +58,7 @@ type LayoutInfo = {
  * return type); drift fails assignability at the defineStore call.
  */
 type LayoutActions = {
-  selectPanel: (draft: LayoutState, panelId: MainPanelId | null) => void
+  selectPanel: (draft: LayoutState, panelId: MainPanelId | null, phoneView?: 'list') => void
   retainMainPanels: (draft: LayoutState, panelIds: readonly string[]) => void
   setSidebar: (draft: LayoutState, px: number) => void
   toggleSidebar: (draft: LayoutState) => void
@@ -94,9 +94,11 @@ export function createLayoutStore(): EngineStoreHandle<LayoutState, LayoutAction
       },
     }),
     actions: {
-      selectPanel: (d, panelId: MainPanelId | null) => {
+      selectPanel: (d, panelId: MainPanelId | null, phoneView?: 'list') => {
         d.panelInfo.activePanelId = panelId
-        if (d.layoutInfo.viewportWidth < SIDEBAR_DRAWER_BREAKPOINT) d.layoutInfo.narrowExpanded = false
+        if (d.layoutInfo.viewportWidth < SIDEBAR_DRAWER_BREAKPOINT) {
+          d.layoutInfo.narrowExpanded = phoneView === 'list' && d.layoutInfo.viewportWidth <= MOBILE_MAX && !desktopApp()
+        }
       },
       retainMainPanels: (d, panelIds: readonly string[]) => {
         if (d.panelInfo.activePanelId !== null && !panelIds.includes(d.panelInfo.activePanelId)) {

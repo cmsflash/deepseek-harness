@@ -41,12 +41,31 @@ describe('createLayoutStore', () => {
     expect(createLayoutStore().create().store.getSnapshot().layoutInfo.narrowExpanded).toBe(false)
   })
 
+  it('ends an empty selection on the thread list only in the phone layout', () => {
+    const { store, actions } = createLayoutStore().create()
+    const listShown = (): boolean => store.getSnapshot().layoutInfo.narrowExpanded
+    actions.setViewportWidth(800)
+    actions.selectPanel(null, 'list')
+    expect(listShown()).toBe(false)
+    actions.setViewportWidth(700)
+    actions.toggleSidebar()
+    actions.selectPanel(null, 'list')
+    expect(listShown()).toBe(false)
+    actions.setViewportWidth(390)
+    actions.selectPanel(null, 'list')
+    expect(listShown()).toBe(true)
+    actions.selectPanel(null)
+    expect(listShown()).toBe(false)
+  })
+
   it.each(['data-platform', 'data-windows-titlebar'])('keeps the desktop app marked by %s off the phone thread list', (marker) => {
     vi.stubGlobal('innerWidth', 390)
     document.documentElement.setAttribute(marker, 'darwin')
     try {
       const { store, actions } = createLayoutStore().create()
       const listShown = (): boolean => store.getSnapshot().layoutInfo.narrowExpanded
+      expect(listShown()).toBe(false)
+      actions.selectPanel(null, 'list')
       expect(listShown()).toBe(false)
       actions.showNarrowSidebar(true)
       actions.setViewportWidth(844)
