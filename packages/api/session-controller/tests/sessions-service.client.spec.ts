@@ -1,13 +1,15 @@
 /** Client catalog projection, explicitly retained scopes, streams, and Host operations. */
 import { Context } from '@deepseek-ai/cordis'
-import { describe, expect, onTestFinished, vi } from 'vitest'
+import { describe, expect, onTestFinished, vi, type Mock } from 'vitest'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SessionReference } from '../src/client/contract/sessions.ts'
-import type { SessionHistorySource } from '../src/client/contract/history-source.ts'
+import type {
+  LocalHistoryRecord, LocalHistoryTail, SessionHistorySource,
+} from '../src/client/contract/history-source.ts'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { LlmAttemptId } from '@deepseek-ai/dsh-llm'
 import { RemoteStreamCarrierError } from '@deepseek-ai/dsh-api-gateway/client'
-import { SESSION_FORMAT_VERSION, SessionSeq } from '@deepseek-ai/dsh-session/types'
+import { SESSION_FORMAT_VERSION, SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session/types'
 import { ok, streamHandle, type RemoteMock } from '@deepseek-ai/dsh-remote-mock'
 import { createClientTest, webApp } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
 import { ClientSessions, SessionCreateError, SessionForkError } from '../src/client/sessions/service.ts'
@@ -16,8 +18,10 @@ import { scopeOf } from '../src/client/scope.ts'
 import type {
   SessionAssistantStreamBaseline, SessionFollowFrame, SessionFollowRequest, SessionHistoryRecord,
 } from '../src/types.ts'
-import { FOLLOW, err, followResumed, followScript, history, linkFor, sessionWorld } from './remote/session.client.ts'
-import { plainTurn } from './event-script.client.ts'
+import {
+  FOLLOW, err, followResumed, followScript, history, linkFor, linkRecords, pushAssistantStream, sessionWorld,
+} from './remote/session.client.ts'
+import { entries, plainTurn } from './event-script.client.ts'
 
 const sid = (s: string): SessionId => s as SessionId
 /** ClientSessions uses the Gateway client for stream supervision and the native Remote mocks for responses. */
@@ -1353,30 +1357,56 @@ describe('coverage tails (branch duals)', () => {
   })
 })
 
+/** Registration budgets under which a released follow stays open and nothing is evicted. */
+const COPY_OPTIONS = { memoryBudgetBytes: 1_000_000, warmFollowGraceMs: 60_000, readerLoadGraceMs: 30_000, tailEvents: 1_000 }
+
+/** A fake local copy whose reads answer nothing until a case programs one. */
+interface FakeCopy extends SessionHistorySource {
+  readonly tail: Mock<SessionHistorySource['tail']>
+  readonly opened: Mock<SessionHistorySource['opened']>
+  readonly diverged: Mock<SessionHistorySource['diverged']>
+  readonly advanced: Mock<SessionHistorySource['advanced']>
+  /** The listeners `watch` currently holds. */
+  readonly watchers: ReadonlySet<(sessionId: SessionId, head: number) => void>
+  /** Call every watching listener, as the copy does after it stored events through `head`. */
+  stored(sessionId: SessionId, head: number): void
+}
+
+function fakeCopy(): FakeCopy {
+  const none = async (): Promise<undefined> => undefined
+  const watchers = new Set<(sessionId: SessionId, head: number) => void>()
+  return {
+    opening: vi.fn(none), page: vi.fn(none), interval: vi.fn(none), elided: vi.fn(none),
+    tail: vi.fn<SessionHistorySource['tail']>(none),
+    append: vi.fn(),
+    opened: vi.fn<SessionHistorySource['opened']>(),
+    diverged: vi.fn<SessionHistorySource['diverged']>(),
+    advanced: vi.fn<SessionHistorySource['advanced']>(),
+    watch: (listener) => {
+      watchers.add(listener)
+      return () => { watchers.delete(listener) }
+    },
+    watchers,
+    stored: (sessionId, head) => { for (const listener of watchers) listener(sessionId, head) },
+  }
+}
+
 describe('history source registration', () => {
   it('passes a registered local copy only to Sessions retained afterwards', async ({ bench }) => {
     const b = bench()
     await feedList(b, [{ id: 'before' }, { id: 'during' }, { id: 'after' }])
-    const none = async (): Promise<undefined> => undefined
-    const opened = vi.fn<SessionHistorySource['opened']>()
-    const source: SessionHistorySource = {
-      opening: vi.fn(none),
-      page: vi.fn(none),
-      interval: vi.fn(none),
-      elided: vi.fn(none),
-      append: vi.fn(),
-      opened,
-      diverged: vi.fn(),
-    }
+    const source = fakeCopy()
+    const { opened } = source
     using early = b.svc.retain(sid('before'), { source: 'controllerOperation' })
     await early.ready
     expect(opened).not.toHaveBeenCalled()
 
-    const dispose = b.svc.registerHistorySource(source, { memoryBudgetBytes: 1, warmFollowGraceMs: 0, readerLoadGraceMs: 0 })
+    const options = { memoryBudgetBytes: 1, warmFollowGraceMs: 0, readerLoadGraceMs: 0, tailEvents: 1_000 }
+    const dispose = b.svc.registerHistorySource(source, options)
     using middle = b.svc.retain(sid('during'), { source: 'controllerOperation' })
     await middle.ready
     expect(opened).toHaveBeenCalledExactlyOnceWith(sid('during'))
-    expect(() => b.svc.registerHistorySource(source, { memoryBudgetBytes: 1, warmFollowGraceMs: 0, readerLoadGraceMs: 0 }))
+    expect(() => b.svc.registerHistorySource(source, options))
       .toThrow('history source already registered')
 
     dispose()
@@ -1384,6 +1414,26 @@ describe('history source registration', () => {
     using late = b.svc.retain(sid('after'), { source: 'controllerOperation' })
     await late.ready
     expect(opened).toHaveBeenCalledTimes(1)
+  })
+
+  it('hands a log-growth announcement to the registered copy alone and leaves the list untouched', async ({ bench }) => {
+    const b = bench()
+    await feedList(b, [{ id: 's1' }])
+    const listed = b.svc.list.getSnapshot()
+    const published = vi.fn()
+    onTestFinished(b.svc.list.subscribe(published))
+    const copy = fakeCopy()
+
+    b.svc.handleSessionHead(sid('s1'), 4)
+    const dispose = b.svc.registerHistorySource(copy, COPY_OPTIONS)
+    b.svc.handleSessionHead(sid('s1'), 7)
+    dispose()
+    b.svc.handleSessionHead(sid('s1'), 9)
+    await Promise.resolve()
+
+    expect(copy.advanced).toHaveBeenCalledExactlyOnceWith(sid('s1'), 7)
+    expect(b.svc.list.getSnapshot()).toBe(listed)
+    expect(published).not.toHaveBeenCalled()
   })
 })
 
@@ -1395,14 +1445,6 @@ function clientSession(reference: SessionReference): Session {
 }
 
 describe('warm released generations', () => {
-  /** A fake copy that answers nothing; registration alone changes retirement. */
-  function fakeCopy(): SessionHistorySource {
-    const none = async (): Promise<undefined> => undefined
-    return {
-      opening: vi.fn(none), page: vi.fn(none), interval: vi.fn(none), elided: vi.fn(none),
-      append: vi.fn(), opened: vi.fn(), diverged: vi.fn(),
-    }
-  }
   const TURN = plainTurn(SessionSeq(10), 3, '问', '答')
 
   it('disposes the generation on release without a registered copy', async ({ bench }) => {
@@ -1425,7 +1467,7 @@ describe('warm released generations', () => {
 
   it('keeps a released opened Session warm and revives it on retain under a fresh scope', async ({ bench }) => {
     const b = bench()
-    b.svc.registerHistorySource(fakeCopy(), { memoryBudgetBytes: 1_000_000, warmFollowGraceMs: 60_000, readerLoadGraceMs: 30_000 })
+    b.svc.registerHistorySource(fakeCopy(), COPY_OPTIONS)
     b.mock.stream(FOLLOW, followScript(history(TURN)))
     await feedList(b, [{ id: 'warm2' }])
     using reference = b.svc.retain(sid('warm2'), { source: 'controllerOperation' })
@@ -1458,7 +1500,7 @@ describe('warm released generations', () => {
 
   it('suspends a warm follow after the grace and revives it as one resumed opening', async ({ bench }) => {
     const b = bench()
-    b.svc.registerHistorySource(fakeCopy(), { memoryBudgetBytes: 1_000_000, warmFollowGraceMs: 20, readerLoadGraceMs: 30_000 })
+    b.svc.registerHistorySource(fakeCopy(), { ...COPY_OPTIONS, warmFollowGraceMs: 20 })
     b.mock.stream(FOLLOW, followScript(history(TURN)))
     await feedList(b, [{ id: 'warm3' }])
     const reference = b.svc.retain(sid('warm3'), { source: 'controllerOperation' })
@@ -1492,7 +1534,7 @@ describe('warm released generations', () => {
 
   it('disposes a warm Session once the budget evicts its last page', async ({ bench }) => {
     const b = bench()
-    b.svc.registerHistorySource(fakeCopy(), { memoryBudgetBytes: 1, warmFollowGraceMs: 60_000, readerLoadGraceMs: 30_000 })
+    b.svc.registerHistorySource(fakeCopy(), { ...COPY_OPTIONS, memoryBudgetBytes: 1 })
     b.mock.stream(FOLLOW, followScript(history(TURN)))
     await feedList(b, [{ id: 'warm5' }, { id: 'kept5' }])
     using kept = b.svc.retain(sid('kept5'), { source: 'controllerOperation' })
@@ -1519,7 +1561,7 @@ describe('warm released generations', () => {
 
   it('keeps a warm Session that a retain takes back while the budget trims it', async ({ bench }) => {
     const b = bench()
-    b.svc.registerHistorySource(fakeCopy(), { memoryBudgetBytes: 1, warmFollowGraceMs: 60_000, readerLoadGraceMs: 30_000 })
+    b.svc.registerHistorySource(fakeCopy(), { ...COPY_OPTIONS, memoryBudgetBytes: 1 })
     b.mock.stream(FOLLOW, followScript(history(TURN)))
     await feedList(b, [{ id: 'warm6' }])
     const reference = b.svc.retain(sid('warm6'), { source: 'controllerOperation' })
@@ -1544,7 +1586,7 @@ describe('warm released generations', () => {
 
   it('disposes a Session whose scope ends from outside instead of keeping it warm', async ({ bench }) => {
     const b = bench()
-    b.svc.registerHistorySource(fakeCopy(), { memoryBudgetBytes: 1_000_000, warmFollowGraceMs: 60_000, readerLoadGraceMs: 30_000 })
+    b.svc.registerHistorySource(fakeCopy(), COPY_OPTIONS)
     b.mock.stream(FOLLOW, followScript(history(TURN)))
     await feedList(b, [{ id: 'warm7' }])
     using reference = b.svc.retain(sid('warm7'), { source: 'controllerOperation' })
@@ -1561,9 +1603,7 @@ describe('warm released generations', () => {
 
   it('retires warm generations when the copy unregisters instead of keeping them', async ({ bench }) => {
     const b = bench()
-    const dispose = b.svc.registerHistorySource(fakeCopy(), {
-      memoryBudgetBytes: 1_000_000, warmFollowGraceMs: 60_000, readerLoadGraceMs: 30_000,
-    })
+    const dispose = b.svc.registerHistorySource(fakeCopy(), COPY_OPTIONS)
     b.mock.stream(FOLLOW, followScript(history(TURN)))
     await feedList(b, [{ id: 'warm4' }])
     using reference = b.svc.retain(sid('warm4'), { source: 'controllerOperation' })
@@ -1576,5 +1616,315 @@ describe('warm released generations', () => {
     using again = b.svc.retain(sid('warm4'), { source: 'controllerOperation' })
     await again.ready
     expect(again.binding).not.toBe(first)
+  })
+})
+
+describe('a suspended warm window and the local copy', () => {
+  const TURN = plainTurn(SessionSeq(10), 3, '问', '答')
+  const MISSED = plainTurn(SessionSeq(16), 4, '新问', '新答')
+  /** A grace of one millisecond suspends a released follow at once. */
+  const SUSPENDING = { ...COPY_OPTIONS, warmFollowGraceMs: 1 }
+
+  /** Records as the copy serves them: each event with its Host chain link and its stored size. */
+  function copied(events: readonly SessionEvent[]): LocalHistoryRecord[] {
+    return linkRecords(entries(events)).map(record => ({ ...record, bytes: 20 }))
+  }
+
+  /** Release the last reference and wait until the warm pool has suspended the follow. */
+  async function leave(session: Session, reference: SessionReference): Promise<void> {
+    const suspended = vi.spyOn(session, 'suspendFollow')
+    reference.release()
+    await vi.waitFor(() => { expect(suspended).toHaveBeenCalledOnce() })
+    await suspended.mock.results[0]?.value
+    suspended.mockRestore()
+  }
+
+  /** Open one Session from the Host with `events`, then leave it. */
+  async function opened(b: Bench, id: string, events: readonly SessionEvent[] = TURN): Promise<Session> {
+    b.mock.stream(FOLLOW, followScript(history(events)))
+    await feedList(b, [{ id }])
+    const reference = b.svc.retain(sid(id), { source: 'controllerOperation' })
+    await reference.ready
+    const session = clientSession(reference)
+    await leave(session, reference)
+    return session
+  }
+
+  /** Script a follow whose Host answers nothing until the case pushes a frame. */
+  function silentHost(b: Bench): void {
+    b.mock.stream(FOLLOW, async () => { /* The opening stays pending. */ })
+  }
+
+  function seqs(session: Session): number[] {
+    return session.eventSource.getSnapshot().entries.map(entry => entry.event.seq)
+  }
+
+  function resumeOf(b: Bench, index: number): SessionFollowRequest['resume'] {
+    return (b.mock.log.requests(FOLLOW)[index] as SessionFollowRequest).resume
+  }
+
+  it('appends what the copy stores to a suspended Session, whose return then follows from the copy\'s head', async ({ bench }) => {
+    const b = bench()
+    const copy = fakeCopy()
+    b.svc.registerHistorySource(copy, SUSPENDING)
+    const session = await opened(b, 'watch1')
+    copy.tail.mockResolvedValueOnce({ records: copied(MISSED), cursor: 21 })
+
+    copy.stored(sid('watch1'), 21)
+    await vi.waitFor(() => { expect(seqs(session)).toEqual([...TURN, ...MISSED].map(event => event.seq)) })
+
+    expect(copy.tail).toHaveBeenCalledExactlyOnceWith(sid('watch1'), {
+      afterSeq: 15, afterLink: linkFor(15), full: false, maxEvents: 1_000,
+    })
+    expect(session.eventSource.getSnapshot().change).toMatchObject({ kind: 'append' })
+    expect(session.pages()).toEqual([expect.objectContaining({ from: 10, to: 21 })])
+    expect(session.bytes()).toBeGreaterThanOrEqual(20 * MISSED.length)
+    expect(session.getSnapshot().unconfirmed).toBe(true)
+    // The Session stays warm and suspended: no generation, no follow.
+    expect(b.svc.binding(sid('watch1'))).toBeUndefined()
+    expect(b.mock.log.requests(FOLLOW)).toHaveLength(1)
+
+    const level = session.eventSource.getSnapshot()
+    silentHost(b)
+    using returned = b.svc.retain(sid('watch1'), { source: 'controllerOperation' })
+
+    // The return follows at once and reads nothing from the copy.
+    expect(returned.binding.session).toBe(session)
+    expect(b.mock.log.requests(FOLLOW)).toHaveLength(2)
+    expect(resumeOf(b, 1)).toEqual({ afterSeq: 21, link: linkFor(21) })
+    expect(copy.tail).toHaveBeenCalledOnce()
+    expect(session.eventSource.getSnapshot()).toBe(level)
+
+    b.mock.streams.push(FOLLOW, followResumed(b.mock.log.requests(FOLLOW)[1] as SessionFollowRequest, []))
+    await vi.waitFor(() => { expect(session.getSnapshot().unconfirmed).toBe(false) })
+    expect(b.mock.log.requests(FOLLOW)).toHaveLength(2)
+    expect(copy.diverged).not.toHaveBeenCalled()
+  })
+
+  it('follows at once from the held window on a return the copy did not precede, without reading the copy', async ({ bench }) => {
+    const b = bench()
+    const copy = fakeCopy()
+    b.svc.registerHistorySource(copy, SUSPENDING)
+    const session = await opened(b, 'watch2')
+    const held = session.eventSource.getSnapshot()
+    silentHost(b)
+
+    using _returned = b.svc.retain(sid('watch2'), { source: 'controllerOperation' })
+
+    expect(b.mock.log.requests(FOLLOW)).toHaveLength(2)
+    expect(resumeOf(b, 1)).toEqual({ afterSeq: 15, link: linkFor(15) })
+    expect(copy.tail).not.toHaveBeenCalled()
+    expect(session.eventSource.getSnapshot()).toBe(held)
+    expect(session.getSnapshot().unconfirmed).toBe(false)
+  })
+
+  it('follows at once from the held window on a return during a copy read, whose result is dropped', async ({ bench }) => {
+    const b = bench()
+    const copy = fakeCopy()
+    b.svc.registerHistorySource(copy, SUSPENDING)
+    const session = await opened(b, 'watch3')
+    const read = Promise.withResolvers<LocalHistoryTail | undefined>()
+    copy.tail.mockReturnValueOnce(read.promise)
+    copy.stored(sid('watch3'), 21)
+    silentHost(b)
+
+    using _returned = b.svc.retain(sid('watch3'), { source: 'controllerOperation' })
+    expect(b.mock.log.requests(FOLLOW)).toHaveLength(2)
+    expect(resumeOf(b, 1)).toEqual({ afterSeq: 15, link: linkFor(15) })
+    read.resolve({ records: copied(MISSED), cursor: 21 })
+    await read.promise
+    expect(seqs(session)).toEqual(TURN.map(event => event.seq))
+
+    // The Host sends the same events; each one is in the window once.
+    b.mock.streams.push(FOLLOW, followResumed(b.mock.log.requests(FOLLOW)[1] as SessionFollowRequest, entries(MISSED)))
+    await vi.waitFor(() => { expect(seqs(session)).toEqual([...TURN, ...MISSED].map(event => event.seq)) })
+    expect(session.getSnapshot().unconfirmed).toBe(false)
+    expect(copy.tail).toHaveBeenCalledOnce()
+    expect(b.mock.log.requests(FOLLOW)).toHaveLength(2)
+  })
+
+  it('reads the copy again when it advanced past a read that was in flight', async ({ bench }) => {
+    const b = bench()
+    const copy = fakeCopy()
+    b.svc.registerHistorySource(copy, SUSPENDING)
+    const session = await opened(b, 'watch4')
+    const later = plainTurn(SessionSeq(22), 5, '再问', '再答')
+    const first = Promise.withResolvers<LocalHistoryTail | undefined>()
+    copy.tail.mockReturnValueOnce(first.promise)
+
+    // A second report at the head the read returns starts nothing more.
+    copy.stored(sid('watch4'), 21)
+    copy.stored(sid('watch4'), 21)
+    first.resolve({ records: copied(MISSED), cursor: 21 })
+    await vi.waitFor(() => { expect(seqs(session)).toEqual([...TURN, ...MISSED].map(event => event.seq)) })
+    expect(copy.tail).toHaveBeenCalledOnce()
+
+    // A report past the head the read returns makes it read once more.
+    const second = Promise.withResolvers<LocalHistoryTail | undefined>()
+    copy.tail.mockReturnValueOnce(second.promise)
+    copy.stored(sid('watch4'), 24)
+    copy.stored(sid('watch4'), 27)
+    expect(copy.tail).toHaveBeenCalledTimes(2)
+    second.resolve({ records: copied(later.slice(0, 3)), cursor: 24 })
+    await vi.waitFor(() => { expect(copy.tail).toHaveBeenCalledTimes(3) })
+
+    expect(copy.tail).toHaveBeenLastCalledWith(sid('watch4'), {
+      afterSeq: 24, afterLink: linkFor(24), full: false, maxEvents: 1_000,
+    })
+    expect(seqs(session)).toEqual([...TURN, ...MISSED, ...later.slice(0, 3)].map(event => event.seq))
+    expect(b.mock.log.requests(FOLLOW)).toHaveLength(1)
+  })
+
+  it('leaves a retained Session, and a warm one that still follows, to the follow', async ({ bench }) => {
+    const b = bench()
+    const copy = fakeCopy()
+    b.svc.registerHistorySource(copy, COPY_OPTIONS)
+    b.mock.stream(FOLLOW, followScript(history(TURN)))
+    await feedList(b, [{ id: 'watch5' }])
+    const reference = b.svc.retain(sid('watch5'), { source: 'controllerOperation' })
+    await reference.ready
+    const session = clientSession(reference)
+    const held = session.eventSource.getSnapshot()
+
+    copy.stored(sid('watch5'), 21)
+    reference.release()
+    copy.stored(sid('watch5'), 21)
+    copy.stored(sid('unknown'), 21)
+    await Promise.resolve()
+
+    expect(copy.tail).not.toHaveBeenCalled()
+    expect(session.eventSource.getSnapshot()).toBe(held)
+    expect(b.mock.log.requests(FOLLOW)).toHaveLength(1)
+  })
+
+  it('reads nothing for a head the held window already reaches, or for a window that holds no event', async ({ bench }) => {
+    const b = bench()
+    const copy = fakeCopy()
+    b.svc.registerHistorySource(copy, SUSPENDING)
+    await opened(b, 'watch6')
+    await opened(b, 'watch7', [])
+
+    copy.stored(sid('watch6'), 15)
+    copy.stored(sid('watch6'), 9)
+    copy.stored(sid('watch7'), 3)
+    await Promise.resolve()
+
+    expect(copy.tail).not.toHaveBeenCalled()
+  })
+
+  it('logs a rejected copy read and keeps the suspended window and its resume point', async ({ bench }) => {
+    const b = bench()
+    const copy = fakeCopy()
+    b.svc.registerHistorySource(copy, SUSPENDING)
+    const session = await opened(b, 'watch8')
+    const held = session.eventSource.getSnapshot()
+    const failure = new Error('copy unavailable')
+    copy.tail.mockRejectedValueOnce(failure)
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    onTestFinished(() => { logged.mockRestore() })
+
+    copy.stored(sid('watch8'), 21)
+    await vi.waitFor(() => {
+      expect(logged).toHaveBeenCalledExactlyOnceWith('[session-controller] local tail failed:', failure)
+    })
+    silentHost(b)
+    using _returned = b.svc.retain(sid('watch8'), { source: 'controllerOperation' })
+
+    expect(resumeOf(b, 1)).toEqual({ afterSeq: 15, link: linkFor(15) })
+    expect(session.eventSource.getSnapshot()).toBe(held)
+    expect(session.getSnapshot().unconfirmed).toBe(false)
+  })
+
+  it('drops a copy read that settles after its warm Session was disposed', async ({ bench }) => {
+    const b = bench()
+    const copy = fakeCopy()
+    const unregister = b.svc.registerHistorySource(copy, SUSPENDING)
+    const session = await opened(b, 'watch9')
+    const held = session.eventSource.getSnapshot()
+    const read = Promise.withResolvers<LocalHistoryTail | undefined>()
+    copy.tail.mockReturnValueOnce(read.promise)
+    copy.stored(sid('watch9'), 21)
+    expect(copy.tail).toHaveBeenCalledOnce()
+
+    // Unregistering stops the watch and disposes every warm Session.
+    unregister()
+    expect(copy.watchers.size).toBe(0)
+    read.resolve({ records: copied(MISSED), cursor: 21 })
+    await read.promise
+    copy.stored(sid('watch9'), 27)
+
+    expect(session.eventSource.getSnapshot()).toBe(held)
+    expect(copy.tail).toHaveBeenCalledOnce()
+    expect(b.mock.log.requests(FOLLOW)).toHaveLength(1)
+  })
+
+  it('rebuilds a suspended window that holds a transient Assistant row from what the copy stores', async ({ bench }) => {
+    const b = bench()
+    const copy = fakeCopy()
+    b.svc.registerHistorySource(copy, SUSPENDING)
+    b.mock.stream(FOLLOW, followScript(history(TURN.slice(0, 3))))
+    await feedList(b, [{ id: 'watch10' }])
+    const reference = b.svc.retain(sid('watch10'), { source: 'controllerOperation' })
+    await reference.ready
+    const session = clientSession(reference)
+    const attemptId = LlmAttemptId('left-mid-reply')
+    await pushAssistantStream(b.mock, {
+      type: 'start', attemptId, revision: 1, startedAfterSeq: SessionSeq(12), turn: 3, step: 0,
+    })
+    await pushAssistantStream(b.mock, {
+      type: 'chunk', attemptId, revision: 2, index: 0, time: 1, chunk: { type: 'text-delta', index: 0, text: '答' },
+    })
+    await vi.waitFor(() => {
+      expect(session.eventSource.getSnapshot().entries.at(-1)?.type).toBe('transient')
+    })
+    await leave(session, reference)
+    copy.tail.mockResolvedValueOnce({ records: copied(TURN.slice(3)), cursor: 15 })
+
+    copy.stored(sid('watch10'), 15)
+    await vi.waitFor(() => { expect(seqs(session)).toEqual(TURN.map(event => event.seq)) })
+
+    expect(copy.tail).toHaveBeenCalledExactlyOnceWith(sid('watch10'), expect.objectContaining({
+      afterSeq: 12, afterLink: linkFor(12),
+    }))
+    // The settled reply replaces its live row; every held and copied event is there once.
+    expect(session.eventSource.getSnapshot().entries.map(entry => entry.type)).toEqual(TURN.map(() => 'event'))
+    expect(session.eventSource.getSnapshot().change).toMatchObject({ kind: 'replace' })
+    expect(session.pages()).toEqual([expect.objectContaining({ from: 10, to: 15 })])
+    expect(session.getSnapshot().unconfirmed).toBe(true)
+    silentHost(b)
+    using _returned = b.svc.retain(sid('watch10'), { source: 'controllerOperation' })
+    expect(resumeOf(b, 1)).toEqual({ afterSeq: 15, link: linkFor(15) })
+  })
+
+  it('reports the copy divergent when a Host snapshot replaces a window that took the copy\'s events', async ({ bench }) => {
+    const b = bench()
+    const copy = fakeCopy()
+    b.svc.registerHistorySource(copy, SUSPENDING)
+    const session = await opened(b, 'watch11')
+    copy.tail.mockResolvedValueOnce({ records: copied(MISSED), cursor: 21 })
+    copy.stored(sid('watch11'), 21)
+    await vi.waitFor(() => { expect(session.getSnapshot().unconfirmed).toBe(true) })
+    const rewritten = plainTurn(SessionSeq(10), 3, '改问', '改答')
+    b.mock.stream(FOLLOW, followScript(history(rewritten)))
+
+    using _returned = b.svc.retain(sid('watch11'), { source: 'controllerOperation' })
+    await vi.waitFor(() => { expect(copy.diverged).toHaveBeenCalledExactlyOnceWith(sid('watch11')) })
+
+    expect(resumeOf(b, 1)).toEqual({ afterSeq: 21, link: linkFor(21) })
+    expect(seqs(session)).toEqual(rewritten.map(event => event.seq))
+    expect(session.eventSource.getSnapshot().change).toMatchObject({ kind: 'replace' })
+    expect(session.getSnapshot().unconfirmed).toBe(false)
+  })
+
+  it('watches the copy only while its registration lasts', async ({ bench }) => {
+    const b = bench()
+    const copy = fakeCopy()
+    const unregister = b.svc.registerHistorySource(copy, SUSPENDING)
+    expect(copy.watchers.size).toBe(1)
+
+    unregister()
+    unregister()
+
+    expect(copy.watchers.size).toBe(0)
   })
 })

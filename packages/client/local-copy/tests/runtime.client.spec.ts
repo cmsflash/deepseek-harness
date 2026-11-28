@@ -1,10 +1,11 @@
 /** The page's local-copy runtime: worker lifecycle, request/reply, notifications (§2.2). */
 
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionChainLink } from '@deepseek-ai/dsh-api-session-controller/types'
 import { LocalCopyRuntime, type LocalCopyRuntimeOptions } from '../src/client/local-copy-runtime.ts'
 
 /** One fake worker handle capturing posts until terminated. */
@@ -76,6 +77,7 @@ function harness(): {
       minPauseMs: 100,
       warmFollowGraceMs: 30_000,
       readerLoadGraceMs: 30_000,
+      tailEvents: 1_000,
     },
     spawn: () => worker.handle,
     list: {
@@ -193,8 +195,10 @@ describe('local copy runtime', () => {
     source.append(brandString<SessionId>('session-rt'), [])
     source.opened(brandString<SessionId>('session-rt'))
     source.diverged(brandString<SessionId>('session-rt'))
-    const tail = h.worker.posted.slice(-3).map(methodOf)
-    expect(tail).toEqual(['append', 'opened', 'diverged'])
+    source.advanced(brandString<SessionId>('session-rt'), 7)
+    const tail = h.worker.posted.slice(-4).map(methodOf)
+    expect(tail).toEqual(['append', 'opened', 'diverged', 'advanced'])
+    expect(h.worker.posted.at(-1)).toMatchObject({ method: 'advanced', params: { sessionId: 'session-rt', seq: 7 } })
   })
 
   it('asks the browser to keep storage after the first complete thread and only once', async () => {
@@ -253,6 +257,19 @@ describe('local copy runtime', () => {
     expect(h.worker.posted).toHaveLength(posts)
   })
 
+  it('answers a tail read through request/reply', async () => {
+    const h = harness()
+    h.runtime.start()
+    const request = { afterSeq: 3, afterLink: brandString<SessionChainLink>('a'.repeat(64)), full: false, maxEvents: 1_000 }
+    const tail = h.runtime.source.tail(brandString<SessionId>('session-rt'), request)
+    expect(h.worker.posted.at(-1)).toMatchObject({ method: 'tail', params: { sessionId: 'session-rt', request } })
+    reply(h.worker, { records: [], cursor: 3 })
+    await expect(tail).resolves.toEqual({ records: [], cursor: 3 })
+    const uncovered = h.runtime.source.tail(brandString<SessionId>('session-rt'), request)
+    reply(h.worker, undefined)
+    await expect(uncovered).resolves.toBeUndefined()
+  })
+
   it('answers interval and elided reads through request/reply', async () => {
     const h = harness()
     h.runtime.start()
@@ -300,7 +317,72 @@ describe('local copy runtime', () => {
     h.runtime.source.append(brandString<SessionId>('session-rt'), [])
     h.runtime.source.opened(brandString<SessionId>('session-rt'))
     h.runtime.source.diverged(brandString<SessionId>('session-rt'))
+    h.runtime.source.advanced(brandString<SessionId>('session-rt'), 7)
     expect(h.worker.posted).toHaveLength(posts)
+  })
+
+  it('tells watchers the head of a complete copy and nothing for any other notification', () => {
+    const h = harness()
+    h.runtime.start()
+    const heads: [string, number][] = []
+    h.runtime.source.watch((sessionId, head) => { heads.push([sessionId, head]) })
+    for (const state of ['downloading', 'paused', 'unverifiable']) {
+      h.worker.handle.onmessage?.({ data: { type: 'thread', sessionId: 'session-rt', state, head: 4, cursorSeen: 4 } })
+    }
+    h.worker.handle.onmessage?.({ data: { type: 'thread', sessionId: 'session-rt', state: 'complete', cursorSeen: 4 } })
+    h.worker.handle.onmessage?.({ data: { type: 'thread', sessionId: 7, state: 'complete', head: 4, cursorSeen: 4 } })
+    h.worker.handle.onmessage?.({ data: { type: 'thread', sessionId: 'session-rt', state: 'complete', head: '4', cursorSeen: 4 } })
+    expect(heads).toEqual([])
+    h.worker.handle.onmessage?.({ data: { type: 'thread', sessionId: 'session-rt', state: 'complete', head: 9, cursorSeen: 9 } })
+    h.worker.handle.onmessage?.({ data: { type: 'thread', sessionId: 'session-other', state: 'complete', head: 2, cursorSeen: 2 } })
+    expect(heads).toEqual([['session-rt', 9], ['session-other', 2]])
+  })
+
+  it('stops telling a watcher once its disposer ran, which may run twice', () => {
+    const h = harness()
+    h.runtime.start()
+    const kept: number[] = []
+    const stopped: number[] = []
+    h.runtime.source.watch((_sessionId, head) => { kept.push(head) })
+    const stop = h.runtime.source.watch((_sessionId, head) => { stopped.push(head) })
+    const complete = (head: number) => ({ data: { type: 'thread', sessionId: 'session-rt', state: 'complete', head, cursorSeen: head } })
+    h.worker.handle.onmessage?.(complete(1))
+    stop()
+    stop()
+    h.worker.handle.onmessage?.(complete(2))
+    expect(stopped).toEqual([1])
+    expect(kept).toEqual([1, 2])
+  })
+
+  it('keeps telling the other watchers when one throws', () => {
+    const h = harness()
+    h.runtime.start()
+    const failure = new Error('watcher failed')
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const heads: number[] = []
+      h.runtime.source.watch(() => { throw failure })
+      h.runtime.source.watch((_sessionId, head) => { heads.push(head) })
+      const frame = { data: { type: 'thread', sessionId: 'session-rt', state: 'complete', head: 5, cursorSeen: 5 } }
+      expect(() => h.worker.handle.onmessage?.(frame)).not.toThrow()
+      expect(heads).toEqual([5])
+      expect(error).toHaveBeenCalledWith('[local-copy] a head listener failed:', failure)
+    } finally {
+      error.mockRestore()
+    }
+  })
+
+  it('tells no watcher after the runtime is disposed', () => {
+    const h = harness()
+    h.runtime.start()
+    const heads: number[] = []
+    h.runtime.source.watch((_sessionId, head) => { heads.push(head) })
+    // A frame the terminated worker had already queued still reaches the handler it was given.
+    const deliver = h.worker.handle.onmessage
+    h.runtime.dispose()
+    deliver?.({ data: { type: 'thread', sessionId: 'session-rt', state: 'downloading', head: 3, cursorSeen: 9 } })
+    deliver?.({ data: { type: 'thread', sessionId: 'session-rt', state: 'complete', head: 9, cursorSeen: 9 } })
+    expect(heads).toEqual([])
   })
 
   it('accepts unverifiable and paused thread notifications without asking for persistence', async () => {

@@ -61,7 +61,8 @@ const CHAIN_TAG = 'dsh-session-chain/1'
  * Lock, recomputing the queue after every chunk, and stores only what the
  * chain verified; every step is idempotent, so a frozen or discarded worker
  * resumes from the stored head. A complete copy rejoins the queue when the
- * session list reports activity its last download was not made for.
+ * session list reports activity its last download was not made for, or when
+ * the Host announces a seq past its stored head.
  */
 export class LocalCopyDownloader {
   private initialized: LocalCopyInit | undefined
@@ -74,6 +75,10 @@ export class LocalCopyDownloader {
   private backoffMs = 0
   /** Epoch ms of each thread's last unexpected failure, which holds it out of the queue even when parking cannot be stored. */
   private readonly failedAt = new Map<SessionId, number>()
+  /** Highest seq the Host announced per thread, kept while a stored head is below it and no refresh found the Host log short of it. */
+  private readonly announced = new Map<SessionId, number>()
+  /** Whether the loop found no runnable thread and waits for its next poll: the only wait an announcement ends early. */
+  private idle = false
 
   /**
    * @param store - the chunk store.
@@ -95,6 +100,7 @@ export class LocalCopyDownloader {
   /** Stop the loop; a disposed downloader ignores every later input. */
   dispose(): void {
     this.disposed = true
+    this.announced.clear()
     this.wake()
   }
 
@@ -150,6 +156,18 @@ export class LocalCopyDownloader {
     this.listed.clear()
     for (const thread of listed) this.listed.set(thread.sessionId, thread)
     this.wake()
+  }
+
+  /**
+   * Record the newest seq the Host announced for a thread: a complete copy whose head is below it rejoins
+   * the queue at its usual place. Nothing is stored, and a thread the queue excludes stays excluded.
+   * An idle loop scans at once; the wait after a chunk and a failure backoff run their course first.
+   * @param sessionId - the thread.
+   * @param seq - seq of the newest durable event the Host announced.
+   */
+  advanced(sessionId: SessionId, seq: number): void {
+    if (seq > (this.announced.get(sessionId) ?? -1)) this.announced.set(sessionId, seq)
+    if (this.idle) this.wake()
   }
 
   /**
@@ -253,7 +271,9 @@ export class LocalCopyDownloader {
         while (!this.disposed && !this.paused()) {
           const next = await this.nextThread(init)
           if (next === undefined) {
+            this.idle = true
             await this.wait(IDLE_POLL_MS)
+            this.idle = false
             return
           }
           await this.downloadOrPark(init, next)
@@ -282,12 +302,29 @@ export class LocalCopyDownloader {
     return this.backoffMs
   }
 
-  /** Queue order of §2.5: this tab's opened threads, then the device's, then the listed scope. */
+  /**
+   * Queue order of §2.5: this tab's opened threads, then the device's, then the listed scope.
+   * One read of the stored records decides every candidate of a scan and drops the announcements it settles,
+   * telling the page the head of a complete copy that already covers one.
+   */
   private async nextThread(init: LocalCopyInit): Promise<SessionId | undefined> {
-    for (const sessionId of this.openedInTab) {
-      if (await this.runnable(sessionId)) return sessionId
-    }
     const stored = await this.store.listThreads()
+    const records = new Map(stored.map(record => [record.sessionId, record]))
+    // A thread with no stored record downloads whole once it is a candidate, so only a stored head below the seq keeps an announcement.
+    for (const [sessionId, seq] of this.announced) {
+      const record = records.get(sessionId)
+      if (record !== undefined && record.head < seq) continue
+      this.announced.delete(sessionId)
+      // Another tab's worker or a live follow stored these lines, so this tab's page has not been told the head.
+      if (record?.complete === true) this.thread(record)
+    }
+    const runnable = (sessionId: SessionId): boolean => {
+      const record = records.get(sessionId)
+      return record === undefined ? !this.recentlyFailed(sessionId) : this.runnableRecord(record)
+    }
+    for (const sessionId of this.openedInTab) {
+      if (runnable(sessionId)) return sessionId
+    }
     const device = stored.filter(record => record.openedAt > 0).sort((left, right) => right.openedAt - left.openedAt)
     for (const record of device) {
       if (this.openedInTab.includes(record.sessionId)) continue
@@ -296,18 +333,11 @@ export class LocalCopyDownloader {
     if (init.scope === 'all') {
       const listed = [...this.listed.values()].sort((left, right) => right.activityAt - left.activityAt).map(thread => thread.sessionId)
       for (const sessionId of listed) {
-        if (this.openedInTab.includes(sessionId) || device.some(record => record.sessionId === sessionId)) continue
-        if (await this.runnable(sessionId)) return sessionId
+        if (this.openedInTab.includes(sessionId) || (records.get(sessionId)?.openedAt ?? 0) > 0) continue
+        if (runnable(sessionId)) return sessionId
       }
     }
     return undefined
-  }
-
-  /** Whether the thread's current record belongs in the queue. */
-  private async runnable(sessionId: SessionId): Promise<boolean> {
-    if (this.recentlyFailed(sessionId)) return false
-    const record = await this.store.readThread(sessionId)
-    return record === undefined || this.runnableRecord(record)
   }
 
   /** Whether the thread failed unexpectedly within the paused retry interval. */
@@ -316,7 +346,7 @@ export class LocalCopyDownloader {
     return at !== undefined && this.env.now() - at < PAUSED_RETRY_MS
   }
 
-  /** A stored record's queue candidacy by state, retry age, and, for a complete copy, list activity. */
+  /** A stored record's queue candidacy by state, retry age, and, for a complete copy, announced or listed Host activity. */
   private runnableRecord(record: ThreadRecord): boolean {
     if (record.chainTag !== CHAIN_TAG || this.recentlyFailed(record.sessionId)) return false
     const blockedAt = record.problem === undefined ? undefined : record.problem.at
@@ -329,11 +359,13 @@ export class LocalCopyDownloader {
   }
 
   /**
-   * Whether the session list reports Host activity a complete copy's last download was not made for:
-   * a later prompt, a running state that changed, or a projection seq past both the stored head and
-   * the seq last recorded, so a seq the Host log never reaches costs one refresh.
+   * Whether the Host announced a seq past a complete copy's stored head, or the session list reports
+   * Host activity its last download was not made for: a later prompt, a running state that changed,
+   * or a projection seq past both the stored head and the seq last recorded, so a seq the Host log
+   * never reaches costs one refresh.
    */
   private behind(record: ThreadRecord): boolean {
+    if ((this.announced.get(record.sessionId) ?? -1) > record.head) return true
     const listed = this.listed.get(record.sessionId)
     if (listed === undefined) return false
     return listed.activityAt > record.activityAt
@@ -357,6 +389,7 @@ export class LocalCopyDownloader {
     const record = (await this.store.readThread(sessionId)) ?? await this.store.ensureThread(sessionId, 0)
     // Activity the list reported before this fetch, so a later report always looks newer.
     const activity = this.listed.get(sessionId)
+    const announced = this.announced.get(sessionId)
     const seqs = haveSeqs(record.head)
     const links = await this.store.readLinks(sessionId, seqs)
     const rawLinks = new Map<number, Uint8Array<ArrayBuffer>>()
@@ -381,6 +414,10 @@ export class LocalCopyDownloader {
     if ('failure' in outcome) {
       await this.failed(sessionId, outcome.failure)
       return
+    }
+    // An announced seq the Host log does not reach costs this one refresh; a seq announced during the fetch stays.
+    if (announced !== undefined && announced > outcome.head.cursor && this.announced.get(sessionId) === announced) {
+      this.announced.delete(sessionId)
     }
     // The stored link the fetched lines were verified from; a from-scratch response has none.
     const verifiedLink = hexLinks.get(outcome.head.start - 1) ?? null

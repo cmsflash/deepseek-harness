@@ -36,4 +36,12 @@ export class SessionHistorySourceSlot {
       return true
     }
   }
+
+  /**
+   * Read the installed history source.
+   * @returns the source holding the slot, or undefined while the slot is empty.
+   */
+  source(): SessionHistorySource | undefined {
+    return this.held?.source
+  }
 }

@@ -13,7 +13,9 @@ import {
 import { headerLinkOf, linkOf, nextLink } from '../src/client/worker/chain.ts'
 import { SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session/types'
 import { buildChunkInputs, LocalCopyStore } from '../src/client/worker/store.ts'
-import { localElided, localInterval, localOpening, localPage, type PagesStore } from '../src/client/worker/pages.ts'
+import {
+  localElided, localInterval, localOpening, localPage, localTail, type PagesStore, type TailStore,
+} from '../src/client/worker/pages.ts'
 import { collapseCorpus } from './collapse-corpus.client.ts'
 
 const sessionId = brandString<SessionId>('session-pages')
@@ -643,6 +645,86 @@ describe('local copy pages', () => {
     expect(await localPage(store, sessionId, { maxMessages: 50, throughSeq: fixture.events.length - 1, full: false })).toBeUndefined()
     expect(await localPage(store, sessionId, { maxMessages: 50, throughSeq: 9, full: false })).not.toBeUndefined()
     expect(await localInterval(store, sessionId, { fromSeq: 0, throughSeq: 9, full: false })).not.toBeUndefined()
+  })
+})
+
+describe('local copy tail reads', () => {
+  /** The tail request of a window whose newest held event is `afterSeq` of the fixture. */
+  const after = (fixture: Fixture, afterSeq: number, maxEvents = 1_000, full = true) => ({
+    afterSeq, afterLink: linkOf(fixture.links[afterSeq] ?? new Uint8Array(32)), full, maxEvents,
+  })
+
+  it('serves the events after the held seq as an interval read does, each with its Host link', async () => {
+    const fixture = await buildFixture(scriptLog())
+    const store = await filledStore(fixture)
+    const head = fixture.events.length - 1
+    for (const full of [true, false]) {
+      const tail = await localTail(store, sessionId, after(fixture, 9, 1_000, full))
+      expect(tail?.cursor).toBe(head)
+      expect(tail?.records).toEqual(await localInterval(store, sessionId, { fromSeq: 10, throughSeq: head, full }))
+      expect(tail?.records.map(record => record.event.seq)).toEqual(Array.from({ length: head - 9 }, (_value, index) => index + 10))
+      expect(tail?.records.map(record => record.link)).toEqual(fixture.links.slice(10).map(link => linkOf(link)))
+      expect(tail?.records.some(record => record.stripped === true)).toBe(!full)
+    }
+  })
+
+  it('answers an empty tail when the copy ends at the held seq', async () => {
+    const fixture = await buildFixture(scriptLog())
+    const store = await filledStore(fixture)
+    const head = fixture.events.length - 1
+    expect(await localTail(store, sessionId, after(fixture, head))).toEqual({ records: [], cursor: head })
+  })
+
+  it('answers no tail without a complete verified copy, even one that holds the events', async () => {
+    const fixture = await buildFixture(scriptLog())
+    const missing = new LocalCopyStore({ indexedDB: new IDBFactory(), keyRange: IDBKeyRange })
+    expect(await localTail(missing, sessionId, after(fixture, 3))).toBeUndefined()
+    const partial = new LocalCopyStore({ indexedDB: new IDBFactory(), keyRange: IDBKeyRange })
+    const stored = fixture.events.slice(0, 10).map((_event, index) => ({
+      seq: index,
+      bytes: encoder.encode(fixture.lines[index] ?? ''),
+      link: fixture.links[index] ?? new Uint8Array(32),
+    }))
+    await partial.replaceThread(sessionId, fixture.header, linkOf(fixture.headerLink), buildChunkInputs(sessionId, stored, 128), { state: 'downloading' })
+    // The same copy opens offline as a partial page; a tail never continues a window from it.
+    expect(await localOpening(partial, sessionId, { maxMessages: 50, full: false }, true)).toMatchObject({ partial: true })
+    expect(await localTail(partial, sessionId, after(fixture, 3))).toBeUndefined()
+    expect(await localTail(partial, sessionId, after(fixture, 9))).toBeUndefined()
+    const store = await filledStore(fixture)
+    await store.markThread(sessionId, { state: 'unverifiable', problem: { code: 'chain-mismatch', at: 1 } })
+    expect(await localTail(store, sessionId, after(fixture, 3))).toBeUndefined()
+  })
+
+  it('answers no tail when the copy ends below the held seq or stores another link there', async () => {
+    const fixture = await buildFixture(scriptLog())
+    const store = await filledStore(fixture)
+    const head = fixture.events.length - 1
+    expect(await localTail(store, sessionId, { ...after(fixture, 3), afterSeq: head + 1 })).toBeUndefined()
+    const other = linkOf(fixture.links[4] ?? new Uint8Array(32))
+    expect(await localTail(store, sessionId, { ...after(fixture, 3), afterLink: other })).toBeUndefined()
+    // The link is checked before an empty tail is answered as well.
+    expect(await localTail(store, sessionId, { ...after(fixture, head), afterLink: other })).toBeUndefined()
+  })
+
+  it('answers no tail longer than the event limit and one that meets it exactly', async () => {
+    const fixture = await buildFixture(scriptLog())
+    const store = await filledStore(fixture)
+    const head = fixture.events.length - 1
+    expect(await localTail(store, sessionId, after(fixture, head - 3, 2))).toBeUndefined()
+    expect((await localTail(store, sessionId, after(fixture, head - 3, 3)))?.records.map(record => record.event.seq))
+      .toEqual([head - 2, head - 1, head])
+    expect((await localTail(store, sessionId, after(fixture, head - 1, 1)))?.records.map(record => record.event.seq)).toEqual([head])
+  })
+
+  it('answers no tail when another tab deletes the copy after the link check', async () => {
+    const fixture = await buildFixture(scriptLog())
+    const store = await filledStore(fixture)
+    const vanishing: TailStore = {
+      readThread: async id => await store.readThread(id),
+      readLinks: async (id, seqs) => await store.readLinks(id, seqs),
+      readChunks: async () => [],
+    }
+    expect(await localTail(vanishing, sessionId, after(fixture, 9))).toBeUndefined()
   })
 })
 

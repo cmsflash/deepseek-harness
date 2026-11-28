@@ -407,7 +407,7 @@ An `emit` entry of `API_REMOTE_FORWARDED_EVENTS` may declare `resources`: reader
 
 | Rule | Content |
 |---|---|
-| Declared events | `api-session/activity`, `api-session/added`, `api-session/error`, `api-session/removed`, and `api-session/status` declare their Session |
+| Declared events | `api-session/activity`, `api-session/added`, `api-session/error`, `api-session/head`, `api-session/removed`, and `api-session/status` declare their Session |
 | Undeclared resources | An event without `resources`, or with an empty `resources: {}`, touches `global` and reaches a non-owner only when a `global` role lists `event:<name>` |
 | Missing resource | An event carries every resource it declares, so a reader returning `undefined` makes the event's resources invalid, and the Gateway delivers it to no non-owner without asking `decide()`; a call missing a resource touches `global` instead |
 | Whole or nothing | An allowed event arrives with its payload unchanged; no payload is trimmed or projected per Peer |

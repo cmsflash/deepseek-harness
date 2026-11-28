@@ -752,6 +752,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface LocalHistoryRecord extends SessionHistoryRecord {\n    readonly bytes: number;\n    readonly stripped?: true;\n    readonly headerKey?: string;\n}',
   },
   {
+    name: 'LocalHistoryTail',
+    declaration: 'export interface LocalHistoryTail {\n    readonly records: readonly LocalHistoryRecord[];\n    readonly cursor: number;\n}',
+  },
+  {
     name: 'LocalHistoryWindow',
     declaration: 'export type LocalHistoryWindow = Pick<SessionPageRequest, \'maxMessages\' | \'turnWindow\' | \'stepDetail\'> & {\n    readonly full: boolean;\n};',
   },
@@ -949,11 +953,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionHistorySource',
-    declaration: 'export interface SessionHistorySource {\n    opening(sessionId: SessionId, window: LocalHistoryWindow): Promise<LocalHistoryPage | undefined>;\n    page(sessionId: SessionId, request: LocalHistoryWindow & {\n        readonly beforeSeq?: number;\n        readonly throughSeq: number;\n    }): Promise<LocalHistoryPage | undefined>;\n    interval(sessionId: SessionId, request: {\n        readonly fromSeq: number;\n        readonly throughSeq: number;\n        readonly full: boolean;\n    }): Promise<readonly LocalHistoryRecord[] | undefined>;\n    elided(sessionId: SessionId, request: {\n        readonly turn: number;\n        readonly fromSeq?: number;\n        readonly throughSeq: number;\n        readonly full: boolean;\n    }): Promise<readonly LocalHistoryRecord[] | undefined>;\n    append(sessionId: SessionId, lines: readonly {\n        readonly seq: number;\n        readonly line: string;\n        readonly link: SessionChainLink;\n    }[]): void;\n    opened(sessionId: SessionId): void;\n    diverged(sessionId: SessionId): void;\n}',
+    declaration: 'export interface SessionHistorySource {\n    opening(sessionId: SessionId, window: LocalHistoryWindow): Promise<LocalHistoryPage | undefined>;\n    page(sessionId: SessionId, request: LocalHistoryWindow & {\n        readonly beforeSeq?: number;\n        readonly throughSeq: number;\n    }): Promise<LocalHistoryPage | undefined>;\n    interval(sessionId: SessionId, request: {\n        readonly fromSeq: number;\n        readonly throughSeq: number;\n        readonly full: boolean;\n    }): Promise<readonly LocalHistoryRecord[] | undefined>;\n    elided(sessionId: SessionId, request: {\n        readonly turn: number;\n        readonly fromSeq?: number;\n        readonly throughSeq: number;\n        readonly full: boolean;\n    }): Promise<readonly LocalHistoryRecord[] | undefined>;\n    tail(sessionId: SessionId, request: {\n        readonly afterSeq: number;\n        readonly afterLink: SessionChainLink;\n        readonly full: boolean;\n        readonly maxEvents: number;\n    }): Promise<LocalHistoryTail | undefined>;\n    append(sessionId: SessionId, lines: readonly {\n        readonly seq: number;\n        readonly line: string;\n        readonly link: SessionChainLink;\n    }[]): void;\n    opened(sessionId: SessionId): void;\n    diverged(sessionId: SessionId): void;\n    advanced(sessionId: SessionId, seq: number): void;\n    watch(listener: (sessionId: SessionId, head: number) => void): () => void;\n}',
   },
   {
     name: 'SessionHistorySourceOptions',
-    declaration: 'export interface SessionHistorySourceOptions {\n    readonly memoryBudgetBytes: number;\n    readonly warmFollowGraceMs: number;\n    readonly readerLoadGraceMs: number;\n}',
+    declaration: 'export interface SessionHistorySourceOptions {\n    readonly memoryBudgetBytes: number;\n    readonly warmFollowGraceMs: number;\n    readonly readerLoadGraceMs: number;\n    readonly tailEvents: number;\n}',
   },
   {
     name: 'SessionIdOf',

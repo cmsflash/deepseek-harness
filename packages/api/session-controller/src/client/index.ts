@@ -55,6 +55,7 @@ export type {
 } from './contract/sessions.ts'
 export type {
   LocalHistoryPage,
+  LocalHistoryTail,
   LocalHistoryRecord,
   LocalHistoryWindow,
   SessionHistorySource,
@@ -129,6 +130,9 @@ export function apply(ctx: Context): void {
   })
   ctx.remote.$on('api-session/activity', (sessionId, updatedAt) => {
     sessions.handleSessionActivity(sessionId, updatedAt)
+  })
+  ctx.remote.$on('api-session/head', (sessionId, seq) => {
+    sessions.handleSessionHead(sessionId, seq)
   })
   ctx.remote.$on('api-session/error', (sessionId, message) => {
     sessions.handleSessionError(sessionId, message)

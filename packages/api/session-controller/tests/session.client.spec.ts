@@ -19,7 +19,7 @@ import { Session } from '../src/client/sessions/session.ts'
 import { historyRecordLastSeq } from '../src/client/sessions/history-records.ts'
 import { SessionEventStream } from '../src/client/transport.ts'
 import type {
-  LocalHistoryPage, LocalHistoryRecord, SessionHistorySource,
+  LocalHistoryPage, LocalHistoryRecord, LocalHistoryTail, SessionHistorySource,
 } from '../src/client/contract/history-source.ts'
 import type {
   SessionChainLink, SessionExpandStepsValue, SessionFollowRequest, SessionEventsPage, SessionHistoryRecord,
@@ -1611,9 +1611,12 @@ describe('local copy opening', () => {
     readonly page: Mock<SessionHistorySource['page']>
     readonly interval: Mock<SessionHistorySource['interval']>
     readonly elided: Mock<SessionHistorySource['elided']>
+    readonly tail: Mock<SessionHistorySource['tail']>
     readonly append: Mock<SessionHistorySource['append']>
     readonly opened: Mock<SessionHistorySource['opened']>
     readonly diverged: Mock<SessionHistorySource['diverged']>
+    readonly advanced: Mock<SessionHistorySource['advanced']>
+    readonly watch: Mock<SessionHistorySource['watch']>
   }
 
   /** A fake local copy answering nothing until a case programs one of its reads. */
@@ -1623,9 +1626,12 @@ describe('local copy opening', () => {
       page: vi.fn<SessionHistorySource['page']>(),
       interval: vi.fn<SessionHistorySource['interval']>(),
       elided: vi.fn<SessionHistorySource['elided']>(),
+      tail: vi.fn<SessionHistorySource['tail']>(),
       append: vi.fn<SessionHistorySource['append']>(),
       opened: vi.fn<SessionHistorySource['opened']>(),
       diverged: vi.fn<SessionHistorySource['diverged']>(),
+      advanced: vi.fn<SessionHistorySource['advanced']>(),
+      watch: vi.fn<SessionHistorySource['watch']>(),
     }
   }
 
@@ -1869,6 +1875,152 @@ describe('local copy opening', () => {
     }
     expect(headerOf(1)).toBe(headerOf(5))
     expect(headerOf(1)).not.toBe(headerOf(7))
+  })
+
+  /** Records a verified copy serves after a held window: the Host's own links and stored sizes. */
+  function copiedRecords(events: readonly SessionEvent[]): LocalHistoryRecord[] {
+    return linkRecords(entries(events)).map(record => ({ ...record, bytes: 20 }))
+  }
+
+  for (const [reason, copy, options, linked] of [
+    ['has no copy', false, { tailEvents: 1_000 }, true],
+    ['has no tail bound', true, {}, true],
+    ['holds no linked newest record', true, { tailEvents: 1_000 }, false],
+    ['is addressed as a subagent', true, {
+      tailEvents: 1_000, address: { parentSessionId: PARENT, childSessionId: SID, mode: 'continuable' },
+    }, true],
+  ] as const) {
+    it(`never reads the copy for a suspended window when the Session ${reason}`, async ({ mock, start }) => {
+      const turn = plainTurn(SessionSeq(10), 3, '问', '答')
+      const source = fakeSource()
+      const session = await sessionBench(mock, start, SID, { ...(copy ? { historySource: source } : {}), ...options })
+      mock.stream(FOLLOW, async ([request], stream) => {
+        const snapshot = followSnapshot(okPage(history(turn)), request as SessionFollowRequest)
+        stream.push(linked ? snapshot : {
+          ...snapshot,
+          records: snapshot.records.map(({ type, event }) => ({ type, event })),
+        })
+      })
+      await session.open()
+      await session.suspendFollow()
+      mock.stream(FOLLOW, async () => { /* A generation kept waiting publishes nothing yet. */ })
+
+      session.catchUpFromCopy(99)
+      expect(mock.log.requests(FOLLOW)).toHaveLength(1)
+      session.reviveFollow()
+
+      expect(source.tail).not.toHaveBeenCalled()
+      expect(mock.log.requests(FOLLOW)).toHaveLength(2)
+      expect((mock.log.requests(FOLLOW)[1] as SessionFollowRequest).resume)
+        .toEqual(linked ? { afterSeq: 15, link: linkFor(15) } : undefined)
+    })
+  }
+
+  it('catches up from the copy only while the Session is open and holds no follow', async ({ mock, start }) => {
+    const turn = plainTurn(SessionSeq(10), 3, '问', '答')
+    const source = fakeSource()
+    const session = await sessionBench(mock, start, SID, { historySource: source, tailEvents: 1_000 })
+    mock.stream(FOLLOW, followScript(history(turn)))
+
+    session.catchUpFromCopy(99)
+    await session.open()
+    session.catchUpFromCopy(99)
+
+    expect(source.tail).not.toHaveBeenCalled()
+    expect(eventSeqs(session)).toEqual(turn.map(event => event.seq))
+  })
+
+  for (const [outcome, interrupt] of [
+    ['the window is rebuilt', (session: Session) => session.resync()],
+    ['the Session is disposed', (session: Session) => session.dispose()],
+  ] as const) {
+    it(`drops what the copy returns for a suspended window when ${outcome} during the read`, async ({ mock, start }) => {
+      const turn = plainTurn(SessionSeq(10), 3, '问', '答')
+      const source = fakeSource()
+      const session = await sessionBench(mock, start, SID, { historySource: source, tailEvents: 1_000 })
+      mock.stream(FOLLOW, followScript(history(turn)))
+      await session.open()
+      await session.suspendFollow()
+      const read = Promise.withResolvers<LocalHistoryTail | undefined>()
+      source.tail.mockReturnValueOnce(read.promise)
+      session.catchUpFromCopy(21)
+
+      await interrupt(session)
+      read.resolve({ records: copiedRecords(plainTurn(SessionSeq(16), 4, '新问', '新答')), cursor: 21 })
+      await read.promise
+
+      expect(eventSeqs(session)).toEqual(turn.map(event => event.seq))
+      expect(session.getSnapshot().unconfirmed).toBe(false)
+      expect(mock.log.requests(FOLLOW).filter(request => 'resume' in (request as SessionFollowRequest))).toEqual([])
+    })
+  }
+
+  it('lets a copy read finish when suspension is requested again without a follow', async ({ mock, start }) => {
+    const turn = plainTurn(SessionSeq(10), 3, '问', '答')
+    const missed = plainTurn(SessionSeq(16), 4, '新问', '新答')
+    const source = fakeSource()
+    const session = await sessionBench(mock, start, SID, { historySource: source, tailEvents: 1_000 })
+    mock.stream(FOLLOW, followScript(history(turn)))
+    await session.open()
+    await session.suspendFollow()
+    const read = Promise.withResolvers<LocalHistoryTail | undefined>()
+    source.tail.mockReturnValueOnce(read.promise)
+    session.catchUpFromCopy(21)
+
+    await session.suspendFollow()
+    read.resolve({ records: copiedRecords(missed), cursor: 21 })
+    await read.promise
+
+    expect(eventSeqs(session)).toEqual([...turn, ...missed].map(event => event.seq))
+    expect(mock.log.requests(FOLLOW)).toHaveLength(1)
+  })
+
+  it('shows a settlement the copy stores for an attempt that started before the follow was suspended', async ({ mock, start }) => {
+    const turn = plainTurn(SessionSeq(10), 3, '问', '答')
+    const source = fakeSource()
+    const session = await sessionBench(mock, start, SID, { historySource: source, tailEvents: 1_000 })
+    mock.stream(FOLLOW, followScript(history(turn.slice(0, 3))))
+    await session.open()
+    await pushAssistantStream(mock, {
+      type: 'start', attemptId: LlmAttemptId('left-before-first-chunk'), revision: 1,
+      startedAfterSeq: SessionSeq(12), turn: 3, step: 0,
+    })
+    await session.suspendFollow()
+    source.tail.mockResolvedValueOnce({ records: copiedRecords(turn.slice(3)), cursor: 15 })
+
+    session.catchUpFromCopy(15)
+    await vi.waitFor(() => { expect(eventSeqs(session)).toEqual(turn.map(event => event.seq)) })
+    mock.stream(FOLLOW, async () => { /* A generation kept waiting publishes nothing yet. */ })
+    session.reviveFollow()
+
+    expect(mock.log.requests(FOLLOW)[1]).toMatchObject({ resume: { afterSeq: 15, link: linkFor(15) } })
+  })
+
+  it('restores full history for records the copy added stripped to a suspended window', async ({ mock, start }) => {
+    const turn = plainTurn(SessionSeq(10), 3, '问', '答')
+    const missed = plainTurn(SessionSeq(16), 4, '新问', '新答')
+    const source = fakeSource()
+    const session = await sessionBench(mock, start, SID, { historySource: source, tailEvents: 1_000 })
+    mock.stream(FOLLOW, followScript(history(turn)))
+    await session.open()
+    await session.suspendFollow()
+    source.tail.mockResolvedValueOnce({
+      records: copiedRecords(missed).map(record => record.event.seq === 19 ? { ...record, stripped: true as const } : record),
+      cursor: 21,
+    })
+    source.interval.mockResolvedValue(copiedRecords([...turn, ...missed]))
+    session.catchUpFromCopy(21)
+    await vi.waitFor(() => {
+      expect(windowEntries(session).some(entry => entry.type === 'event' && entry.stripped === true)).toBe(true)
+    })
+    mock.stream(FOLLOW, async () => { /* A generation kept waiting publishes nothing yet. */ })
+    session.reviveFollow()
+
+    await session.requireFullHistory()
+
+    expect(source.interval).toHaveBeenCalledWith(SID, { fromSeq: 10, throughSeq: 21, full: true })
+    expect(windowEntries(session).some(entry => entry.type === 'event' && entry.stripped === true)).toBe(false)
+    expect(eventSeqs(session)).toEqual([...turn, ...missed].map(event => event.seq))
   })
 })
 

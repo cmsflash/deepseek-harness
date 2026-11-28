@@ -14,7 +14,7 @@ import { historyEntries, historyInteriorEntries, historyPageFirstSeq, shareLocal
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type {
-  LocalHistoryPage, LocalHistoryRecord, SessionHistorySource,
+  LocalHistoryPage, LocalHistoryRecord, LocalHistoryTail, SessionHistorySource,
 } from '../contract/history-source.ts'
 import { scheduleIdle } from './schedule.ts'
 import type {
@@ -116,6 +116,20 @@ interface WindowPageData {
   bytes: number | null
 }
 
+/** The resume identity of a window held without a follow. */
+interface HeldWindow {
+  /** Journal cursor the window ends at. */
+  readonly last: number
+  /** Newest durable record the window holds, whose chain link names that cursor to the Host. */
+  readonly newest: SessionHistoryRecord
+}
+
+/** One local-copy tail read in flight for a window held without a follow. */
+interface TailRead {
+  /** Highest copy head reported while the read was in flight; -1 when none was. */
+  head: number
+}
+
 /** Manager-owned observers of a Session object's local state edges. */
 export interface SessionOptions {
   /** Catalog-discovered address selecting non-activating subagent transport. */
@@ -127,6 +141,12 @@ export interface SessionOptions {
    * addressed subagent never consults it: subagent Sessions are not copied.
    */
   historySource?: SessionHistorySource
+  /**
+   * Most events a window held without a follow appends from
+   * {@link historySource} in one read; omitted, such a window never reads the
+   * copy and stays as it was suspended.
+   */
+  tailEvents?: number
   /**
    * Publish each accepted prompt to the Manager, including after this Session
    * object is replaced. Acceptance converts display state, but does not
@@ -215,8 +235,9 @@ export class Session implements SessionFace {
   private detailLoad: { readonly source: SessionEventStream; readonly promise: Promise<void> } | undefined
   private stepDetailError: RemoteFailure | null = null
   /**
-   * The window came from the local copy and no Host opening has confirmed it
-   * yet; the first remote change clears it.
+   * The window, or events appended to it while it was held without a follow,
+   * came from the local copy and no Host opening has confirmed them yet; the
+   * first remote change clears it.
    */
   private unconfirmed = false
   /** The unconfirmed window came from a partial copy; cleared with {@link unconfirmed}. */
@@ -247,9 +268,17 @@ export class Session implements SessionFace {
   private viewportRange: { readonly from: number; readonly to: number } | undefined
   /**
    * The held window a suspended follow resumes from, captured at
-   * {@link suspendFollow}; undefined while follow is live or never suspended.
+   * {@link suspendFollow} and moved to the copy's head by each tail the copy
+   * adds; undefined while follow is live or never suspended.
    */
-  private revival: { readonly last: number; readonly newest: SessionHistoryRecord } | undefined
+  private revival: HeldWindow | undefined
+  /**
+   * The local-copy tail read in flight for the held window, started by the
+   * copy advancing; undefined while none is. A read exists only while the
+   * Session is open and holds no follow, and at most one exists. Clearing it
+   * cancels the read: its result is dropped.
+   */
+  private tailRead: TailRead | undefined
 
   /**
    * Per-session projection value store (push model; see the session-projection
@@ -977,6 +1006,7 @@ export class Session implements SessionFace {
   async resync(): Promise<void> {
     if (this.openState === 'cold') return // never opened: no window to rebuild (doOpen flips to 'loading' synchronously, so cold implies no in-flight open)
     this.openGeneration++
+    this.tailRead = undefined
     const events = this.events
     this.events = undefined
     await events?.dispose()
@@ -1099,6 +1129,7 @@ export class Session implements SessionFace {
       else this.retireFailedSubmission(requestId)
     }
     this.openGeneration++
+    this.tailRead = undefined
     const events = this.events
     this.events = undefined
     this.resetMemoryTracking()
@@ -1193,18 +1224,104 @@ export class Session implements SessionFace {
   }
 
   /**
-   * Resume following a suspended warm Session from its held window: the first
-   * remote opening continues after the newest held record, or replaces the
-   * window when the Host cannot continue it. Older pages load from the
-   * window's current head, which eviction may have moved during suspension.
+   * Resume following a suspended warm Session from its held window, at once:
+   * the first remote opening continues after the newest held record, which is
+   * the local copy's head once {@link catchUpFromCopy} brought the window
+   * there, or replaces the window when the Host cannot continue it. A copy
+   * read in flight is cancelled, so the Host's opening delivers the events it
+   * would have added. Older pages load from the window's current head, which
+   * eviction may have moved during suspension.
    */
   reviveFollow(): void {
     if (this.events !== undefined || this.openState !== 'open') return
+    this.tailRead = undefined
     const revival = this.revival
     if (revival === undefined) return
     const events = this.buildEventStream(this.openGeneration)
     this.events = events
     events.adopt(this.pageRequest(undefined, HISTORY_PAGE_OPTIONS), { ...revival, first: this.baseSeq })
+  }
+
+  /**
+   * Bring a window held without a follow level with the local copy: append the
+   * events the copy holds after the resume point the window would offer the
+   * Host, as a resumed opening's records are appended, mark the window
+   * unconfirmed, and move the resume point to the copy's head. No follow
+   * opens. Nothing happens for a Session that follows, is not open, holds no
+   * event, is subagent-addressed, has no copy or tail bound, whose newest
+   * record has no chain link, or whose window already reaches `head`. A call
+   * during a read in flight starts none; that read reads once more when it
+   * settles below `head`.
+   * @param head - last seq the copy now holds complete for this Session.
+   */
+  catchUpFromCopy(head: number): void {
+    if (this.events !== undefined || this.openState !== 'open') return
+    if (this.tailRead !== undefined) {
+      this.tailRead.head = Math.max(this.tailRead.head, head)
+      return
+    }
+    const revival = this.revival
+    if (revival === undefined || head <= revival.last) return
+    this.readLocalTail(revival)
+  }
+
+  /**
+   * Start the one local-copy read that continues a held window, when this
+   * Session reads a copy and the window's newest record names it by chain link.
+   * @param held - the window to continue.
+   */
+  private readLocalTail(held: HeldWindow): void {
+    // A subagent child is never copied, so its window continues from the Host alone.
+    const source = this.address === undefined ? this.options.historySource : undefined
+    const maxEvents = this.options.tailEvents
+    const afterLink = held.newest.link
+    if (source === undefined || maxEvents === undefined || afterLink === undefined) return
+    const read: TailRead = { head: -1 }
+    this.tailRead = read
+    void this.applyLocalTail(read, source, held, afterLink, maxEvents)
+  }
+
+  /**
+   * Finish one local-copy read: ask the copy for the events after the held
+   * window's resume point and, when the read still owns the window, apply them
+   * as a resumed opening's records are applied and move the resume point to
+   * the copy's head. The Session reads again when the copy advanced past that
+   * head meanwhile.
+   * @param read - the read {@link tailRead} holds while it owns the held window.
+   * @param source - the local copy.
+   * @param held - the window being continued.
+   * @param afterLink - chain link of the held window's newest record.
+   * @param maxEvents - most events the copy may return.
+   */
+  private async applyLocalTail(
+    read: TailRead,
+    source: SessionHistorySource,
+    held: HeldWindow,
+    afterLink: SessionChainLink,
+    maxEvents: number,
+  ): Promise<void> {
+    let tail: LocalHistoryTail | undefined
+    try {
+      tail = await source.tail(this.sessionId, {
+        afterSeq: held.last,
+        afterLink,
+        full: this.fullHistoryRequired,
+        maxEvents,
+      })
+    } catch (error) {
+      console.error('[session-controller] local tail failed:', error)
+    }
+    if (this.tailRead !== read) return
+    this.tailRead = undefined
+    let level = held
+    const newest = tail?.records.at(-1)
+    if (tail !== undefined && newest !== undefined) {
+      level = { last: tail.cursor, newest }
+      this.unconfirmed = true
+      this.resumeWindow(historyEntries(shareLocalHeaders(tail.records, this.sharedHeaders)))
+      this.revival = level
+    }
+    if (read.head > level.last) this.readLocalTail(level)
   }
 
   /**

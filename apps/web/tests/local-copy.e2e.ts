@@ -27,6 +27,7 @@ interface FollowOpening {
 
 const FIXTURE = createChatScrollFixture({ markerPrefix: 'COPY', title: 'COPY local session' })
 const SWITCH_FIXTURE = createChatScrollFixture({ markerPrefix: 'SWITCH', title: 'SWITCH local session' })
+const RETURN_FIXTURE = createChatScrollFixture({ markerPrefix: 'RETURN', title: 'RETURN local session' })
 const GOAL_FIXTURE = goalFixture(260)
 
 /**
@@ -158,6 +159,8 @@ interface CopyPage {
   readonly followRequests: FollowRequest[]
   readonly openings: FollowOpening[]
   readonly counts: { history: number; lines: number }
+  /** Holds every frame the Host sends until released, as a stalled connection would. */
+  readonly socket: { hold(): void; release(): void }
   readonly close: () => Promise<void>
 }
 
@@ -181,6 +184,7 @@ async function openCopyPage(
   const followRequests: FollowRequest[] = []
   const openings: FollowOpening[] = []
   const counts = { history: 0, lines: 0 }
+  const held: { active: boolean; readonly deliveries: (() => void)[] } = { active: false, deliveries: [] }
   onTestFailed(async () => { await saveFailureShot(page, `local-copy-${name}`) })
   page.on('console', (message) => {
     if (message.text().startsWith('[local-copy] memory')) memoryLines.push(message.text())
@@ -207,7 +211,7 @@ async function openCopyPage(
       }
       server.send(message)
     })
-    server.onMessage((message) => {
+    const deliver = (message: string | Buffer): void => {
       if (typeof message === 'string') {
         const frame = JSON.parse(message) as {
           readonly type?: string
@@ -225,6 +229,10 @@ async function openCopyPage(
         }
       }
       client.send(message)
+    }
+    server.onMessage((message) => {
+      if (held.active) held.deliveries.push(() => { deliver(message) })
+      else deliver(message)
     })
   })
   // Routes match newest first, so the broader pattern registers first and the
@@ -242,6 +250,13 @@ async function openCopyPage(
   await page.goto(scaffold.authenticatedUrl)
   return {
     page, tripwire, memoryLines, followRequests, openings, counts,
+    socket: {
+      hold: () => { held.active = true },
+      release: () => {
+        held.active = false
+        for (const delivery of held.deliveries.splice(0)) delivery()
+      },
+    },
     close: async () => {
       const errors = [...tripwire.pageErrors]
       await page.context().close()
@@ -350,6 +365,63 @@ describe('web e2e: local thread copy', () => {
       await page.locator('[data-collapsed-group]').last().locator('button').click()
       await expect.poll(() => page.locator('[data-chat-call-id]').count(), { timeout: 10_000 }).toBe(2)
       expect(counts.history).toBe(history)
+    } finally {
+      await close()
+    }
+  })
+
+  it('shows what a thread gained off screen from the copy before the Host answers the return', { retry: 0, timeout: 180_000 }, async () => {
+    // Seeded here, so the cases before this one download the threads they always did.
+    const returnSessionId = await seedSession(scaffold, RETURN_FIXTURE.log, 'local-copy-e2e-return')
+    const { page, openings, counts, socket, close } = await openCopyPage(scaffold, browser, 'return', async (opened) => {
+      // A short grace releases the left thread's follow before the Host appends, so only the copy can learn of the new events.
+      await opened.addInitScript(() => { localStorage.setItem('dsh.localCopy', JSON.stringify({ warmFollowGraceMs: 300 })) })
+    })
+    try {
+      await openSession(page, RETURN_FIXTURE.markers.user(1), RETURN_FIXTURE.markers.assistant(RETURN_FIXTURE.turns))
+      await expect.poll(() => copyState(page, returnSessionId), { timeout: 60_000 }).toMatchObject({ state: 'complete' })
+      await openSession(page, SWITCH_FIXTURE.markers.user(1), SWITCH_FIXTURE.markers.assistant(SWITCH_FIXTURE.turns))
+      await page.waitForTimeout(1_000)
+
+      // A turn without a human message changes neither the list's activity time nor its running state,
+      // so the copy's only notice of it is the Host's announcement.
+      const session = scaffold.ctx.sessions.get(returnSessionId)
+      if (session === undefined) throw new Error('the Host no longer holds the thread the page opened')
+      const turn = RETURN_FIXTURE.turns + 1
+      const lines = counts.lines
+      session.append('turn/start', { turn })
+      session.append('step/start', { turn, step: 1 })
+      session.append('assistant/message', {
+        stream: [], turn, step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'RETURN_OFF_SCREEN_ANSWER appended while another thread was shown.' }],
+          source: { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
+        }),
+        usage: { inputTokens: 1_000, outputTokens: 50 },
+      }, { surfaceOp: 'append' })
+      session.append('step/end', { turn, step: 1 })
+      const end = session.append('turn/end', { turn, reason: { kind: 'completed' } })
+      const copyHead = async (): Promise<number | undefined> =>
+        (await copyState(page, returnSessionId) as { readonly head?: number } | undefined)?.head
+      await expect.poll(copyHead, { timeout: 30_000 }).toBe(end.seq)
+      expect(counts.lines).toBeGreaterThan(lines)
+
+      const searchButton = page.getByRole('button', { name: 'Search sessions' })
+      if (await searchButton.getAttribute('aria-expanded') !== 'true') await searchButton.click()
+      await page.getByRole('textbox', { name: 'Search session names', exact: true }).fill(RETURN_FIXTURE.markers.user(1))
+      const results = page.getByRole('tree', { name: 'Search results' }).getByRole('treeitem')
+      await expect.poll(() => results.count(), { timeout: 60_000 }).toBe(1)
+      const answered = openings.length
+      socket.hold()
+      await results.click()
+      await page.getByText('RETURN_OFF_SCREEN_ANSWER', { exact: false }).last().waitFor({ timeout: 30_000 })
+      expect(openings.length).toBe(answered)
+
+      // The follow then resumes after the copy's head, so the Host has nothing to add.
+      socket.release()
+      await expect.poll(() => openings.slice(answered).find(opening => opening.type === 'resumed'), { timeout: 30_000 })
+        .toMatchObject({ records: [] })
+      expect(await page.getByText('RETURN_OFF_SCREEN_ANSWER', { exact: false }).count()).toBe(1)
     } finally {
       await close()
     }

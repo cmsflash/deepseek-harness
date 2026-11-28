@@ -160,6 +160,7 @@ describe('Remote event Host source', () => {
       ['api-session/activity', ['s-activity', 1], 's-activity'],
       ['api-session/added', [{ sessionId: 's-added' }], 's-added'],
       ['api-session/error', ['s-error', 'boom'], 's-error'],
+      ['api-session/head', ['s-head', 7], 's-head'],
       ['api-session/removed', ['s-removed'], 's-removed'],
       ['api-session/status', ['s-status', true], 's-status'],
     ]

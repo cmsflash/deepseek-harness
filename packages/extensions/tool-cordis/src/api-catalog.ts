@@ -4772,6 +4772,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'sessionId', description: 'Agent and Session identity.' }, { name: 'message', description: 'user-safe failure chain.' }],
   },
   {
+    name: 'api-session/head',
+    mode: 'emit',
+    signature: '\'api-session/head\'(sessionId: SessionId, seq: number): void',
+    summary: 'One ordinary Session\'s log grew.',
+    description: 'One ordinary Session\'s log grew. Events appended within the configured `headAnnounceMs` of a Session\'s first unannounced event share one announcement; subagent Sessions are never announced.',
+    parameters: [{ name: 'sessionId', description: 'Session whose log grew.' }, { name: 'seq', description: 'newest event seq of that log when the announcement was sent.' }],
+  },
+  {
     name: 'api-session/removed',
     mode: 'emit',
     signature: '\'api-session/removed\'(sessionId: SessionId): void',

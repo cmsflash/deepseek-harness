@@ -22,6 +22,7 @@ import {
 } from './agent.ts'
 import { SessionCommandController, hasPromptContent } from './commands.ts'
 import { SessionControlController } from './control.ts'
+import { HeadAnnouncer } from './head-announcer.ts'
 import { HistoryController } from './history/controller.ts'
 import { StateController } from './state/controller.ts'
 import { WebController } from './web/controller.ts'
@@ -122,10 +123,20 @@ export interface Config {
    * opening is a snapshot.
    */
   readonly followResumeEvents?: number
+  /**
+   * Positive integral milliseconds from an ordinary Session's first unannounced
+   * event to the `api-session/head` announcement that carries its newest seq;
+   * events appended in between share that announcement.
+   */
+  readonly headAnnounceMs?: number
 }
 
 /** Deployment policy after schema defaults have been applied. */
-type ResolvedConfig = Config & { readonly listWorkSliceMs: number; readonly followResumeEvents: number }
+type ResolvedConfig = Config & {
+  readonly listWorkSliceMs: number
+  readonly followResumeEvents: number
+  readonly headAnnounceMs: number
+}
 
 /** Host integrations replaceable by direct unit tests. */
 export interface SessionControllerInternals {
@@ -164,6 +175,7 @@ export class SessionController extends TypertRemoteService {
     listWorkSliceMs: z.natural().min(1).default(16),
     // About 3 MB at the 3.3 KB average event size, comparable to a large snapshot.
     followResumeEvents: z.natural().default(1000),
+    headAnnounceMs: z.natural().min(1).default(250),
   })
 
   private historyController!: HistoryController
@@ -181,11 +193,12 @@ export class SessionController extends TypertRemoteService {
   private readonly canOpenPath: () => boolean
   private readonly listWorkSliceMs: number
   private readonly followResumeEvents: number
+  private readonly headAnnounceMs: number
   private readonly promotions = new Set<Promise<void>>()
 
   /**
    * @param ctx - Host context containing the Session capability assembly.
-   * @param config - native-opener, list-scheduling, and follow-resume deployment policy.
+   * @param config - native-opener, list-scheduling, follow-resume, and head-announcement deployment policy.
    * @param internals - host integrations replaceable by direct unit tests.
    */
   constructor(ctx: Context, config: Config, internals: SessionControllerInternals = {}) {
@@ -193,6 +206,7 @@ export class SessionController extends TypertRemoteService {
     const resolved = SessionController.Config(config)
     this.listWorkSliceMs = resolved.listWorkSliceMs
     this.followResumeEvents = resolved.followResumeEvents
+    this.headAnnounceMs = resolved.headAnnounceMs
     this.fileApplications = internals.fileApplications ?? nativeFileApplications
     this.openFileApplication = internals.openFileApplication ?? openNativeFileApplication
     this.openPath = internals.openPath ?? openNativeAssociatedPath
@@ -259,6 +273,7 @@ export class SessionController extends TypertRemoteService {
       if (event.type !== 'user/message' || event.data.source.kind !== 'user') return
       ctx.emit('api-session/activity', session.id, event.time)
     })
+    new HeadAnnouncer(ctx, this.headAnnounceMs)
   }
 
   /**

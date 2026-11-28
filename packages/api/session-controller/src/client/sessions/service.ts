@@ -394,13 +394,17 @@ export class ClientSessions implements ISessions {
   /** @inheritdoc */
   registerHistorySource(source: SessionHistorySource, options: SessionHistorySourceOptions): () => void {
     const retire = this.historySources.register(source, options)
-    this.manager.setHistorySource(source)
+    this.manager.setHistorySource({ source, tailEvents: options.tailEvents })
     const warm = new WarmSessionPool<WarmSession>({
       graceMs: options.warmFollowGraceMs,
       suspend: (record) => { void record.session.suspendFollow() },
       revive: (record) => { record.session.reviveFollow() },
     })
     this.warm = warm
+    // Only a warm Session is caught up: a retained one is fed by its follow.
+    const stopWatching = source.watch((sessionId, head) => {
+      warm.peek(sessionId)?.session.catchUpFromCopy(head)
+    })
     const budget = new WindowMemoryBudget({
       memoryBudgetBytes: options.memoryBudgetBytes,
       readerLoadGraceMs: options.readerLoadGraceMs,
@@ -411,6 +415,7 @@ export class ClientSessions implements ISessions {
     budget.recheck()
     return () => {
       if (!retire()) return
+      stopWatching()
       this.manager.setHistorySource(undefined)
       budget.dispose()
       this.budget = undefined
@@ -487,6 +492,17 @@ export class ClientSessions implements ISessions {
    */
   handleSessionActivity(...args: Parameters<SessionManager['handleSessionActivity']>): void {
     this.manager.handleSessionActivity(...args)
+  }
+
+  /**
+   * Hand one remotely forwarded log-growth announcement to the registered
+   * local copy, which downloads what it lacks. Without a registered copy the
+   * announcement is dropped. The Session list and its subscribers are untouched.
+   * @param sessionId - Session whose log grew.
+   * @param seq - seq of the newest durable event the Host announced.
+   */
+  handleSessionHead(sessionId: SessionId, seq: number): void {
+    this.historySources.source()?.advanced(sessionId, seq)
   }
 
   /**

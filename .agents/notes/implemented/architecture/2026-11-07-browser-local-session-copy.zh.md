@@ -18,7 +18,7 @@ Session 从副本打开。`ClientSessions.registerHistorySource` 安装副本；
 
 折叠在浏览器中为副本支撑的窗口执行。分页、保留、digest 与轮次核算代码移入 `history-shared`（内联进 worker bundle，因为 Blob worker 无法解析 workspace 包），因此 worker 构建的页面与 Host 构建的相同（[折叠步骤 digest 分页](2026-09-01-collapsed-step-digest-paging.zh.md)）；保留与 digest 只需要完整轮次，因此 worker 只对页面相交的轮次计算它们，并从磁盘展开被省略的步骤。重量级部分被压缩：从副本读取的流式记录被截断到首 token 前缀并标记 `stripped`，直到 `requireFullHistory` 以完整细节重读窗口整个区间；`request/header` 记录携带 `headerKey`，因此一个 Session 每种内容只保留一个 header 对象，而不是每个事件一个。
 
-释放的内存有界而不是被丢弃。注册历史源时，普通、已打开且最后一个引用释放的 Session 照常销毁其 scope 和 binding 自有的 UI 状态，但把 Session 对象连同窗口和 follow 放进 warm 池——经过 `warmFollowGraceMs`（默认 30 秒）后其 follow 暂停——之后的 `retain` 为该 Session 绑定新的 scope，通过 journal 的 `adopt` 以最新持有记录重新打开 follow（所有权规则见[Client 会话引用](2026-09-15-client-session-references.zh.md)；本决策只改变最终释放的后果）。一个设备级预算（`memoryBudgetBytes`，桌面默认 100 MiB，手机 25 MiB）约束在用 Session 持有的正文文本；窗口变化后的空闲回合每次淘汰一个 Session 最旧的一页，先 warm Session，再按该页上次查看时间排序，绝不触碰与已上报视口相交或在其之后的页，也不在 `readerLoadGraceMs`（默认 30 秒）内触碰读者自己加载更早历史所加入的页，Chat 的滚动上报至多每秒一次标记视口位置。受此保护的页及其与视口之间的页在保护结束之前可以使总量超出预算。
+释放的内存有界而不是被丢弃。注册历史源时，普通、已打开且最后一个引用释放的 Session 照常销毁其 scope 和 binding 自有的 UI 状态，但把 Session 对象连同窗口和 follow 放进 warm 池——经过 `warmFollowGraceMs`（默认 30 秒）后其 follow 暂停——之后的 `retain` 为该 Session 绑定新的 scope，并立即通过 journal 的 `adopt` 以最新持有记录重新打开 follow。warm Session 暂停期间，历史源的 `watch` 会报告其完整副本的每次推进，Session 追加副本在其窗口之后持有的事件（历史源的 `tail`，每次读取至多 `tailEvents` 个，默认 1000），窗口随之处于未确认状态，直到下一次 Host 开场；因此返回时绘制的窗口已包含副本存下的内容，副本没有的部分随 Host 的开场到达（所有权规则见[Client 会话引用](2026-09-15-client-session-references.zh.md)；本决策只改变最终释放的后果）。一个设备级预算（`memoryBudgetBytes`，桌面默认 100 MiB，手机 25 MiB）约束在用 Session 持有的正文文本；窗口变化后的空闲回合每次淘汰一个 Session 最旧的一页，先 warm Session，再按该页上次查看时间排序，绝不触碰与已上报视口相交或在其之后的页，也不在 `readerLoadGraceMs`（默认 30 秒）内触碰读者自己加载更早历史所加入的页，Chat 的滚动上报至多每秒一次标记视口位置。受此保护的页及其与视口之间的页在保护结束之前可以使总量超出预算。
 
 设备策略与离线行为都建立在副本之上。桌面下载列表中每个普通线程（`scope: 'all'`）；手机在 1 GiB 磁盘预算下只保留在那里打开过的线程，优先删除最久未打开的副本（绝不删除最近 10 分钟内打开过的），页面隐藏时暂停。离线回放不再记录或回放 `session/follow`：已持有的会话记录来自本地副本；回放期间，携带恢复点的 follow 保持打开但不推送条目直到主机恢复，不带恢复点的以载体故障失败。`ctx.remote.$offline` 驱动"离线"连接标识与 Chat 提示；尚未保存完整日志的副本只在主机不可达时打开，其打开页标记为 `partial`，此时提示会追加已保存副本不完整，直到主机的打开确认该窗口（Session 快照的 `incompleteCopy`）。重连开销落在控制流上：每个连接 generation 只打开一次 `session/control`，发送 `asOfSeq` 与链条链接值的 `known` 检查点，baseline 把未变化的 Session 省入 `retained`（投影所有权见[会话观察](2026-08-25-session-observations-and-projection-owned-client-state.zh.md)）。
 
@@ -42,6 +42,10 @@ Session 从副本打开。`ClientSessions.registerHistorySource` 安装副本；
 
 **Host 全局事件流。** 单独的全局事件流会把每个线程的字节在一个连接上多次搬运；按线程的 follow 加恢复点保住了既有协议及其缺口检查。
 
+**在控制流上宣告。** 离线回放会记录一次开场内的每个 `session/control` 帧，并随其增长重写该记录，每个追加事件一帧会把它填满；远程事件不被记录，`api-session/head` 正是远程事件。
+
+**为每个后台线程保持一个 follow。** 它的行会与屏幕上的线程共用页面的套接字到达，需要为没有 Session 持有的线程另设属主，并且首次复制和修复仍然要靠 worker 的下载；宣告不会增加第二种填充副本的途径。
+
 ## 后果
 
-历史日志的一次冷读取现在要多付一次编码加哈希的扫描（Node 约 1.9 GB/s 哈希），Host 提供存储行时每请求重新编码一次。副本以明文保存在浏览器存储中，与离线回放相同；Safari 的 ITP 会在连续 7 天未访问站点后删除它，主屏幕 Web App 保留一份单独且豁免的副本。subagent 子线程不复制，Desktop 应用禁用该插件，本版本的存储分片不压缩。会话列表报告了完整副本最近一次下载所未依据的更晚提示、运行状态变化或超过其 head 的投影水位时，该副本重新进入下载队列，并只获取新的行；关闭的线程在页面列表报告的每次提示与轮次结束后都是最新的，而关闭线程的轮次进行中，副本停在该轮开始处。后续工作：`workspace/follow` 恢复（每次重连 87 KB）、`session/list`、`settings/describe` 及其余 `connection/reset` 监听器的条件化重取（约 69 KB，各自需要自己的修订）、基于摘要的 request-header 分类以便 header 留在磁盘，以及 Host 卸载。测试用 `node:crypto` 与字面量 tag 钉住链条，校验路由的检查点与字节预算行为、worker 页面与 Host 自身共享函数的一致性、warm 池复活与预算淘汰规则，以及经 lines 路由的端到端重开。
+历史日志的一次冷读取现在要多付一次编码加哈希的扫描（Node 约 1.9 GB/s 哈希），Host 提供存储行时每请求重新编码一次。副本以明文保存在浏览器存储中，与离线回放相同；Safari 的 ITP 会在连续 7 天未访问站点后删除它，主屏幕 Web App 保留一份单独且豁免的副本。subagent 子线程不复制，Desktop 应用禁用该插件，本版本的存储分片不压缩。Host 宣告了超过完整副本 head 的 seq（`api-session/head`，每个普通 Session 每 `headAnnounceMs` 至多宣告一次，默认 250 毫秒），或会话列表报告了该副本最近一次下载所未依据的更晚提示、运行状态变化或超过其 head 的投影水位时，该副本重新进入下载队列，并经同一队列只获取新的行，因此关闭线程的副本会跟随进行中的轮次。后续工作：`workspace/follow` 恢复（每次重连 87 KB）、`session/list`、`settings/describe` 及其余 `connection/reset` 监听器的条件化重取（约 69 KB，各自需要自己的修订）、基于摘要的 request-header 分类以便 header 留在磁盘，以及 Host 卸载。测试用 `node:crypto` 与字面量 tag 钉住链条，校验路由的检查点与字节预算行为、worker 页面与 Host 自身共享函数的一致性、warm 池复活与预算淘汰规则，以及经 lines 路由的端到端重开。

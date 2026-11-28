@@ -5,6 +5,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { SessionHistorySource } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionChainLink } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { apply } from '../src/client/index.ts'
 
@@ -69,6 +70,9 @@ interface WorkerScopeDouble {
 
 let currentWorker: WorkerScopeDouble | undefined
 
+/** The tail request of a window whose newest held event is seq 5. */
+const heldAt5 = { afterSeq: 5, afterLink: 'a'.repeat(64) as SessionChainLink, full: false, maxEvents: 1_000 }
+
 const originalIndexedDb = globalThis.indexedDB
 const originalWorker = globalThis.Worker
 
@@ -122,7 +126,7 @@ describe('local copy page half', () => {
     })
     const [first] = sessions.registered
     expect(first).toMatchObject({
-      options: { memoryBudgetBytes: 104_857_600, warmFollowGraceMs: 30_000, readerLoadGraceMs: 30_000 },
+      options: { memoryBudgetBytes: 104_857_600, warmFollowGraceMs: 30_000, readerLoadGraceMs: 30_000, tailEvents: 1_000 },
     })
     const init = currentWorker?.posted.find((message): message is { method: string; params: InitParams } =>
       typeof message === 'object' && message !== null && 'method' in message && 'params' in message)
@@ -134,8 +138,8 @@ describe('local copy page half', () => {
     expect(sessions.registered).toHaveLength(0)
   })
 
-  it('passes the localStorage timing overrides with the history source', async () => {
-    window.localStorage.setItem('dsh.localCopy', '{"warmFollowGraceMs":5000,"readerLoadGraceMs":0}')
+  it('passes the localStorage timing and tail overrides with the history source', async () => {
+    window.localStorage.setItem('dsh.localCopy', '{"warmFollowGraceMs":5000,"readerLoadGraceMs":0,"tailEvents":50}')
     try {
       const ctx = new Context()
       ctx.provide('remote', { $offline: { getSnapshot: () => false, subscribe: () => () => {} } })
@@ -143,7 +147,7 @@ describe('local copy page half', () => {
       ctx.provide('sessions', sessions as never)
       const fiber = ctx.plugin({ apply: (pluginCtx: Context) => { apply(pluginCtx) } })
       await fiber
-      expect(sessions.registered[0]).toMatchObject({ options: { warmFollowGraceMs: 5_000, readerLoadGraceMs: 0 } })
+      expect(sessions.registered[0]).toMatchObject({ options: { warmFollowGraceMs: 5_000, readerLoadGraceMs: 0, tailEvents: 50 } })
       await fiber.dispose()
     } finally {
       window.localStorage.clear()
@@ -165,13 +169,17 @@ describe('local copy page half', () => {
     void source.page(sessionId, { ...window, throughSeq: 5 }).catch(() => {})
     void source.interval(sessionId, { fromSeq: 0, throughSeq: 5, full: false }).catch(() => {})
     void source.elided(sessionId, { turn: 1, throughSeq: 5, full: false }).catch(() => {})
+    void source.tail(sessionId, heldAt5).catch(() => {})
     source.append(sessionId, [])
     source.opened(sessionId)
     source.diverged(sessionId)
+    source.advanced(sessionId, 6)
     await vi.waitFor(() => {
       const methods = (currentWorker?.posted ?? []).map(message => (message as { method: string }).method)
-      expect(methods).toEqual(expect.arrayContaining(['opening', 'page', 'interval', 'elided', 'append', 'opened', 'diverged']))
+      expect(methods).toEqual(expect.arrayContaining(['opening', 'page', 'interval', 'elided', 'tail', 'append', 'opened', 'diverged', 'advanced']))
     })
+    expect(currentWorker?.posted).toContainEqual(expect.objectContaining({ method: 'tail', params: { sessionId, request: heldAt5 } }))
+    expect(currentWorker?.posted).toContainEqual(expect.objectContaining({ method: 'advanced', params: { sessionId, seq: 6 } }))
     await fiber.dispose()
   })
 
@@ -193,10 +201,14 @@ describe('local copy page half', () => {
       await expect(source.page(sessionId, { ...window, throughSeq: 5 })).resolves.toBeUndefined()
       await expect(source.interval(sessionId, { fromSeq: 0, throughSeq: 5, full: false })).resolves.toBeUndefined()
       await expect(source.elided(sessionId, { turn: 1, throughSeq: 5, full: false })).resolves.toBeUndefined()
+      await expect(source.tail(sessionId, heldAt5)).resolves.toBeUndefined()
       source.append(sessionId, [])
       source.opened(sessionId)
       source.diverged(sessionId)
+      source.advanced(sessionId, 6)
+      const stopWatching = source.watch(() => { throw new Error('no copy can tell a watcher anything') })
       await Promise.resolve()
+      expect(() => { stopWatching() }).not.toThrow()
       expect(currentWorker?.posted).toEqual([])
       await fiber.dispose()
     } finally {
@@ -480,6 +492,54 @@ describe('local copy page half', () => {
         window.localStorage.clear()
       }
     }
+  })
+
+  it('tells watchers registered before and after the probe settles, and none that stopped before it did', async () => {
+    const remoteService: Record<string, unknown> = { $offline: { getSnapshot: () => false, subscribe: () => () => {} } }
+    const instances: Array<{ onmessage: ((event: { readonly data: unknown }) => void) | null }> = []
+    class WorkerCapture {
+      onmessage: ((event: { readonly data: unknown }) => void) | null = null
+      constructor() { instances.push(this) }
+      postMessage(): void {}
+      terminate(): void {}
+    }
+    Object.defineProperty(window, 'Worker', { value: WorkerCapture, configurable: true })
+    Object.defineProperty(navigator, 'storage', { value: { persist: () => true }, configurable: true })
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    const ctx = new Context()
+    const sessions = sessionsDouble()
+    ctx.provide('sessions', sessions as never)
+    ctx.provide('remote', remoteService)
+    const fiber = ctx.plugin({ apply: (pluginCtx: Context) => { apply(pluginCtx) } })
+    await fiber
+    const source = sessions.registered[0]!.source as SessionHistorySource
+    const early: [string, number][] = []
+    const never: number[] = []
+    const late: number[] = []
+    expect(instances).toHaveLength(0)
+    const stopEarly = source.watch((sessionId, head) => { early.push([sessionId, head]) })
+    const stopNever = source.watch((_sessionId, head) => { never.push(head) })
+    stopNever()
+    await vi.waitFor(() => {
+      expect(instances).toHaveLength(1)
+    })
+    const stopLate = source.watch((_sessionId, head) => { late.push(head) })
+    const complete = (head: number) => ({ data: { type: 'thread', sessionId: 'session-1', state: 'complete', head, cursorSeen: head } })
+    await vi.waitFor(() => {
+      instances[0]?.onmessage?.(complete(3))
+      expect(late).not.toEqual([])
+    })
+    expect(early.at(-1)).toEqual(['session-1', 3])
+    expect(never).toEqual([])
+    const told = { early: early.length, late: late.length }
+    stopEarly()
+    stopLate()
+    stopNever()
+    instances[0]?.onmessage?.(complete(4))
+    expect({ early: early.length, late: late.length }).toEqual(told)
+    expect(never).toEqual([])
+    await fiber.dispose()
+    info.mockRestore()
   })
 
   it('forwards worker frames and keeps storage after the first complete thread', async () => {

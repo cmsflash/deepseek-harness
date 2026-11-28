@@ -4,6 +4,8 @@ import type {
   SessionHistorySource,
   SessionListState,
 } from '@deepseek-ai/dsh-api-session-controller/client'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { DeviceClass, LocalCopySettings } from './settings.ts'
 import type {
   LocalCopyListedThread,
@@ -90,6 +92,7 @@ export class LocalCopyRuntime {
   private persistLogged = false
   private disposed = false
   private started = false
+  private readonly headListeners = new Set<(sessionId: SessionId, head: number) => void>()
 
   /** The copy Sessions read before asking the Host (§3 C6). */
   readonly source: SessionHistorySource = {
@@ -97,9 +100,15 @@ export class LocalCopyRuntime {
     page: (sessionId, request) => this.request('page', { sessionId, request }),
     interval: (sessionId, request) => this.request('interval', { sessionId, request }),
     elided: (sessionId, request) => this.request('elided', { sessionId, request }),
+    tail: (sessionId, request) => this.request('tail', { sessionId, request }),
     append: (sessionId, lines) => { this.post('append', { sessionId, lines }) },
     opened: (sessionId) => { this.post('opened', { sessionId }) },
     diverged: (sessionId) => { this.post('diverged', { sessionId }) },
+    advanced: (sessionId, seq) => { this.post('advanced', { sessionId, seq }) },
+    watch: (listener) => {
+      this.headListeners.add(listener)
+      return () => { this.headListeners.delete(listener) }
+    },
   }
 
   /**
@@ -145,6 +154,7 @@ export class LocalCopyRuntime {
       pending.reject(new Error('local copy: the worker was terminated'))
     }
     this.pending.clear()
+    this.headListeners.clear()
   }
 
   /** Send the currently listed ordinary, unarchived threads with their Host activity: the download scope and the refresh trigger. */
@@ -192,6 +202,7 @@ export class LocalCopyRuntime {
       && (received['state'] === 'downloading' || received['state'] === 'complete' || received['state'] === 'unverifiable' || received['state'] === 'paused')
       && typeof received['head'] === 'number' && typeof received['cursorSeen'] === 'number') {
       this.threadComplete(received['state'])
+      if (received['state'] === 'complete') this.headStored(brandString<SessionId>(received['sessionId']), received['head'])
       return
     }
     if (typeof received['id'] !== 'number' || typeof received['ok'] !== 'boolean') return
@@ -203,6 +214,17 @@ export class LocalCopyRuntime {
       return
     }
     pending.resolve(received['value'])
+  }
+
+  /** Tell every watcher the head this tab's worker stored a complete copy through; a watcher that throws does not stop the others. */
+  private headStored(sessionId: SessionId, head: number): void {
+    for (const listener of this.headListeners) {
+      try {
+        listener(sessionId, head)
+      } catch (error: unknown) {
+        console.error('[local-copy] a head listener failed:', error)
+      }
+    }
   }
 
   /** The first complete thread asks the browser to keep the copy across pressure. */

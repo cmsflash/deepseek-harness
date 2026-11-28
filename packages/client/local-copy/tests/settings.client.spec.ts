@@ -31,8 +31,8 @@ describe('local copy settings', () => {
   })
 
   it('derives defaults per device class', () => {
-    expect(resolveLocalCopySettings('desktop', {})).toMatchObject({ scope: 'all', diskBudgetBytes: 0, minPauseMs: 100 })
-    expect(resolveLocalCopySettings('phone', {})).toMatchObject({ scope: 'opened', diskBudgetBytes: 1_073_741_824, minPauseMs: 300 })
+    expect(resolveLocalCopySettings('desktop', {})).toMatchObject({ scope: 'all', diskBudgetBytes: 0, minPauseMs: 100, tailEvents: 1_000 })
+    expect(resolveLocalCopySettings('phone', {})).toMatchObject({ scope: 'opened', diskBudgetBytes: 1_073_741_824, minPauseMs: 300, tailEvents: 1_000 })
   })
 
   it('validates each override field and ignores the unknown', () => {
@@ -43,6 +43,10 @@ describe('local copy settings', () => {
     expect(localCopyConfigOverride({ readerLoadGraceMs: 0 })).toEqual({ readerLoadGraceMs: 0 })
     expect(localCopyConfigOverride({ readerLoadGraceMs: -1 })).toBeUndefined()
     expect(resolveLocalCopySettings('phone', {})).toMatchObject({ readerLoadGraceMs: 30_000 })
+    expect(localCopyConfigOverride({ tailEvents: 1 })).toEqual({ tailEvents: 1 })
+    expect(localCopyConfigOverride({ tailEvents: 0 })).toBeUndefined()
+    expect(localCopyConfigOverride({ tailEvents: 1.5 })).toBeUndefined()
+    expect(resolveLocalCopySettings('desktop', { tailEvents: 50 })).toMatchObject({ tailEvents: 50 })
     const ignored = localCopyConfigOverride({ extra: 1 })
     expect(ignored).toEqual({ extra: 1 })
     const scoped = resolveLocalCopySettings('desktop', { scope: 'opened', memoryBudgetBytes: 5, chunkBytes: 7, warmFollowGraceMs: 1 })
