@@ -1812,6 +1812,36 @@ describe('forgePanel removed worktrees', () => {
     expect(opened.ctx.workingDirectory.get(opened.session)).toBe(repo)
   })
 
+  it('keeps restoration completion when an inspection started before it finishes afterwards', async () => {
+    const { repo } = await project()
+    const opened = await open(repo, {}, { worktrees: true })
+    const follower = reader(opened)
+    await follower.until(ready)
+    const created = await startInWorktree(opened)
+    await follower.until(state => state.directory === created.path && state.checkout.state === 'ready')
+    await rm(created.path, { recursive: true, force: true })
+    await opened.ctx.forgePanel.refresh(opened.session.id, signal)
+    await follower.until(state => state.worktree.missing !== null)
+    const resetting = hold(opened.sandbox, 'reset')
+    const restoring = opened.ctx.forgePanel.restoreWorktree(opened.session, signal)
+    await resetting.reached
+    expect(worktreeState(opened)?.restoring).toBe(true)
+    const staleProbe = hold(opened.sandbox, 'show-ref')
+    const staleInspection = opened.ctx.forgePanel.refresh(opened.session.id, signal)
+    await staleProbe.reached
+    const cleared = follower.next(state => state.worktree.missing === null && state.worktree.restoration === null)
+
+    resetting.release()
+    await restoring
+    await cleared
+    staleProbe.release()
+    await staleInspection
+
+    const latest = await reader(opened).until(() => true)
+    expect(latest.worktree.missing).toBeNull()
+    expect(await git(created.path, 'symbolic-ref', '--short', 'HEAD')).toBe(created.branch)
+  }, 20_000)
+
   it('leaves a worktree whose directory exists unchanged', async () => {
     const { repo } = await project()
     const opened = await open(repo, {}, { worktrees: true })

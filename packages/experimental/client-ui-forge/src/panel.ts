@@ -88,6 +88,7 @@ export class SessionPanel {
   private readonly snapshots = new Map<string, ChangeRequestSnapshot>()
   private blocker: ForgeWorktreeBlocker | null = null
   private missing: ForgeMissingWorktree | null = null
+  private restorationRevision = 0
   private inspection: Promise<void> | null = null
   private rerun: Promise<void> | null = null
   /** Remote URL and branch of the upstream that the last branch lookup covered, until the next lookup is due. */
@@ -201,8 +202,9 @@ export class SessionPanel {
     if (!sameWorktree(worktree, this.current.worktree)) this.publish({ ...this.current, worktree })
   }
 
-  /** Forget the missing worktree once it was checked out again; the next publication carries it, and a reinspection confirms it. */
+  /** Forget the missing worktree once checked out again, superseding inspections that began before its return. */
   restored(): void {
+    this.restorationRevision++
     this.missing = null
   }
 
@@ -336,6 +338,7 @@ export class SessionPanel {
 
   private async inspectOnce(): Promise<void> {
     const directory = this.current.directory
+    const restorationRevision = this.restorationRevision
     let checkout: ForgeCheckoutState
     let repository: ForgeRepository | null = null
     let blocker: ForgeWorktreeBlocker | null = null
@@ -364,6 +367,11 @@ export class SessionPanel {
       // Without an answer from the filesystem or Git the panel offers no restoration.
     }
     if (this.lifetime.signal.aborted || this.current.directory !== directory) return
+    // Discard probes made stale by a restore while they ran, then read the restored checkout afresh.
+    if (restorationRevision !== this.restorationRevision) {
+      this.reinspect()
+      return
+    }
     this.blocker = blocker
     this.missing = missing
     const sameHost = repository !== null && this.current.repository !== null && hostOf(repository) === hostOf(this.current.repository)
