@@ -42,6 +42,11 @@ describe('SidebarRight.module.css', () => {
     expect(panel).toMatch(/--sidebar-right-flash-to:\s*var\(--dsw-elevation-prominent\),/)
   })
 
+  it('removes the panel slide while iOS presents the history destination', () => {
+    const popped = String.raw`:global\(html\[data-dsh-phone-pop\]\) \.panel ${host}`
+    expect(css).toMatch(new RegExp(String.raw`${popped}[^{}]*\{\s*transition: none;`))
+  })
+
   it('ends a reported fullscreen panel above the docked main composer', () => {
     const fullscreen = String.raw`:global\(\[data-rightbar-fullscreen\]\) \.panel\[data-sidebar-right-panel='fullscreen'\]`
     expect(css).toMatch(new RegExp(String.raw`${fullscreen}\s*\{\s*bottom: var\(--dsh-main-composer-height, 0px\);`))

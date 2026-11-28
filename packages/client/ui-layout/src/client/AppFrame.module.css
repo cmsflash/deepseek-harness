@@ -288,31 +288,10 @@
   width: 0;
 }
 
-/* The standalone-iOS back swipe moves the top view with the finger. */
-.frame[data-phone-view][data-swipe] .threadPage,
-.frame[data-phone-view][data-swipe] .sidebarCol,
-.frame[data-phone-view][data-swipe] .rightbarCol {
+/* iOS has already shown the destination when its history popstate arrives. */
+:global(html[data-dsh-phone-pop]) .frame[data-phone-view] .sidebarCol,
+:global(html[data-dsh-phone-pop]) .frame[data-phone-view] .threadPage {
   transition: none;
-}
-
-.frame[data-phone-view][data-swipe='thread'] .threadPage {
-  box-shadow: var(--dsw-shadow-lv3);
-  transform: translateX(var(--dsh-phone-swipe, 0px));
-}
-
-.frame[data-phone-view][data-swipe='thread'] .sidebarCol {
-  transform: translateX(calc(-30% + var(--dsh-phone-swipe, 0px) * 0.3));
-}
-
-.frame[data-phone-view][data-swipe='panel'] .rightbarCol {
-  z-index: 40;
-  transform: translateX(var(--dsh-phone-swipe, 0px));
-}
-
-.frame[data-phone-view][data-swipe][data-swipe-release] .threadPage,
-.frame[data-phone-view][data-swipe][data-swipe-release] .sidebarCol,
-.frame[data-phone-view][data-swipe][data-swipe-release] .rightbarCol {
-  transition: transform var(--ds-transition-duration-slow) var(--ds-ease-in-out);
 }
 
 /* The frame owns back navigation even while the hero has no header. */
@@ -344,10 +323,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .frame[data-phone-view] .sidebarCol,
-  .frame[data-phone-view] .threadPage,
-  .frame[data-phone-view][data-swipe][data-swipe-release] .threadPage,
-  .frame[data-phone-view][data-swipe][data-swipe-release] .sidebarCol,
-  .frame[data-phone-view][data-swipe][data-swipe-release] .rightbarCol {
+  .frame[data-phone-view] .threadPage {
     transition: none;
   }
 }
