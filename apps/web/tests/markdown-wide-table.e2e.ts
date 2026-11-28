@@ -298,8 +298,11 @@ async function awaitTableLayout(target: Page): Promise<void> {
     if (element === null) return false
     const tracks = getComputedStyle(element).gridTemplateColumns.split(' ').map(Number.parseFloat)
     const body = element.querySelector<HTMLElement>('div[data-phase] [data-conversation-content]')
-    // Desktop retains the rail; the mobile drawer leaves the whole width to the transcript.
-    return tracks[0] === (element.hasAttribute('data-sidebar-drawer') ? 0 : 56) && tracks.at(-1) === 0
+    // Desktop retains the rail; drawers and the phone stack leave one transcript track.
+    const wholeTranscript = element.hasAttribute('data-phone-view')
+      ? tracks.length === 1
+      : tracks[0] === (element.hasAttribute('data-sidebar-drawer') ? 0 : 56) && tracks.at(-1) === 0
+    return wholeTranscript
       && element.getAnimations().every(animation =>
         animation.playState === 'finished' || animation.playState === 'idle')
       && body !== null
@@ -527,7 +530,6 @@ describe('web e2e: markdown tables fill the column, wide ones break out and scro
     onTestFailed(() => saveFailureShot(touchPage, `markdown-wide-table-touch-${engine}`))
     await touchPage.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
     const group = touchPage.getByRole('treeitem').first()
-    await touchPage.getByRole('button', { name: 'Open sidebar', exact: true }).first().click()
     await group.click()
     await touchPage.getByRole('treeitem').filter({ hasText: 'Markdown wide tables' }).click()
     await touchPage.getByText(TAIL_MARKER, { exact: true }).waitFor()

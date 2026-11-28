@@ -76,10 +76,10 @@ function transition(property = 'transform') {
   }
 }
 
-async function mountSeat(viewportWidth = 1440, canShow = true, entryCount = 0, opener = false, keepMounted = false) {
+async function mountSeat(viewportWidth = 1440, canShow = true, entryCount = 0, opener = false, keepMounted = false, phoneView = false) {
   const runtime = await SlotTestRuntime.create()
   runtimes.push(runtime)
-  const frame = { openRightbar: vi.fn(), closeRightbar: vi.fn(), panelInfo: runtime.panelInfo }
+  const frame = { openRightbar: vi.fn(), closeRightbar: vi.fn(), registerRightbarDismiss: () => () => {}, panelInfo: runtime.panelInfo }
   const pin = vi.fn<(address: string, signal: AbortSignal) => void>()
   runtime.ctx.provide('layout', frame as never)
   runtime.ctx.provide('resources', { pin } as never)
@@ -154,7 +154,7 @@ async function mountSeat(viewportWidth = 1440, canShow = true, entryCount = 0, o
     runtime.slots.register({ name: 'sidebar.right.pane.tab', key: 'test/text' }, Body)
     runtime.slots.register({ name: 'sidebar.right.pane.tab.title', key: 'test/text' }, Title)
   })
-  const view = runtime.renderSlot('rightbar', { width: 420, viewportWidth, canShow })
+  const view = runtime.renderSlot('rightbar', { width: 420, viewportWidth, canShow, phoneView })
   const registerPage = (kind: string, multiple = false): void => {
     runtime.ctx.sidebarRightTabs.register({ id: `test/${kind}`, kind, multiple, title: () => kind })
     runtime.slots.register({ name: 'sidebar.right.pane.tab', key: `test/${kind}` }, Body)
@@ -680,7 +680,7 @@ describe('RightbarSeat presentation', () => {
     act(() => { h.actions.splitPane(SESSION) })
     expect(h.view.container.querySelectorAll('[data-dockkit-pane]')).toHaveLength(2)
     for (const width of [518, 620]) {
-      h.view.update({ width, viewportWidth: 1440, canShow: true })
+      h.view.update({ width, viewportWidth: 1440, canShow: true, phoneView: false })
       expect(panel.style.getPropertyValue('--dsh-sidebar-right-panel-width')).toBe(`${width}px`)
       expect(panel.style.getPropertyValue('--dsh-sidebar-width')).toBe('')
     }
@@ -718,10 +718,18 @@ describe('RightbarSeat presentation', () => {
     expect(h.frame.openRightbar).toHaveBeenLastCalledWith(false, true)
     const stored = h.instance.getSnapshot()
     const body = element(h.view.container, '[data-tab-body]')
-    h.view.update({ width: 420, viewportWidth: 600, canShow: true })
+    h.view.update({ width: 420, viewportWidth: 600, canShow: true, phoneView: false })
     expect(h.instance.getSnapshot()).toBe(stored)
     expect(element(h.view.container, '[data-tab-body]')).toBe(body)
     expect(h.frame.openRightbar).toHaveBeenLastCalledWith(true, false)
+  })
+
+  it('presents the panel fullscreen throughout the phone view stack without recording manual mode', async () => {
+    const h = await mountSeat(640, true, 0, false, false, true)
+    h.open()
+    expect(h.layout().mode).toBe('push')
+    expect(element(h.view.container, '[data-sidebar-right-panel]').getAttribute('data-sidebar-right-panel')).toBe('fullscreen')
+    expect(h.frame.openRightbar).toHaveBeenLastCalledWith(false, true)
   })
 
   it('closes on automatic fullscreen exit and stays closed after widening', async () => {
@@ -732,7 +740,7 @@ describe('RightbarSeat presentation', () => {
     expect(h.layout().expanded).toBe(false)
     expect(h.layout().mode).toBe('push')
     const stored = h.instance.getSnapshot()
-    h.view.update({ width: 420, viewportWidth: 1440, canShow: true })
+    h.view.update({ width: 420, viewportWidth: 1440, canShow: true, phoneView: false })
     expect(h.instance.getSnapshot()).toBe(stored)
     expect(h.layout().tabs[tab.id]).toBeDefined()
     expect(signal.aborted).toBe(false)
@@ -743,12 +751,12 @@ describe('RightbarSeat presentation', () => {
     const h = await mountSeat()
     h.open()
     // Narrowed below the automatic fullscreen width, the command closes the panel.
-    h.view.update({ width: 420, viewportWidth: 700, canShow: false })
+    h.view.update({ width: 420, viewportWidth: 700, canShow: false, phoneView: false })
     fireEvent.click(element(h.view.container, '[data-sidebar-right-mode]'))
     expect(h.layout().expanded).toBe(false)
     expect(h.layout().mode).toBe('push')
     // Widened again, the command switches the recorded mode.
-    h.view.update({ width: 420, viewportWidth: 1440, canShow: true })
+    h.view.update({ width: 420, viewportWidth: 1440, canShow: true, phoneView: false })
     act(() => { h.controller.toggleExpanded() })
     fireEvent.click(element(h.view.container, '[data-sidebar-right-mode]'))
     expect(h.layout().expanded).toBe(true)
@@ -760,9 +768,9 @@ describe('RightbarSeat presentation', () => {
     h.open()
     fireEvent.click(element(h.view.container, '[data-sidebar-right-mode]'))
     const stored = h.instance.getSnapshot()
-    h.view.update({ width: 420, viewportWidth: 500, canShow: false })
+    h.view.update({ width: 420, viewportWidth: 500, canShow: false, phoneView: false })
     expect(h.frame.openRightbar).toHaveBeenLastCalledWith(false, true)
-    h.view.update({ width: 420, viewportWidth: 1440, canShow: true })
+    h.view.update({ width: 420, viewportWidth: 1440, canShow: true, phoneView: false })
     expect(h.frame.openRightbar).toHaveBeenLastCalledWith(true, true)
     expect(h.instance.getSnapshot()).toBe(stored)
   })
@@ -771,12 +779,12 @@ describe('RightbarSeat presentation', () => {
     const h = await mountSeat()
     const tab = h.open()
     const signal = h.bodies.get(tab.id)!.tab.signal
-    h.view.update({ width: 420, viewportWidth: 900, canShow: false })
+    h.view.update({ width: 420, viewportWidth: 900, canShow: false, phoneView: false })
     expect(h.layout().expanded).toBe(false)
     expect(h.layout().tabs[tab.id]).toBeDefined()
     expect(signal.aborted).toBe(false)
     const stored = h.instance.getSnapshot()
-    h.view.update({ width: 420, viewportWidth: 1440, canShow: true })
+    h.view.update({ width: 420, viewportWidth: 1440, canShow: true, phoneView: false })
     expect(h.instance.getSnapshot()).toBe(stored)
     expect(h.layout().expanded).toBe(false)
   })
@@ -867,7 +875,7 @@ describe('RightbarSeat fullscreen entry', () => {
     const slide = transition()
     vi.spyOn(element(h.view.container, '[data-sidebar-right-panel]'), 'getAnimations').mockReturnValue([slide.animation])
     h.open()
-    h.view.update({ width: 420, viewportWidth: 500, canShow: false })
+    h.view.update({ width: 420, viewportWidth: 500, canShow: false, phoneView: false })
     expect(h.frame.openRightbar).not.toHaveBeenCalled()
     await act(async () => { slide.finish(); await slide.animation.finished })
     expect(h.frame.openRightbar).toHaveBeenCalledExactlyOnceWith(false, true)
@@ -1208,7 +1216,7 @@ describe('the reveal glow', () => {
     act(() => { h.runtime.panelInfo.set({ activePanelId: null }) })
     expect(marked()).toEqual([])
     // A second panel for the Session mounts after the request and leaves it unplayed.
-    const again = h.runtime.renderSlot('rightbar', { width: 420, viewportWidth: 1440, canShow: true })
+    const again = h.runtime.renderSlot('rightbar', { width: 420, viewportWidth: 1440, canShow: true, phoneView: false })
     expect(again.container.querySelector('[data-dockkit-pane]')).not.toBeNull()
     expect(marked()).toEqual([])
     // A new request still plays.

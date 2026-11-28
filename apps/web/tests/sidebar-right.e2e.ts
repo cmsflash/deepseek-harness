@@ -695,6 +695,8 @@ describe('web e2e: shipped right Sidebar', () => {
       const mobileTripwire = watchConsole(mobilePage)
       try {
         await mobilePage.goto(page.url(), { waitUntil: 'load' })
+        // A phone page opens on the thread list; the opened conversation survives the reset's reload.
+        await mobilePage.getByRole('treeitem', { selected: true }).tap()
         const column = await resetSidebar(mobilePage)
         const panel = column.locator('[data-sidebar-right-panel]')
         const title = mobilePage.locator('[class*="titleCluster"]').first()

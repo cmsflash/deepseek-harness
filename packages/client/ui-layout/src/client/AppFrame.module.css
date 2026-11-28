@@ -239,6 +239,119 @@
   -webkit-app-region: no-drag;
 }
 
+/* Outside the phone stack the thread page generates no box. */
+.threadPage {
+  display: contents;
+}
+
+/* At phone widths the list and thread page share the frame's single track. */
+.frame[data-phone-view] .sidebarCol {
+  position: absolute;
+  grid-area: 1 / 1 / 2 / -1;
+  inset-block: 0;
+  inset-inline-start: 0;
+  z-index: 1;
+  transform: translateX(-30%);
+  border-right: none;
+  transition: transform var(--ds-transition-duration-slow) var(--ds-ease-in-out);
+}
+
+.frame[data-phone-view] .sidebarCol[data-open] {
+  transform: none;
+}
+
+.frame[data-phone-view] .threadPage {
+  position: relative;
+  grid-area: 1 / 1 / 2 / -1;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  background: var(--dsw-alias-bg-base);
+  transition: transform var(--ds-transition-duration-slow) var(--ds-ease-in-out);
+}
+
+.frame[data-phone-view]:not([data-sidebar-collapsed]) .threadPage {
+  transform: translateX(100%);
+}
+
+.frame[data-phone-view] .centerCol {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.frame[data-phone-view] .rightbarCol {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: 0;
+}
+
+/* The standalone-iOS back swipe moves the top view with the finger. */
+.frame[data-phone-view][data-swipe] .threadPage,
+.frame[data-phone-view][data-swipe] .sidebarCol,
+.frame[data-phone-view][data-swipe] .rightbarCol {
+  transition: none;
+}
+
+.frame[data-phone-view][data-swipe='thread'] .threadPage {
+  box-shadow: var(--dsw-shadow-lv3);
+  transform: translateX(var(--dsh-phone-swipe, 0px));
+}
+
+.frame[data-phone-view][data-swipe='thread'] .sidebarCol {
+  transform: translateX(calc(-30% + var(--dsh-phone-swipe, 0px) * 0.3));
+}
+
+.frame[data-phone-view][data-swipe='panel'] .rightbarCol {
+  z-index: 40;
+  transform: translateX(var(--dsh-phone-swipe, 0px));
+}
+
+.frame[data-phone-view][data-swipe][data-swipe-release] .threadPage,
+.frame[data-phone-view][data-swipe][data-swipe-release] .sidebarCol,
+.frame[data-phone-view][data-swipe][data-swipe-release] .rightbarCol {
+  transition: transform var(--ds-transition-duration-slow) var(--ds-ease-in-out);
+}
+
+/* The frame owns back navigation even while the hero has no header. */
+.backButton {
+  position: absolute;
+  /* Centers the 44px target on the conversation header's title row (10px inset + 30px row). */
+  top: 3px;
+  inset-inline-start: 8px;
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  corner-shape: round;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .backButton:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .frame[data-phone-view] .sidebarCol,
+  .frame[data-phone-view] .threadPage,
+  .frame[data-phone-view][data-swipe][data-swipe-release] .threadPage,
+  .frame[data-phone-view][data-swipe][data-swipe-release] .sidebarCol,
+  .frame[data-phone-view][data-swipe][data-swipe-release] .rightbarCol {
+    transition: none;
+  }
+}
+
 /* Drag handles are frame children (columns clip overflow): an 8px hit strip
    centered on the column border via inline left, above column content. No
    handle draws a visible pill: the details column was the only one that did,
@@ -307,7 +420,8 @@
   --dsh-frame-leading-clearance: 48px;
 }
 
-.frame[data-sidebar-drawer] .mainPanel[data-global-panel] {
+.frame[data-sidebar-drawer] .mainPanel[data-global-panel],
+.frame[data-phone-view] .mainPanel[data-global-panel] {
   padding-top: max(0px, calc(48px - var(--dsh-frame-top-clearance, 0px)));
 }
 

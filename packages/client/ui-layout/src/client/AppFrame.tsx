@@ -13,22 +13,30 @@
  * shown/track/fullscreen through `ctx.layout`; fullscreen keeps the reported
  * track but hides the outer resize handle. The frame publishes the left
  * column's grid width as `--dsh-sidebar-width` so a fullscreen occupant can
- * leave that column uncovered. Everything arrives through the framework
- * shares — zero cordis or framework imports, zero self-made hooks.
+ * leave that column uncovered. At or below MOBILE_MAX, outside the desktop app,
+ * the frame instead stacks the full-screen thread list and thread page in one
+ * track; the fullscreen right panel is a third level. phone-history.ts supplies
+ * platform back actions.
+ * Everything arrives through the framework shares — zero cordis or framework
+ * imports, zero self-made hooks.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
+import { IconChevronLeftOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   HostObservable, InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore,
 } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { CENTER_MIN, clampWidth, computeColumns, RIGHTBAR_DEFAULT_RATIO, RIGHTBAR_MAX_RATIO, RIGHTBAR_MIN, SIDEBAR_AUTO_COLLAPSE, SIDEBAR_COLLAPSED, SIDEBAR_DEFAULT, SIDEBAR_DRAWER_BREAKPOINT } from './columns.ts'
+import { CENTER_MIN, clampWidth, computeColumns, MOBILE_MAX, RIGHTBAR_DEFAULT_RATIO, RIGHTBAR_MAX_RATIO, RIGHTBAR_MIN, SIDEBAR_AUTO_COLLAPSE, SIDEBAR_COLLAPSED, SIDEBAR_DEFAULT, SIDEBAR_DRAWER_BREAKPOINT } from './columns.ts'
 import { DocumentTitle } from './DocumentTitle.tsx'
+import { desktopApp } from './phone-history.ts'
 import type { createLayoutStore } from './stores.ts'
 import css from './AppFrame.module.css'
 
-/** Browser posture supplied by the root registration. */
+/** Browser posture and frame commands supplied by the root registration. */
 export interface AppFrameInjected {
   hooks: { foldedLandscape: HostObservable<boolean> }
+  /** Leave the phone layout's current view for the one below it. */
+  navigateBack: () => void
 }
 
 /** Full composed props: runtime, child slots, store, locale, and injected posture. */
@@ -46,6 +54,18 @@ export type AppFrameProps =
  */
 function inertProps(inert: boolean): object {
   return inert ? { inert: 'inert' } : {}
+}
+
+/** Touch distance from the left edge that starts a back swipe. */
+const EDGE_SWIPE_ZONE = 24
+/** Share of the frame width past which a released back swipe completes. */
+const EDGE_SWIPE_COMMIT_RATIO = 0.35
+/** Release speed in px/ms past which a back swipe completes at any distance. */
+const EDGE_SWIPE_FLICK = 0.5
+
+/** Whether the page runs as an iOS home-screen app without Safari's own gesture. */
+function standaloneIos(): boolean {
+  return (navigator as Navigator & { standalone?: boolean }).standalone === true
 }
 
 /** Center column grid item (session-body building block). */
@@ -144,6 +164,7 @@ export function AppFrame({
   useFoldedLandscape,
   actions,
   renderSlot,
+  navigateBack,
   t,
 }: AppFrameProps) {
   const layoutInfo = useStore(state => state.layoutInfo)
@@ -163,24 +184,29 @@ export function AppFrame({
       if (width > 0) actions.setViewportWidth(width)
     }
     measure()
-    const observer = new ResizeObserver(() => {
+    const scheduleMeasure = () => {
       if (disposed) return
       raf ??= requestAnimationFrame(() => {
         raf = null
         measure()
       })
-    })
+    }
+    const observer = new ResizeObserver(scheduleMeasure)
     observer.observe(el)
+    // An emulated viewport change can leave the observed box without an observer callback.
+    window.addEventListener('resize', scheduleMeasure)
     return () => {
       disposed = true
       observer.disconnect()
+      window.removeEventListener('resize', scheduleMeasure)
       if (raf !== null) cancelAnimationFrame(raf)
     }
   }, [actions])
 
   const narrow = viewport < SIDEBAR_AUTO_COLLAPSE
   const windowsTitlebar = document.documentElement.hasAttribute('data-windows-titlebar')
-  const drawer = viewport < SIDEBAR_DRAWER_BREAKPOINT && !windowsTitlebar
+  const phone = viewport <= MOBILE_MAX && !desktopApp()
+  const drawer = viewport < SIDEBAR_DRAWER_BREAKPOINT && !phone && !windowsTitlebar
   const centeredSidebar = foldedLandscape && viewport >= SIDEBAR_DRAWER_BREAKPOINT
   const sidebarCollapsed = narrow ? !layoutInfo.narrowExpanded : layoutInfo.sidebar === 0
   const drawerOpen = drawer && !sidebarCollapsed
@@ -196,14 +222,14 @@ export function AppFrame({
   // Desktop reopen controls occupy the frame's shell.leading seat (macOS) or
   // the Windows caption row; neither platform keeps an icon rail.
   const darwin = document.documentElement.dataset.platform === 'darwin'
-  const collapsedWidth = drawer || darwin || windowsTitlebar ? 0 : SIDEBAR_COLLAPSED
+  const collapsedWidth = drawer || phone || darwin || windowsTitlebar ? 0 : SIDEBAR_COLLAPSED
   // Opening on a narrow frame collapses the left sidebar. Eligibility must
   // include that space before the occupant's first shown report arrives.
   const normal = computeColumns(
     viewport, !layoutInfo.rightbarShown && narrow ? 0 : sidebarPreference, rightbarPreference, collapsedWidth, centeredSidebar,
   )
   const cols = computeColumns(
-    viewport, drawer ? 0 : sidebarPreference, layoutInfo.rightbarTrack ? rightbarPreference : 0, collapsedWidth, centeredSidebar,
+    viewport, drawer || phone ? 0 : sidebarPreference, layoutInfo.rightbarTrack ? rightbarPreference : 0, collapsedWidth, centeredSidebar,
   )
   const colsRef = useRef(cols)
   colsRef.current = cols
@@ -278,16 +304,18 @@ export function AppFrame({
   // whole and was corrected two frames later — visible jitter. cols keeps only
   // the discrete decisions (track present, collapse state) and the drag base.
   const rightbarMax = cols.rightbar === 0 ? 0 : clampWidth(rightbarPreference, RIGHTBAR_MIN, viewport * RIGHTBAR_MAX_RATIO)
-  const sidebarWidth = drawer
-    ? Math.min(layoutInfo.sidebar || SIDEBAR_DEFAULT, Math.max(0, viewport - 48))
-    : cols.sidebar
+  const sidebarWidth = phone
+    ? viewport
+    : drawer
+      ? Math.min(layoutInfo.sidebar || SIDEBAR_DEFAULT, Math.max(0, viewport - 48))
+      : cols.sidebar
   const sidebarAnimating = animateTracks && !dragging
   const sidebar = useMemo(() => renderSlot('sidebar', {
-    collapsed: sidebarCollapsed,
+    collapsed: phone ? false : sidebarCollapsed,
     width: sidebarWidth,
     drawer,
     animating: sidebarAnimating,
-  }), [renderSlot, sidebarCollapsed, sidebarWidth, drawer, sidebarAnimating])
+  }), [renderSlot, phone, sidebarCollapsed, sidebarWidth, drawer, sidebarAnimating])
   const main = useMemo(() => (
     <MainPanel usePanelInfo={usePanelInfo} renderSlot={renderSlot} />
   ), [usePanelInfo, renderSlot])
@@ -297,18 +325,102 @@ export function AppFrame({
   // AppFrame.module.css reserves clearance for the seat's rendered controls.
   const leading = useMemo(() => renderSlot('shell.leading', {}), [renderSlot])
   const leadingMounted = drawer || darwin && sidebarCollapsed
+  const listShown = phone && !sidebarCollapsed
+  const threadPageRef = useRef<HTMLDivElement | null>(null)
+  const swipeLevel = phone && !listShown
+    ? layoutInfo.rightbarShown ? 'panel' : 'thread'
+    : null
+  const navigateBackRef = useRef(navigateBack)
+  navigateBackRef.current = navigateBack
+
+  // The back swipe follows the finger through a frame custom property, not
+  // React state, so a drag renders nothing. Release animates to the end
+  // position, then clears the attributes; a completed swipe leaves the views
+  // in the state the back action selected, so clearing moves nothing.
+  useEffect(() => {
+    const frame = frameRef.current
+    const page = threadPageRef.current
+    /* v8 ignore next -- both refs are attached by effect time: the frame and the thread page render unconditionally. */
+    if (frame === null || page === null) return
+    if (swipeLevel === null || !standaloneIos()) return
+    let gesture: { x: number; y: number; time: number; dx: number; tracking: boolean | null } | null = null
+    let settle: ReturnType<typeof setTimeout> | null = null
+    const clear = () => {
+      delete frame.dataset.swipe
+      delete frame.dataset.swipeRelease
+      frame.style.removeProperty('--dsh-phone-swipe')
+    }
+    const onStart = (event: TouchEvent) => {
+      const touch = event.touches[0]
+      if (event.touches.length !== 1 || touch === undefined || touch.clientX > EDGE_SWIPE_ZONE || settle !== null) return
+      gesture = { x: touch.clientX, y: touch.clientY, time: event.timeStamp, dx: 0, tracking: null }
+    }
+    const onMove = (event: TouchEvent) => {
+      const touch = event.touches[0]
+      if (gesture === null || touch === undefined) return
+      const dx = touch.clientX - gesture.x
+      const dy = touch.clientY - gesture.y
+      if (gesture.tracking === null) {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return
+        gesture.tracking = dx > Math.abs(dy)
+        if (!gesture.tracking) { gesture = null; return }
+        frame.dataset.swipe = swipeLevel
+      }
+      event.preventDefault()
+      gesture.dx = Math.max(0, dx)
+      gesture.time = event.timeStamp
+      frame.style.setProperty('--dsh-phone-swipe', `${gesture.dx}px`)
+    }
+    const onEnd = (event: TouchEvent) => {
+      const ended = gesture
+      gesture = null
+      if (ended?.tracking !== true) return
+      const width = frame.getBoundingClientRect().width
+      const elapsed = Math.max(1, event.timeStamp - ended.time)
+      const touch = event.changedTouches[0]
+      const speed = touch === undefined ? 0 : (touch.clientX - ended.x - ended.dx) / elapsed
+      const commit = event.type === 'touchend'
+        && (ended.dx > width * EDGE_SWIPE_COMMIT_RATIO || (ended.dx > 0 && speed > EDGE_SWIPE_FLICK))
+      frame.dataset.swipeRelease = ''
+      frame.style.setProperty('--dsh-phone-swipe', commit ? `${width}px` : '0px')
+      if (commit) navigateBackRef.current()
+      settle = setTimeout(() => { settle = null; clear() }, 400)
+    }
+    page.addEventListener('touchstart', onStart, { passive: true })
+    page.addEventListener('touchmove', onMove, { passive: false })
+    page.addEventListener('touchend', onEnd)
+    page.addEventListener('touchcancel', onEnd)
+    return () => {
+      page.removeEventListener('touchstart', onStart)
+      page.removeEventListener('touchmove', onMove)
+      page.removeEventListener('touchend', onEnd)
+      page.removeEventListener('touchcancel', onEnd)
+      // A completed swipe changes the level, which reruns this effect: the
+      // pending settle still owns clearing the attributes it set.
+      if (settle !== null) {
+        const pending = settle
+        settle = null
+        clearTimeout(pending)
+        setTimeout(clear, 400)
+      } else {
+        clear()
+      }
+    }
+  }, [swipeLevel])
 
   return (
     <div
       ref={frameRef}
       className={css.frame}
       style={{
-        '--dsh-sidebar-width': `${cols.sidebar}px`,
-        gridTemplateColumns:
-          `${cols.sidebar}px minmax(${cols.rightbar === 0 ? 0 : CENTER_MIN}px, 1fr) minmax(0px, ${rightbarMax}px)`,
+        '--dsh-sidebar-width': `${phone ? 0 : cols.sidebar}px`,
+        gridTemplateColumns: phone
+          ? 'minmax(0, 1fr)'
+          : `${cols.sidebar}px minmax(${cols.rightbar === 0 ? 0 : CENTER_MIN}px, 1fr) minmax(0px, ${rightbarMax}px)`,
       } as CSSProperties}
       data-sidebar-collapsed={sidebarCollapsed || undefined}
       data-sidebar-drawer={drawer || undefined}
+      data-phone-view={phone || undefined}
       data-sidebar-instant={drawer && sidebarCollapsed && sidebarTransition.instant || undefined}
       data-rightbar-collapsed={cols.rightbar === 0 || undefined}
       data-rightbar-fullscreen={layoutInfo.rightbarFullscreen || undefined}
@@ -324,16 +436,34 @@ export function AppFrame({
       {drawer && <div className={css.drawerMask} data-sidebar-mask aria-hidden="true"
         onClick={drawerOpen ? () => { actions.toggleSidebar() } : undefined} />}
       <div className={css.sidebarCol}
-        style={drawer ? { width: sidebarWidth } : undefined}
-        {...inertProps(drawer && sidebarCollapsed)}>
+        style={drawer || phone ? { width: sidebarWidth } : undefined}
+        data-open={listShown || undefined}
+        aria-hidden={phone && sidebarCollapsed ? true : undefined}
+        {...inertProps((drawer || phone) && sidebarCollapsed)}>
         {sidebar}
       </div>
-      <>
+      <div
+        ref={threadPageRef}
+        className={css.threadPage}
+        data-thread-page
+        aria-hidden={listShown || undefined}
+        {...inertProps(listShown || drawerOpen)}
+      >
+        {phone && (
+          <button
+            type="button"
+            className={css.backButton}
+            aria-label={t('back')}
+            onClick={() => { navigateBack() }}
+          >
+            <IconChevronLeftOutlineRegular size={20} />
+          </button>
+        )}
         <CenterColumn inert={drawerOpen}>{main}</CenterColumn>
         <RightbarColumn inert={drawerOpen}>
-          {renderSlot('rightbar', { width: normal.rightbar, viewportWidth: viewport, canShow: normal.rightbar > 0 })}
+          {renderSlot('rightbar', { width: normal.rightbar, viewportWidth: viewport, canShow: !phone && normal.rightbar > 0, phoneView: phone })}
         </RightbarColumn>
-      </>
+      </div>
       <div className={css.bottomRow} data-shell-bottom {...inertProps(drawerOpen)}>
         {renderSlot('shell.bottom', {})}
       </div>
@@ -346,8 +476,8 @@ export function AppFrame({
         </div>
       )}
       {/* The collapsed rail is fixed-width: no resize handle while closed. */}
-      {!drawer && !centeredSidebar && !sidebarCollapsed && <DragHandle side="sidebar" left={cols.sidebar} onStart={onSidebarStart} onDrag={onSidebarDrag} onEnd={onDragEnd} />}
-      {layoutInfo.rightbarShown && !layoutInfo.rightbarFullscreen && normal.rightbar > 0 && (
+      {!drawer && !phone && !centeredSidebar && !sidebarCollapsed && <DragHandle side="sidebar" left={cols.sidebar} onStart={onSidebarStart} onDrag={onSidebarDrag} onEnd={onDragEnd} />}
+      {!phone && layoutInfo.rightbarShown && !layoutInfo.rightbarFullscreen && normal.rightbar > 0 && (
         <DragHandle side="rightbar" left={viewport - normal.rightbar} onStart={onRightbarStart} onDrag={onRightbarDrag} onEnd={onDragEnd} />
       )}
     </div>

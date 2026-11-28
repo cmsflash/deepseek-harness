@@ -11,7 +11,9 @@ import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { apply as themeApply, inject as themeInject, ThemeRuntime } from '@deepseek-ai/dsh-client-ui-theme/client'
 import { apply, inject, LayoutController } from '@deepseek-ai/dsh-client-ui-layout/client'
 import { apply as nodeApply } from '@deepseek-ai/dsh-client-ui-layout'
+import type { AppFrameInjected } from '../src/client/AppFrame.tsx'
 import type { MainPanelId } from '../src/client/service.ts'
+import { historyEntryDepth } from '../src/client/phone-history.ts'
 import type { createLayoutStore } from '../src/client/stores.ts'
 import { ShortcutRegistry } from '../../shortcuts/src/client/registry.ts'
 
@@ -146,6 +148,61 @@ describe('ui-layout client apply', () => {
     const pending = layout.beginNavigation()
     await fiber.dispose()
     expect(pending.aborted).toBe(true)
+  })
+
+  it('injects a phone back action that leaves the top view and does nothing on the list', async () => {
+    const { ctx, slots } = await bench()
+    const fiber = ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    const entry = slots.entries('root')[0]!
+    const instance = (entry.store as ReturnType<typeof createLayoutStore>).create()
+    const injected: unknown = entry.inject!()
+    const { navigateBack } = injected as AppFrameInjected
+    const layout = ctx.get('layout') as LayoutController
+    const dismiss = vi.fn()
+    const disposeDismiss = layout.registerRightbarDismiss(dismiss)
+    instance.actions.setViewportWidth(390)
+    instance.actions.showNarrowSidebar(false)
+    instance.actions.openRightbar(false, true)
+    navigateBack()
+    expect(dismiss).toHaveBeenCalledOnce()
+    instance.actions.closeRightbar()
+    navigateBack()
+    expect(instance.getSnapshot().layoutInfo.narrowExpanded).toBe(true)
+    navigateBack()
+    expect(instance.getSnapshot().layoutInfo.narrowExpanded).toBe(true)
+    expect(dismiss).toHaveBeenCalledOnce()
+    disposeDismiss()
+    await fiber.dispose()
+  })
+
+  it('keeps phone views and their history depths through wide-layout round trips', async () => {
+    window.history.replaceState(null, '')
+    vi.stubGlobal('innerWidth', 390)
+    const { ctx, slots } = await bench()
+    const fiber = ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    try {
+      const instance = (slots.entries('root')[0]!.store as ReturnType<typeof createLayoutStore>).create()
+      const listShown = (): boolean => instance.getSnapshot().layoutInfo.narrowExpanded
+      expect(listShown()).toBe(true)
+      instance.actions.setViewportWidth(844)
+      expect(listShown()).toBe(true)
+      instance.actions.setViewportWidth(390)
+      expect(listShown()).toBe(true)
+      expect(historyEntryDepth(window.history.state)).toBe(0)
+
+      instance.actions.showNarrowSidebar(false)
+      expect(historyEntryDepth(window.history.state)).toBe(1)
+      instance.actions.setViewportWidth(844)
+      expect(listShown()).toBe(false)
+      instance.actions.setViewportWidth(390)
+      expect(listShown()).toBe(false)
+      expect(historyEntryDepth(window.history.state)).toBe(1)
+    } finally {
+      await fiber.dispose()
+      window.history.replaceState(null, '')
+    }
   })
 
   it('theme presenter applies the initial snapshot, follows theme/change, and unwinds on dispose', async () => {

@@ -4,7 +4,7 @@ import { chromium, type Locator } from 'playwright'
 import { expect, it, onTestFailed, onTestFinished } from 'vitest'
 import { launchWebScaffold, seedSession, watchConsole } from './scaffold.ts'
 import { createChatScrollFixture } from './chat-scroll-fixture.ts'
-import { connectFreshWorkspace, saveFailureShot } from './support.ts'
+import { connectFreshWorkspace, revealNavigationDrawer, saveFailureShot } from './support.ts'
 
 it.each([false, true])('shows the new-session shortcut on keyboard focus with touch=%s', async (hasTouch) => {
   const scaffold = await launchWebScaffold()
@@ -98,8 +98,7 @@ it.each([false, true])('keeps workspace and archived search actions reachable wi
   if (hasTouch) {
     await page.keyboard.press('Escape')
     await page.setViewportSize({ width: 390, height: 900 })
-    await page.locator('[data-sidebar-drawer]').waitFor()
-    await page.locator('[data-shell-leading]').getByRole('button', { name: 'Open sidebar', exact: true }).tap()
+    await revealNavigationDrawer(page, 'en')
     await activate(actions)
     await archive.waitFor()
   }
@@ -123,7 +122,7 @@ it.each([false, true])('keeps workspace and archived search actions reachable wi
   if (hasTouch) {
     await page.keyboard.press('Escape')
     await page.setViewportSize({ width: 1280, height: 900 })
-    await page.locator('[data-sidebar-drawer]').waitFor({ state: 'detached' })
+    await page.locator('[data-phone-view]').waitFor({ state: 'detached' })
     await activate(actions)
     await archive.waitFor()
   }

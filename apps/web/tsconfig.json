@@ -31,6 +31,7 @@
     "tests/home-whale.e2e.ts",
     "tests/sidebar-drawer.e2e.ts",
     "tests/sidebar-fullscreen.e2e.ts",
+    "tests/mobile-viewport.e2e.ts",
     "tests/session-panel-layout.e2e.ts",
     "tests/creation-recommendations.e2e.ts",
     "tests/cordis-inspect-subagent.e2e.ts",

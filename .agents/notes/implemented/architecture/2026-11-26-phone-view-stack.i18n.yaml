@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-11-26-phone-view-stack.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-26-phone-view-stack.md
+/agent-note-phone-view-stack-with-platform-back-actions:
+  en: 5f87d42a4e48c520
+  zh: 05b51e7aa8ff184d
+/agent-note-phone-view-stack-with-platform-back-actions/problem:
+  en: fb663a13c51caf2f
+  zh: c8640d7903ff9c9e
+/agent-note-phone-view-stack-with-platform-back-actions/decision:
+  en: a4d1768a513e92e9
+  zh: 61cd2f596d3eaecf
+/agent-note-phone-view-stack-with-platform-back-actions/alternatives-considered:
+  en: cd9a9de4fd0be067
+  zh: 74740032a233a70d
+/agent-note-phone-view-stack-with-platform-back-actions/testing:
+  en: 2aca691ea64c13ac
+  zh: 705729abf1fb6ebc
+/agent-note-phone-view-stack-with-platform-back-actions/consequences:
+  en: 11be480e51862cfc
+  zh: 2fc00e00ddde8c75

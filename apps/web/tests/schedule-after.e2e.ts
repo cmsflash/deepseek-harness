@@ -876,7 +876,8 @@ describe.skipIf(MODE === 'record')('web e2e: active Schedule catalog', () => {
     expect(scaffold.ctx.agents.get(otherSessionId)).toBeUndefined()
     await details.getByRole('tab', { name: 'Rules', exact: true }).click()
 
-    await page.setViewportSize({ width: 600, height: 340 })
+    // Wider than the phone layout, whose thread list would replace this page while the sidebar is open.
+    await page.setViewportSize({ width: 700, height: 340 })
     // The linked Session is a seat in the detail's tab strip, above the rule's
     // scroll region, so it stays fully visible however far that region scrolls.
     const contextRow = details.locator('[class*="hostSessionFooter"]')

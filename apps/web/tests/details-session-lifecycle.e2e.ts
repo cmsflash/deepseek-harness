@@ -176,7 +176,7 @@ describe.skipIf(MODE === 'record')('web e2e: details panel follows the current S
       await blankColumn.locator('[data-sidebar-right-toggle]').click()
       await blankColumn.locator('[data-dockkit-pane]').first().waitFor({ state: 'hidden' })
       await page.setViewportSize({ width: 599, height: blankViewport.height })
-      await expect.poll(() => columns(page)).toEqual([0, 599, 0])
+      await expect.poll(() => columns(page)).toEqual([599])
       await page.locator('[data-sidebar-right-expand]').click()
       // The fullscreen shell keeps its box beside the sidebar while its docked content closes.
       await expect.poll(() => blankColumn.locator('[data-sidebar-right-open]').count()).toBe(1)
@@ -423,7 +423,7 @@ describe.skipIf(MODE === 'record')('web e2e: details panel follows the current S
       await expect.poll(() => columns(page)).toEqual([280, viewport.width - 280 - normalWidth, normalWidth])
       await page.setViewportSize({ width: 599, height: viewport.height })
       await expect.poll(() => besideSidebar(page, panel)).toBe('beside sidebar')
-      await expect.poll(() => columns(page)).toEqual([0, 599, 0])
+      await expect.poll(() => columns(page)).toEqual([599])
       expect(await sidebarSnapshot(page)).toMatchObject({ mode: 'fullscreen', resizeHandleWidth: 0, coversBesideSidebar: true })
       await checkpoint('A automatic fullscreen at 599px')
       await column.locator('[data-sidebar-right-mode="push"]').click()

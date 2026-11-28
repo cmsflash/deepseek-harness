@@ -18,7 +18,7 @@ import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { launchWebScaffold, watchConsole, captureStableAria, compareOrRefreshGolden, webSnapshotMode, type WebScaffold } from './scaffold.ts'
-import { ZH_BROWSER_LOCALE, connectFreshWorkspaceZh, saveFailureShot } from './support.ts'
+import { ZH_BROWSER_LOCALE, connectFreshWorkspaceZh, saveFailureShot, showPhoneConversation } from './support.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
 /** Points the shipped shared Agent default at this scenario's own route. */
@@ -221,7 +221,9 @@ describe('web e2e: the composer model switch is the default for later sessions',
       const devicePage = await context.newPage()
       const consoleWatch = watchConsole(devicePage)
       await devicePage.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
-      await devicePage.getByRole('textbox', { name: '选择工作区' }).click()
+      await showPhoneConversation(devicePage)
+      // Startup restoration may already have replaced the workspace trigger with the live composer.
+      await devicePage.locator('[data-composer-input]').first().click()
       const composer = devicePage.locator('[data-composer-input][contenteditable="true"]').first()
       await composer.waitFor()
       expect(await composer.evaluate(element => getComputedStyle(element).fontSize)).toBe(automatic ? '14px' : '16px')
@@ -259,7 +261,9 @@ describe('web e2e: the composer model switch is the default for later sessions',
       const devicePage = await context.newPage()
       const consoleWatch = watchConsole(devicePage)
       await devicePage.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
-      await devicePage.getByRole('textbox', { name: '选择工作区' }).click()
+      await showPhoneConversation(devicePage)
+      // Startup restoration may already have replaced the workspace trigger with the live composer.
+      await devicePage.locator('[data-composer-input]').first().click()
       const trigger = devicePage.getByRole('button', { name: /^选择模型/ })
       const observations: string[] = []
       const observeFocus = async (action: string): Promise<void> => {

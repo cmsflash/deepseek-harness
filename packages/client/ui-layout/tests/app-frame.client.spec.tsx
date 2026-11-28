@@ -66,6 +66,7 @@ function resize(width: number): void {
 function mountFrame(windowWidth = frameWidth, content?: AppFrameProps['renderSlot']) {
   vi.stubGlobal('innerWidth', windowWidth)
   const instance = createLayoutStore().create()
+  const navigateBack = vi.fn(() => { instance.actions.showNarrowSidebar(true) })
   const slotCalls: { key: string; props: object; options: RenderOpts | undefined }[] = []
   const renderSlot: AppFrameProps['renderSlot'] = (key, owner, options) => {
     slotCalls.push({ key, props: owner, options })
@@ -96,6 +97,7 @@ function mountFrame(windowWidth = frameWidth, content?: AppFrameProps['renderSlo
       useStore={useStore}
       actions={instance.actions}
       renderSlot={renderSlot}
+      navigateBack={navigateBack}
       useSessions={useSessions}
       usePanelInfo={usePanelInfo}
       useFoldedLandscape={bindSnapshotSelector(foldedLandscape)}
@@ -111,7 +113,7 @@ function mountFrame(windowWidth = frameWidth, content?: AppFrameProps['renderSlo
   const utils = render(element())
   const frame = utils.container.firstElementChild as HTMLElement
   return {
-    ...utils, instance, frame, slotCalls,
+    ...utils, instance, frame, slotCalls, navigateBack,
     rerenderFrame: () => { utils.rerender(element()) },
     rightOwner: () => slotCalls.findLast(c => c.key === 'rightbar')!.props as RightbarOwnerProps,
     sidebarOwner: () => slotCalls.findLast(c => c.key === 'sidebar')!.props as SidebarOwnerProps,
@@ -213,7 +215,7 @@ describe('AppFrame', () => {
     const { frame, rightOwner, sidebarOwner, slotCalls } = mountFrame()
     expect(tracks(frame)).toEqual([280, 0])
     expect(sidebarOwner()).toEqual({ collapsed: false, width: 280, drawer: false, animating: false })
-    expect(rightOwner()).toEqual({ width: 864, viewportWidth: 1920, canShow: true })
+    expect(rightOwner()).toEqual({ width: 864, viewportWidth: 1920, canShow: true, phoneView: false })
     expect(slotCalls.find(c => c.key === 'main')).toEqual({ key: 'main', props: {}, options: { entryKey: 'conversation' } })
   })
 
@@ -344,7 +346,7 @@ describe('AppFrame normal width concessions', () => {
     frameWidth = 1000
     const { instance, rightOwner } = mountFrame(1920)
     expect(instance.getSnapshot().layoutInfo.viewportWidth).toBe(1000)
-    expect(rightOwner()).toEqual({ width: 450, viewportWidth: 1000, canShow: true })
+    expect(rightOwner()).toEqual({ width: 450, viewportWidth: 1000, canShow: true, phoneView: false })
     act(() => { instance.actions.openRightbar(true, false) })
     expect(instance.getSnapshot().layoutInfo.rightbar).toBe(450)
     resize(1920)
@@ -358,21 +360,21 @@ describe('AppFrame normal width concessions', () => {
     // The template carries the ratio-clamped preference; the panel (rightOwner
     // width) reports the resolved squeeze.
     expect(tracks(frame)).toEqual([420, 840])
-    expect(rightOwner()).toEqual({ width: 480, viewportWidth: 1200, canShow: true })
+    expect(rightOwner()).toEqual({ width: 480, viewportWidth: 1200, canShow: true, phoneView: false })
     resize(1024)
     expect(tracks(frame)).toEqual([420, 716.8])
-    expect(rightOwner()).toEqual({ width: 304, viewportWidth: 1024, canShow: true })
+    expect(rightOwner()).toEqual({ width: 304, viewportWidth: 1024, canShow: true, phoneView: false })
     resize(600)
-    expect(tracks(frame)).toEqual([0, 420])
-    expect(rightOwner()).toEqual({ width: 300, viewportWidth: 600, canShow: true })
+    expect(frame.style.gridTemplateColumns).toBe('minmax(0, 1fr)')
+    expect(rightOwner()).toEqual({ width: 300, viewportWidth: 600, canShow: false, phoneView: true })
     resize(599)
-    expect(tracks(frame)).toEqual([0, 0])
-    expect(rightOwner()).toEqual({ width: 0, viewportWidth: 599, canShow: false })
+    expect(frame.style.gridTemplateColumns).toBe('minmax(0, 1fr)')
+    expect(rightOwner()).toEqual({ width: 0, viewportWidth: 599, canShow: false, phoneView: true })
     expect(frame.querySelector('[data-side="rightbar"]')).toBeNull()
     expect(instance.getSnapshot().layoutInfo).toMatchObject({ rightbarShown: true, rightbar: 864 })
     act(() => { instance.actions.closeRightbar() })
     resize(455)
-    expect(tracks(frame)).toEqual([0, 0])
+    expect(frame.style.gridTemplateColumns).toBe('minmax(0, 1fr)')
     resize(1920)
     expect(tracks(frame)).toEqual([420, 0])
   })
@@ -382,18 +384,18 @@ describe('AppFrame normal width concessions', () => {
     const { frame, instance, rightOwner } = mountFrame()
     act(() => { instance.actions.toggleSidebar() })
     expect(tracks(frame)).toEqual([280, 0])
-    expect(rightOwner()).toEqual({ width: 360, viewportWidth: 800, canShow: true })
+    expect(rightOwner()).toEqual({ width: 360, viewportWidth: 800, canShow: true, phoneView: false })
     act(() => { instance.actions.openRightbar(true, false) })
     expect(tracks(frame)).toEqual([56, 360])
     expect(instance.getSnapshot().layoutInfo).toMatchObject({ narrowExpanded: false, rightbar: 360 })
     expect(rightOwner().canShow).toBe(true)
   })
 
-  it.each([[768, 346, true], [767, 345, true], [600, 300, true], [599, 0, false]] as const)('reports eligibility at %ipx', (width, rightbar, canShow) => {
+  it.each([[768, 346, true], [767, 345, true], [600, 300, false], [599, 0, false]] as const)('reports eligibility at %ipx', (width, rightbar, canShow) => {
     frameWidth = width
     const { instance, rightOwner } = mountFrame()
     act(() => { instance.actions.toggleSidebar() })
-    expect(rightOwner()).toEqual({ width: rightbar, viewportWidth: width, canShow })
+    expect(rightOwner()).toEqual({ width: rightbar, viewportWidth: width, canShow, phoneView: width <= 640 })
   })
 
   it('does not anticipate another left collapse after the right panel is already shown', () => {
@@ -586,8 +588,8 @@ describe('AppFrame right panel presentation', () => {
     frameWidth = 599
     const { frame, instance, rightOwner } = mountFrame()
     act(() => { instance.actions.openRightbar(false, true) })
-    expect(tracks(frame)).toEqual([0, 0])
-    expect(rightOwner()).toEqual({ width: 0, viewportWidth: 599, canShow: false })
+    expect(frame.style.gridTemplateColumns).toBe('minmax(0, 1fr)')
+    expect(rightOwner()).toEqual({ width: 0, viewportWidth: 599, canShow: false, phoneView: true })
     expect(instance.getSnapshot().layoutInfo.rightbarShown).toBe(true)
     expect(frame.querySelector('[data-side="rightbar"]')).toBeNull()
   })
@@ -771,7 +773,7 @@ describe('AppFrame frame measurement lifecycle', () => {
 
 describe('sidebar drawer', () => {
   it('cancels an unfinished drawer toggle animation at the rail breakpoint', () => {
-    frameWidth = 390
+    frameWidth = 700
     const { frame, instance } = mountFrame()
     act(() => { instance.actions.toggleSidebar() })
     expect(frame.hasAttribute('data-animating')).toBe(true)
@@ -780,7 +782,7 @@ describe('sidebar drawer', () => {
   })
 
   it('keeps the main content at full width while opening and closing the retained drawer', () => {
-    frameWidth = 390
+    frameWidth = 700
     const { frame, instance, sidebarOwner, getByTestId } = mountFrame()
     const sidebar = getByTestId('sidebar-content')
     const main = getByTestId('main-content')
@@ -821,5 +823,202 @@ describe('sidebar drawer', () => {
     resize(767)
     expect(sidebarOwner().collapsed).toBe(true)
     expect(tracks(frame)).toEqual([0, 0])
+  })
+})
+
+/** Dispatch a touch event carrying one point; jsdom has no Touch constructor. */
+function touch(target: Element, type: 'touchstart' | 'touchmove' | 'touchend' | 'touchcancel', x: number, y: number, timeStamp: number): boolean {
+  const event = new Event(type, { bubbles: true, cancelable: true })
+  const point = { clientX: x, clientY: y }
+  const ending = type === 'touchend' || type === 'touchcancel'
+  Object.defineProperties(event, {
+    touches: { value: ending ? [] : [point] },
+    changedTouches: { value: ending && type === 'touchcancel' ? [] : [point] },
+    timeStamp: { value: timeStamp },
+  })
+  let accepted = true
+  act(() => { accepted = target.dispatchEvent(event) })
+  return accepted
+}
+
+describe('AppFrame phone view stack', () => {
+  function mountPhone() {
+    frameWidth = 390
+    return mountFrame()
+  }
+
+  function threadPage(frame: HTMLElement): HTMLElement {
+    return frame.querySelector<HTMLElement>('[data-thread-page]')!
+  }
+
+  it('renders one full-width track and starts on the thread list', () => {
+    const { frame, instance, sidebarOwner, rightOwner } = mountPhone()
+    expect(frame.style.gridTemplateColumns).toBe('minmax(0, 1fr)')
+    expect(frame.dataset.phoneView).toBe('true')
+    expect(instance.getSnapshot().layoutInfo.narrowExpanded).toBe(true)
+    expect(sidebarOwner()).toEqual({ collapsed: false, width: 390, drawer: false, animating: false })
+    expect(rightOwner()).toMatchObject({ viewportWidth: 390, canShow: false, phoneView: true })
+    expect(threadPage(frame).getAttribute('aria-hidden')).toBe('true')
+    expect(threadPage(frame).hasAttribute('inert')).toBe(true)
+  })
+
+  it('hides the thread list from assistive tech while the thread is on screen', () => {
+    const { frame, instance, sidebarOwner } = mountPhone()
+    act(() => { instance.actions.showNarrowSidebar(false) })
+    const list = frame.querySelector('[data-testid="sidebar-content"]')!.parentElement!
+    expect(list.getAttribute('aria-hidden')).toBe('true')
+    expect(list.hasAttribute('inert')).toBe(true)
+    expect(threadPage(frame).hasAttribute('inert')).toBe(false)
+    expect(sidebarOwner()).toEqual({ collapsed: false, width: 390, drawer: false, animating: true })
+  })
+
+  it('returns to the thread list from the frame-owned back control', () => {
+    const { instance, navigateBack, getByLabelText } = mountPhone()
+    act(() => { instance.actions.showNarrowSidebar(false) })
+    act(() => { getByLabelText('back').click() })
+    expect(navigateBack).toHaveBeenCalledOnce()
+    expect(instance.getSnapshot().layoutInfo.narrowExpanded).toBe(true)
+  })
+
+  it('keeps the desktop app on its drawer at phone widths', () => {
+    document.documentElement.setAttribute('data-platform', 'darwin')
+    try {
+      const { frame, instance, rightOwner, queryByLabelText } = mountPhone()
+      expect(frame.dataset.phoneView).toBeUndefined()
+      expect(frame.dataset.sidebarDrawer).toBe('true')
+      expect(instance.getSnapshot().layoutInfo.narrowExpanded).toBe(false)
+      expect(rightOwner().phoneView).toBe(false)
+      expect(queryByLabelText('back')).toBeNull()
+    } finally {
+      document.documentElement.removeAttribute('data-platform')
+    }
+  })
+
+  it('never offers a drag handle', () => {
+    const { frame, instance } = mountPhone()
+    expect(frame.querySelectorAll('[data-side]')).toHaveLength(0)
+    act(() => { instance.actions.showNarrowSidebar(false) })
+    expect(frame.querySelectorAll('[data-side]')).toHaveLength(0)
+  })
+
+  describe('edge swipe in an iOS home-screen app', () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
+      replaceProperty(navigator as Navigator & { standalone?: boolean }, 'standalone', true)
+    })
+    afterEach(() => { vi.useRealTimers() })
+
+    function mountThread() {
+      const mounted = mountPhone()
+      act(() => { mounted.instance.actions.showNarrowSidebar(false) })
+      return { ...mounted, page: threadPage(mounted.frame) }
+    }
+
+    it('follows the finger and completes past the distance threshold', () => {
+      const { frame, page, navigateBack } = mountThread()
+      touch(page, 'touchstart', 10, 300, 0)
+      expect(touch(page, 'touchmove', 14, 302, 10)).toBe(true)
+      expect(touch(page, 'touchmove', 60, 305, 20)).toBe(false)
+      expect(frame.dataset.swipe).toBe('thread')
+      expect(frame.style.getPropertyValue('--dsh-phone-swipe')).toBe('50px')
+      touch(page, 'touchmove', 400, 305, 1000)
+      touch(page, 'touchend', 400, 305, 2000)
+      expect(navigateBack).toHaveBeenCalledOnce()
+      expect(frame.style.getPropertyValue('--dsh-phone-swipe')).toBe('390px')
+      expect(frame.dataset.swipeRelease).toBe('')
+      act(() => { vi.advanceTimersByTime(400) })
+      expect(frame.dataset.swipe).toBeUndefined()
+      expect(frame.style.getPropertyValue('--dsh-phone-swipe')).toBe('')
+    })
+
+    it('completes a short flick and snaps back from a slow short drag', () => {
+      const { frame, page, navigateBack, instance } = mountThread()
+      touch(page, 'touchstart', 5, 300, 0)
+      touch(page, 'touchmove', 40, 300, 10)
+      touch(page, 'touchmove', 60, 300, 2000)
+      touch(page, 'touchend', 60, 300, 2500)
+      expect(navigateBack).not.toHaveBeenCalled()
+      expect(frame.style.getPropertyValue('--dsh-phone-swipe')).toBe('0px')
+      touch(page, 'touchstart', 5, 300, 2600)
+      touch(page, 'touchmove', 60, 300, 2610)
+      expect(frame.style.getPropertyValue('--dsh-phone-swipe')).toBe('0px')
+      act(() => { vi.advanceTimersByTime(400) })
+      touch(page, 'touchstart', 5, 300, 3000)
+      touch(page, 'touchmove', 40, 300, 3010)
+      touch(page, 'touchend', 80, 300, 3020)
+      expect(navigateBack).toHaveBeenCalledOnce()
+      expect(instance.getSnapshot().layoutInfo.narrowExpanded).toBe(true)
+      act(() => { vi.advanceTimersByTime(400) })
+      expect(frame.dataset.swipe).toBeUndefined()
+    })
+
+    it('ignores touches away from the edge, vertical drags, extra fingers, and cancellations', () => {
+      const { frame, page, navigateBack } = mountThread()
+      touch(page, 'touchstart', 100, 300, 0)
+      touch(page, 'touchmove', 300, 300, 10)
+      expect(frame.dataset.swipe).toBeUndefined()
+      touch(page, 'touchstart', 5, 300, 20)
+      expect(touch(page, 'touchmove', 10, 360, 30)).toBe(true)
+      touch(page, 'touchmove', 200, 360, 40)
+      touch(page, 'touchend', 200, 360, 50)
+      expect(frame.dataset.swipe).toBeUndefined()
+      const twoFingers = new Event('touchstart', { bubbles: true })
+      Object.defineProperty(twoFingers, 'touches', { value: [{ clientX: 5, clientY: 0 }, { clientX: 50, clientY: 0 }] })
+      act(() => { page.dispatchEvent(twoFingers) })
+      touch(page, 'touchmove', 300, 0, 60)
+      expect(frame.dataset.swipe).toBeUndefined()
+      touch(page, 'touchstart', 5, 300, 70)
+      touch(page, 'touchmove', 300, 300, 80)
+      touch(page, 'touchcancel', 300, 300, 90)
+      expect(navigateBack).not.toHaveBeenCalled()
+      expect(frame.style.getPropertyValue('--dsh-phone-swipe')).toBe('0px')
+      const empty = new Event('touchmove', { bubbles: true })
+      Object.defineProperty(empty, 'touches', { value: [] })
+      act(() => { page.dispatchEvent(empty) })
+    })
+
+    it('slides the fullscreen right panel when it is the top view', () => {
+      const { frame, page, instance } = mountThread()
+      act(() => { instance.actions.openRightbar(false, true) })
+      touch(page, 'touchstart', 5, 300, 0)
+      touch(page, 'touchmove', 60, 300, 10)
+      expect(frame.dataset.swipe).toBe('panel')
+      touch(page, 'touchend', 60, 300, 2000)
+      act(() => { vi.advanceTimersByTime(400) })
+      expect(frame.dataset.swipe).toBeUndefined()
+    })
+
+    it('clears a released swipe after the level changes and stays off on the list', () => {
+      const { frame, page, instance } = mountThread()
+      touch(page, 'touchstart', 5, 300, 0)
+      touch(page, 'touchmove', 60, 300, 10)
+      touch(page, 'touchend', 60, 300, 2000)
+      act(() => { instance.actions.showNarrowSidebar(true) })
+      expect(frame.dataset.swipe).toBe('thread')
+      act(() => { vi.advanceTimersByTime(400) })
+      expect(frame.dataset.swipe).toBeUndefined()
+      touch(page, 'touchstart', 5, 300, 3000)
+      touch(page, 'touchmove', 60, 300, 3010)
+      expect(frame.dataset.swipe).toBeUndefined()
+    })
+
+    it('leaves the gesture to the browser outside a home-screen app', () => {
+      replaceProperty(navigator as Navigator & { standalone?: boolean }, 'standalone', false)
+      const { frame, page } = mountThread()
+      touch(page, 'touchstart', 5, 300, 0)
+      touch(page, 'touchmove', 60, 300, 10)
+      expect(frame.dataset.swipe).toBeUndefined()
+    })
+  })
+
+  it('re-measures on a window resize that the observer never reports', () => {
+    const { frame } = mountPhone()
+    frameWidth = 1920
+    act(() => {
+      window.dispatchEvent(new Event('resize'))
+      flushFrames()
+    })
+    expect(frame.dataset.phoneView).toBeUndefined()
+    expect(tracks(frame)).toEqual([280, 0])
   })
 })

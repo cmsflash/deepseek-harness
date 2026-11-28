@@ -14,7 +14,7 @@ import {
   compareOrRefreshGolden, fixtureUserPrompts, launchWebScaffold, recordFixture,
   watchConsole, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
-import { connectFreshWorkspace, expandProgramCalls, expandTurnProcesses, newEnglishPage, scrollIntoView } from './support.ts'
+import { connectFreshWorkspace, expandProgramCalls, expandTurnProcesses, newEnglishPage, scrollIntoView, showPhoneConversation } from './support.ts'
 
 const DIR = fileURLToPath(new URL('../../../snapshots/web/present', import.meta.url))
 const FIXTURE = join(DIR, 'session.v3.jsonl')
@@ -312,6 +312,7 @@ fs.appendFileSync(${JSON.stringify(openLog)}, JSON.stringify({ path, action, con
       const phoneDownloads: string[] = []
       phone.on('download', (download) => { phoneDownloads.push(download.suggestedFilename()) })
       await phone.goto(page.url(), { waitUntil: 'load' })
+      await showPhoneConversation(phone)
       await phone.getByText(/^PRESENT_DONE\.?$/).waitFor({ timeout: 30_000 })
       const card = phone.locator('[data-presented-file]').filter({ hasText: '说明.txt' })
       const open = card.getByRole('button', { name: 'Open in Test Editor', exact: true })

@@ -87,9 +87,9 @@ async function readKeyboardGeometry(page: Page): Promise<KeyboardGeometry> {
     return {
       viewportMeta: document.querySelector('meta[name="viewport"]')?.getAttribute('content') ?? '',
       rootHeight: Math.round(box('#root').height),
-      frameBottom: Math.round(box('[data-sidebar-drawer]').bottom),
+      frameBottom: Math.round(box('[data-phone-view]').bottom),
       composerBottom: Math.round(box('[data-composer-input]').bottom),
-      frameTop: Math.round(box('[data-sidebar-drawer]').top),
+      frameTop: Math.round(box('[data-phone-view]').top),
       pan: (window as { __dshKeyboard?: KeyboardStandIn }).__dshKeyboard!.pan(),
     }
   })
@@ -123,7 +123,7 @@ describe('web e2e: an on-screen keyboard shrinks the phone application', () => {
 
   it('shrinks the frame above an on-screen keyboard instead of panning it off the top', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-keyboard-fit'))
-    await page.locator('[data-sidebar-drawer]').waitFor({ timeout: 30_000 })
+    await page.locator('[data-phone-view]').waitFor({ timeout: 30_000 })
     const composer = page.locator('[data-composer-input][contenteditable="true"]')
     await composer.click()
 

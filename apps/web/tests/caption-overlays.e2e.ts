@@ -93,7 +93,7 @@ it('keeps settings and expanded plugin dialogs clear of the Windows caption acro
         }, platform)
         // Publish the synthetic platform change through the frame's size observer.
         await page.setViewportSize({ width: platform === 'darwin' ? 520 : 521, height: 600 })
-        await page.locator('[data-sidebar-drawer]').waitFor()
+        await page.locator(platform === 'darwin' ? '[data-sidebar-drawer]' : '[data-phone-view]').waitFor()
         await openSettings(page, 'zh')
         await expect.poll(async () => (await settings.boundingBox())?.y).toBe(platform === 'darwin' ? 68 : 0)
         expect((await settingsMask.boundingBox())?.y).toBe(0)

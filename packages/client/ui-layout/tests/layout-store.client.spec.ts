@@ -25,6 +25,43 @@ describe('createLayoutStore', () => {
     })
   })
 
+  it('starts a phone-width page on the thread list and sets the narrow override directly', () => {
+    vi.stubGlobal('innerWidth', 390)
+    const { store, actions } = createLayoutStore().create()
+    expect(store.getSnapshot().layoutInfo.narrowExpanded).toBe(true)
+    actions.showNarrowSidebar(false)
+    expect(store.getSnapshot().layoutInfo.narrowExpanded).toBe(false)
+    actions.showNarrowSidebar(true)
+    expect(store.getSnapshot().layoutInfo.narrowExpanded).toBe(true)
+  })
+
+  it('restores the conversation when a phone page reloads its history entry', () => {
+    vi.stubGlobal('innerWidth', 390)
+    vi.stubGlobal('history', { state: { dshPhoneDepth: 1 } })
+    expect(createLayoutStore().create().store.getSnapshot().layoutInfo.narrowExpanded).toBe(false)
+  })
+
+  it.each(['data-platform', 'data-windows-titlebar'])('keeps the desktop app marked by %s off the phone thread list', (marker) => {
+    vi.stubGlobal('innerWidth', 390)
+    document.documentElement.setAttribute(marker, 'darwin')
+    try {
+      const { store, actions } = createLayoutStore().create()
+      const listShown = (): boolean => store.getSnapshot().layoutInfo.narrowExpanded
+      expect(listShown()).toBe(false)
+      actions.showNarrowSidebar(true)
+      actions.setViewportWidth(844)
+      expect(listShown()).toBe(false)
+      actions.showNarrowSidebar(true)
+      actions.setViewportWidth(390)
+      expect(listShown()).toBe(false)
+      actions.toggleSidebar()
+      actions.openRightbar(false, true)
+      expect(listShown()).toBe(false)
+    } finally {
+      document.documentElement.removeAttribute(marker)
+    }
+  })
+
   it('creates independent instances without browser persistence', () => {
     const write = vi.spyOn(Storage.prototype, 'setItem')
     const a = createLayoutStore().create()
@@ -61,6 +98,37 @@ describe('createLayoutStore', () => {
     expect(store.getSnapshot().layoutInfo).toMatchObject({ sidebar: 400, viewportWidth: 980, narrowExpanded: true })
     actions.toggleSidebar()
     expect(store.getSnapshot().layoutInfo).toMatchObject({ sidebar: 400, narrowExpanded: false })
+  })
+
+  it('keeps the phone thread list selected through a wide-layout round trip', () => {
+    const { store, actions } = createLayoutStore().create()
+    actions.setViewportWidth(390)
+    actions.showNarrowSidebar(true)
+    actions.setViewportWidth(844)
+    expect(store.getSnapshot().layoutInfo.narrowExpanded).toBe(true)
+    actions.setViewportWidth(390)
+    expect(store.getSnapshot().layoutInfo.narrowExpanded).toBe(true)
+  })
+
+  it('keeps the phone conversation selected through a wide-layout round trip', () => {
+    const { store, actions } = createLayoutStore().create()
+    actions.setViewportWidth(390)
+    actions.showNarrowSidebar(false)
+    actions.setViewportWidth(844)
+    expect(store.getSnapshot().layoutInfo.narrowExpanded).toBe(false)
+    actions.setViewportWidth(390)
+    expect(store.getSnapshot().layoutInfo.narrowExpanded).toBe(false)
+  })
+
+  it('still drops the drawer override on both sides of a wide-layout round trip', () => {
+    const { store, actions } = createLayoutStore().create()
+    actions.setViewportWidth(700)
+    actions.showNarrowSidebar(true)
+    actions.setViewportWidth(844)
+    expect(store.getSnapshot().layoutInfo.narrowExpanded).toBe(false)
+    actions.showNarrowSidebar(true)
+    actions.setViewportWidth(700)
+    expect(store.getSnapshot().layoutInfo.narrowExpanded).toBe(false)
   })
 
   it('clears the manual override only when crossing 1024px', () => {
@@ -209,6 +277,14 @@ describe('right panel', () => {
     actions.closeRightbar()
     actions.openRightbar(true, false)
     expect(store.getSnapshot().layoutInfo.narrowExpanded).toBe(false)
+  })
+
+  it('keeps a phone on its thread list when the right panel opens', () => {
+    const { store, actions } = createLayoutStore().create()
+    actions.setViewportWidth(390)
+    actions.showNarrowSidebar(true)
+    actions.openRightbar(false, true)
+    expect(store.getSnapshot().layoutInfo.narrowExpanded).toBe(true)
   })
 
   it('keeps the wide sidebar preference and never opens a closed right panel on resize', () => {

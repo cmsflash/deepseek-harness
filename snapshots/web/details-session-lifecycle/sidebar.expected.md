@@ -419,9 +419,7 @@
     1000
   ],
   "columns": [
-    0,
-    599,
-    0
+    599
   ],
   "columnTransition": "none",
   "expanded": true,

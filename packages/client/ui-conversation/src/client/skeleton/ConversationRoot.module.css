@@ -787,3 +787,10 @@
 .embeddedBody[data-content-phase='settling'] :where(:scope, *) .composerSeat {
   visibility: hidden;
 }
+
+@media (max-width: 640px) {
+  /* The frame's back button floats over this corner. */
+  .header {
+    padding-left: 60px;
+  }
+}

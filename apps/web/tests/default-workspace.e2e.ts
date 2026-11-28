@@ -8,7 +8,7 @@ import {
   assertFinalWorkspaceSnapshot, captureStableAria, compareOrRefreshGolden, fixtureUserPrompts, launchWebScaffold,
   selectedSessionFixture, watchConsole, webSnapshotMode,
 } from './scaffold.ts'
-import { newEnglishPage, saveFailureShot } from './support.ts'
+import { newEnglishPage, saveFailureShot, showPhoneConversation } from './support.ts'
 
 const FIXTURE = fileURLToPath(new URL('../../../snapshots/web/fresh-round-trip/session.v3.jsonl', import.meta.url))
 const EXPECTED = fileURLToPath(new URL('../../../snapshots/web/default-workspace/ui.expected.md', import.meta.url))
@@ -81,6 +81,7 @@ describe.skipIf(MODE === 'record')('web e2e: default Workspace', () => {
         isMobile: true, hasTouch: true,
       })
       await page.goto(scaffold.authenticatedUrl)
+      await showPhoneConversation(page)
       const trigger = page.getByRole('button', { name: 'Choose workspace', exact: true })
       await trigger.getByText('Default workspace', { exact: true }).waitFor()
       await trigger.tap()

@@ -17,6 +17,7 @@ import type { PanelInfo } from './service.ts'
 import { AppFrame } from './AppFrame.tsx'
 import type { AppFrameInjected } from './AppFrame.tsx'
 import { createLayoutStore } from './stores.ts'
+import { desktopApp, phoneDepth, syncPhoneHistory } from './phone-history.ts'
 import { LayoutController } from './service.ts'
 import type { ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
 import { en, ja, es, fr, de, ru, pt, zh } from './shortcut-locales.ts'
@@ -149,6 +150,8 @@ export interface RightbarOwnerProps {
   width: number
   /** Current frame width in px. */
   viewportWidth: number
+  /** Whether the panel is the top level of the phone's full-screen view stack. */
+  phoneView: boolean
   /**
    * Whether a normal right panel can retain 300px beside a 300px center.
    * Before a narrow opening, includes the space from collapsing the left sidebar.
@@ -193,6 +196,18 @@ export function apply(ctx: ClientContext): void {
     }
     const layout = new LayoutController(instance.actions, id =>
       ctx.slots.entries('main').some(entry => entry.options.key === id), panelInfo)
+    const readFacts = () => ({ ...instance.getSnapshot().layoutInfo, desktopApp: desktopApp() })
+    const navigateBack = (): void => {
+      const depth = phoneDepth(readFacts())
+      if (depth === 2) layout.dismissRightbar()
+      else if (depth === 1) instance.actions.showNarrowSidebar(true)
+    }
+    const disposeHistory = syncPhoneHistory({
+      read: readFacts,
+      subscribe: listener => instance.subscribe(listener),
+      showList: (shown) => { instance.actions.showNarrowSidebar(shown) },
+      dismissRightbar: () => { layout.dismissRightbar() },
+    }, window)
     const disposePanelInfo = ctx.slots.provideRoot({ hooks: { panelInfo: layout.panelInfo } })
     const disposeService = ctx.reflect.provide('layout', layout)
     const disposeRegistration = ctx.slots.register({
@@ -207,7 +222,7 @@ export function apply(ctx: ClientContext): void {
         'shell.leading': { kind: 'single', scope: 'root' },
       },
       store,
-      inject: (): AppFrameInjected => ({ hooks: { foldedLandscape } }),
+      inject: (): AppFrameInjected => ({ hooks: { foldedLandscape }, navigateBack }),
     }, AppFrame)
     const disposeShortcut = ctx.shortcuts.register({
       id: 'sidebar.left.toggle' as ShortcutCommandId, label: () => t('toggle'), aliases: ['sidebar', 'toggle left sidebar'],
@@ -227,6 +242,7 @@ export function apply(ctx: ClientContext): void {
     retainMainPanels()
     return () => {
       disposeShortcut()
+      disposeHistory()
       layout.dispose()
       disposePanels()
       disposeRegistration()

@@ -28,11 +28,13 @@ it.each(['light', 'dark'] as const)('keeps the macOS drawer opaque and excludes 
   try {
     const browser = await chromium.launch()
     try {
-      const page = await browser.newPage({ viewport: { width: 520, height: 680 }, colorScheme, locale: 'en-US' })
+      const page = await browser.newPage({ viewport: { width: 700, height: 680 }, colorScheme, locale: 'en-US' })
       await page.goto(scaffold.authenticatedUrl)
       const opener = page.getByRole('button', { name: 'Open sidebar', exact: true })
       await opener.waitFor()
       await page.evaluate(() => { document.documentElement.dataset.platform = 'darwin' })
+      // An unmarked page boots as the phone view stack at the desktop app's 520px minimum width.
+      await page.setViewportSize({ width: 520, height: 680 })
       await opener.click()
       const drawer = page.getByRole('dialog', { name: 'Navigation', exact: true })
       await drawer.waitFor()
@@ -248,7 +250,7 @@ it('overlays the conversation and closes after navigation without losing its sid
     await scaffold.ctx.sessionController.rename({ sessionId, title: 'Drawer navigation' })
     const browser = await chromium.launch()
     try {
-      const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, locale: 'en-US' })
+      const page = await browser.newPage({ viewport: { width: 700, height: 844 }, hasTouch: true, locale: 'en-US' })
       const console = watchConsole(page)
       await page.goto(scaffold.authenticatedUrl)
       const opener = page.getByRole('button', { name: 'Open sidebar', exact: true })
@@ -270,7 +272,7 @@ it('overlays the conversation and closes after navigation without losing its sid
       await drawer.waitFor()
       await assertMaskFade(frame, 0, 1)
       await expect.poll(() => main.boundingBox()).toEqual(closed)
-      expect(closed?.width).toBe(390)
+      expect(closed?.width).toBe(700)
       expect(await main.evaluate(el => el.closest('[inert]') !== null)).toBe(true)
       expect(await page.locator('[data-side="sidebar"]').count()).toBe(0)
       const workspaceRow = drawer.locator('[data-row-key^="workspace:"]').first()
@@ -317,7 +319,7 @@ it('overlays the conversation and closes after navigation without losing its sid
       await page.setViewportSize({ width: 768, height: 844 })
       await frame.waitFor({ state: 'detached' })
       expect(await tabInset()).toBeCloseTo(28, 1)
-      await page.setViewportSize({ width: 390, height: 844 })
+      await page.setViewportSize({ width: 700, height: 844 })
       await frame.waitFor()
       await opener.click()
       const selectedRow = drawer.getByRole('treeitem', { selected: true })
@@ -358,24 +360,24 @@ it('overlays the conversation and closes after navigation without losing its sid
       await drawer.waitFor({ state: 'hidden' })
       const pluginPanel = page.locator('[data-plugin-panel]')
       await pluginPanel.waitFor()
-      for (const width of [390, 767, 768]) {
+      for (const width of [700, 767, 768]) {
         await page.setViewportSize({ width, height: 844 })
         expect(await pluginPanel.evaluate(el => Number.parseFloat(getComputedStyle(el).paddingLeft)))
           .toBeCloseTo(width < 768 ? 20 : width * 0.04, 1)
       }
-      await page.setViewportSize({ width: 390, height: 844 })
+      await page.setViewportSize({ width: 700, height: 844 })
       await frame.waitFor()
       await opener.click()
       await drawer.getByRole('button', { name: 'Automation tasks', exact: true }).tap()
       await drawer.waitFor({ state: 'hidden' })
       const tasksContent = page.getByTestId('task-manager-page').locator('[class*="pageContent"]')
       await tasksContent.waitFor()
-      for (const width of [390, 767, 768]) {
+      for (const width of [700, 767, 768]) {
         await page.setViewportSize({ width, height: 844 })
         expect(await tasksContent.evaluate(el => Number.parseFloat(getComputedStyle(el).paddingLeft)))
           .toBeCloseTo(width < 768 ? 20 : width * 0.04, 1)
       }
-      await page.setViewportSize({ width: 390, height: 844 })
+      await page.setViewportSize({ width: 700, height: 844 })
       await frame.waitFor()
       await opener.click()
       await drawer.waitFor()
@@ -409,7 +411,7 @@ it('overlays the conversation and closes after navigation without losing its sid
       await page.evaluate(() => { delete document.documentElement.dataset.platform })
       await expect.poll(() => main.evaluate(el => getComputedStyle(el).paddingTop)).toBe('48px')
 
-      await page.setViewportSize({ width: 390, height: 844 })
+      await page.setViewportSize({ width: 700, height: 844 })
       await drawer.waitFor({ state: 'hidden' })
       await opener.tap()
       await drawer.getByRole('button', { name: 'New session', exact: true }).last().tap()
@@ -442,7 +444,7 @@ it('overlays the conversation and closes after navigation without losing its sid
       })
       // The shell's keyboard fit sizes the mount point by the visible height and never translates it.
       const root = page.locator('#root')
-      await expect.poll(() => root.boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 360 })
+      await expect.poll(() => root.boundingBox()).toEqual({ x: 0, y: 0, width: 700, height: 360 })
       const fittedEditorBox = (await editor.boundingBox())!
       expect(fittedEditorBox.x).toBe(homeEditorBox!.x)
       expect(fittedEditorBox.width).toBe(homeEditorBox!.width)
@@ -452,7 +454,7 @@ it('overlays the conversation and closes after navigation without losing its sid
         Object.defineProperty(window.visualViewport!, 'offsetTop', { configurable: true, value: 80 })
         window.visualViewport!.dispatchEvent(new Event('scroll'))
       })
-      await expect.poll(() => root.boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 360 })
+      await expect.poll(() => root.boundingBox()).toEqual({ x: 0, y: 0, width: 700, height: 360 })
       expect(await editor.boundingBox()).toEqual(fittedEditorBox)
       await expect.poll(async () => (await main.boundingBox())?.height).toBe(360)
       await opener.tap()
@@ -468,7 +470,7 @@ it('overlays the conversation and closes after navigation without losing its sid
       const settingsBox = (await settings.boundingBox())!
       expect(settingsBox.x).toBeGreaterThanOrEqual(0)
       expect(settingsBox.y).toBeGreaterThanOrEqual(0)
-      expect(settingsBox.x + settingsBox.width).toBeLessThanOrEqual(390)
+      expect(settingsBox.x + settingsBox.width).toBeLessThanOrEqual(700)
       expect(settingsBox.y + settingsBox.height).toBeLessThanOrEqual(844)
       const closeSettings = settings.getByRole('button', { name: 'Close', exact: true })
       const closeBox = (await closeSettings.boundingBox())!
@@ -479,11 +481,11 @@ it('overlays the conversation and closes after navigation without losing its sid
       await expect.poll(() => searchWithKeyboard.inputValue()).toBe('retained search')
       await restoreViewport.evaluate((restore) => { restore() })
       await restoreViewport.dispose()
-      await expect.poll(() => root.boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 844 })
+      await expect.poll(() => root.boundingBox()).toEqual({ x: 0, y: 0, width: 700, height: 844 })
       await expect.poll(async () => (await drawer.boundingBox())?.height).toBe(844)
       await frame.evaluate((el) => { el.scrollLeft = 10 })
       expect(await frame.evaluate(el => el.scrollLeft)).toBe(0)
-      await expect.poll(() => mask.boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 844 })
+      await expect.poll(() => mask.boundingBox()).toEqual({ x: 0, y: 0, width: 700, height: 844 })
       await expect.poll(() => drawer.evaluate((el) => {
         const frame = el.closest('[data-sidebar-drawer]')!
         let column = el
@@ -495,7 +497,7 @@ it('overlays the conversation and closes after navigation without losing its sid
       await page.setViewportSize({ width: 844, height: 390 })
       await expect.poll(async () => (await root.boundingBox())?.height).toBe(390)
       await expect.poll(() => frame.count()).toBe(0)
-      await page.setViewportSize({ width: 390, height: 844 })
+      await page.setViewportSize({ width: 700, height: 844 })
       await expect.poll(async () => (await root.boundingBox())?.height).toBe(844)
       await expect.poll(() => frame.count()).toBe(1)
 
@@ -543,7 +545,7 @@ it('overlays the conversation and closes after navigation without losing its sid
         await posture.detach()
       }
 
-      const pointerPage = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: 'en-US' })
+      const pointerPage = await browser.newPage({ viewport: { width: 700, height: 844 }, locale: 'en-US' })
       try {
         await pointerPage.goto(scaffold.authenticatedUrl)
         await pointerPage.getByRole('button', { name: 'Open sidebar', exact: true }).click()
@@ -566,7 +568,7 @@ it('overlays the conversation and closes after navigation without losing its sid
           expect(await tooltip.evaluate(el => el.closest('[data-slot="sidebar"]'))).toBeNull()
           const box = (await tooltip.boundingBox())!
           expect(box.x).toBeGreaterThanOrEqual(12)
-          expect(box.x + box.width).toBeLessThanOrEqual(378)
+          expect(box.x + box.width).toBeLessThanOrEqual(688)
         }
         const pointerRow = pointerPage.getByRole('treeitem').filter({ has: pointerPage.getByText('Drawer navigation', { exact: true }) })
         await pointerRow.click()
@@ -600,7 +602,7 @@ it('overlays the conversation and closes after navigation without losing its sid
       expect(console.pageErrors).toEqual([])
       expect(console.warnings).toEqual([])
       const result = [
-        '390px: closed sidebar has no rail; main width 390px',
+        '700px: closed sidebar has no rail; main width 700px',
         'open: main geometry retained; background inert; no resize handle',
         'close: Session navigation, Plugins navigation, mask and Escape',
         'retained: sidebar DOM and opener focus',
@@ -613,7 +615,7 @@ it('overlays the conversation and closes after navigation without losing its sid
         'simulated keyboard: homepage and drawer retain 844px layout height without following the 360px visual viewport; Settings stays within the viewport',
         'keyboard close: layout height stays 844px; sidebar search retained; Settings close remains reachable',
         'shell coverage: drawer backing and mask cover 844px without synthetic safe-area insets',
-        'rotation: 844x390 then 390x844 restores shell height and sidebar breakpoint',
+        'rotation: 844x390 then 700x844 restores shell height and sidebar breakpoint',
         'folded landscape: 951px frame splits at 475.5px without a resize handle; unfolding restores 280px and search focus; portrait retains the drawer',
         'fold transitions: sidebar controls follow the divider in both directions; reduced motion changes width without animation',
         'drawer mask: opacity transitions from 0 to 1 on open and 1 to 0 on close',
@@ -623,7 +625,7 @@ it('overlays the conversation and closes after navigation without losing its sid
         'touch selected Session: More remains visible; update time is hidden; pinned rows offer Unpin before More with Workspace action spacing',
         'touch Workspace: actions appear only while expanded, including after folding the focused row',
         'fine pointer: folded Workspace actions remain available on hover',
-        'fine pointer: selected Session actions stay hidden until hover, including at 390px',
+        'fine pointer: selected Session actions stay hidden until hover, including at 700px',
       ].join('\n')
       await compareOrRefreshGolden(fileURLToPath(new URL('./expected/sidebar-drawer.expected.md', import.meta.url)), result, webSnapshotMode())
     } finally {
@@ -699,12 +701,14 @@ it('keeps drawer shortcuts and hit targets above fullscreen and floating right p
       await row.hover()
       const card = page.getByRole('button', { name: 'Copy: Drawer overlay checks', exact: true })
       await card.waitFor()
-      await page.setViewportSize({ width: 390, height: 844 })
+      await page.setViewportSize({ width: 700, height: 844 })
       await card.waitFor({ state: 'hidden' })
       expect(await row.count()).toBe(1)
       const drawer = page.getByRole('dialog', { name: 'Navigation', exact: true })
+      // Non-phone drawers do not switch panels fullscreen automatically.
+      await panel.locator('[data-sidebar-right-mode]').click()
       await expect.poll(() => panel.getAttribute('data-sidebar-right-panel')).toBe('fullscreen')
-      const assertAboveRightPanel = async (coveredPoint?: { x: number; y: number }) => {
+      const assertAboveRightPanel = async (coveredPoint?: { x: number; y: number }, target: Locator = panel) => {
         await page.locator('[data-sidebar-drawer][data-sidebar-collapsed]').waitFor()
         await page.keyboard.press(toggle)
         await drawer.waitFor()
@@ -725,7 +729,7 @@ it('keeps drawer shortcuts and hit targets above fullscreen and floating right p
         await expect.poll(() => drawer.getByPlaceholder('Search session names').evaluate(el => document.activeElement === el)).toBe(true)
         await page.keyboard.press(toggle)
         await drawer.waitFor({ state: 'hidden' })
-        expect(await panel.evaluate(el => el.closest('[inert]') === null)).toBe(true)
+        expect(await target.evaluate(el => el.closest('[inert]') === null)).toBe(true)
       }
       await page.keyboard.press(`${primary}+Alt+k`)
       await drawer.waitFor()
@@ -734,6 +738,7 @@ it('keeps drawer shortcuts and hit targets above fullscreen and floating right p
       await page.keyboard.press(toggle)
       await drawer.waitFor({ state: 'hidden' })
       await assertAboveRightPanel()
+      await panel.locator('[data-sidebar-right-mode]').click()
       await page.setViewportSize({ width: 1280, height: 844 })
       await expect.poll(() => panel.getAttribute('data-sidebar-right-panel')).toBe('push')
       const tab = panel.locator('[data-dockkit-tab]').filter({ hasText: 'Files' })
@@ -745,13 +750,13 @@ it('keeps drawer shortcuts and hit targets above fullscreen and floating right p
       } finally { await page.mouse.up() }
       const floating = page.locator('[data-dockkit-float]')
       await floating.waitFor()
-      await page.setViewportSize({ width: 390, height: 844 })
+      await page.setViewportSize({ width: 700, height: 844 })
       const box = (await floating.boundingBox())!
-      expect(box.x).toBeLessThan(390)
+      expect(box.x).toBeLessThan(700)
       expect(box.x + box.width).toBeGreaterThan(0)
-      const point = { x: (Math.max(0, box.x) + Math.min(390, box.x + box.width)) / 2, y: box.y + 40 }
+      const point = { x: (Math.max(0, box.x) + Math.min(700, box.x + box.width)) / 2, y: box.y + 40 }
       await expect.poll(() => floating.evaluate((el, at) => el.contains(document.elementFromPoint(at.x, at.y)), point)).toBe(true)
-      await assertAboveRightPanel(point)
+      await assertAboveRightPanel(point, floating)
     } finally {
       await browser.close()
     }
