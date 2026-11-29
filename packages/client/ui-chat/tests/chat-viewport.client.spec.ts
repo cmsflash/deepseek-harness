@@ -128,6 +128,76 @@ it.each([false, true])('releases only deferred preservation on independent scrol
   expect(resize).toHaveBeenCalledTimes(deferredOnly ? 0 : 1)
 })
 
+function deferredFixture() {
+  const h = fixture()
+  const row = h.row(h.column, 'anchor', 200)
+  const placeholder = document.createElement('div')
+  placeholder.dataset.chatWindowPlaceholder = ''
+  row.append(placeholder)
+  h.column.scrollTop = 200
+  h.viewport.acknowledge(scrollMetrics(h.column))
+  h.viewport.beginPreserving(h.viewport.capturePosition(), true)
+  const scroll = vi.fn()
+  const resize = vi.fn(() => { h.viewport.preserve() })
+  onTestFinished(h.viewport.connect({ scroll, resize, scrollEnd: vi.fn(), interact: vi.fn() }))
+  return { ...h, scroll, resize }
+}
+
+it('releases deferred preservation on scrolling alone while bodies still mount', () => {
+  const h = deferredFixture()
+  // A touch drag keeps moving the scrollport after a mid-gesture scrollend began the preservation.
+  h.column.scrollTop = 160
+  h.column.dispatchEvent(new Event('scroll'))
+  expect(h.column.scrollTop).toBe(160)
+  expect(h.viewport.preserving).toBe(false)
+  expect(h.resize).not.toHaveBeenCalled()
+  expect(h.scroll).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ movedByReader: true }))
+})
+
+it('lets scrolling below the attribution threshold accumulate until it releases deferred preservation', () => {
+  const h = deferredFixture()
+  h.column.scrollTop = 200.3
+  h.column.dispatchEvent(new Event('scroll'))
+  expect(h.column.scrollTop).toBe(200.3)
+  expect(h.viewport.preserving).toBe(true)
+  h.column.scrollTop = 200.6
+  h.column.dispatchEvent(new Event('scroll'))
+  expect(h.column.scrollTop).toBe(200.6)
+  expect(h.viewport.preserving).toBe(false)
+  expect(h.resize).not.toHaveBeenCalled()
+  expect(h.scroll).toHaveBeenCalledOnce()
+})
+
+it('keeps deferred preservation through a scroll delivery that carries a layout change', () => {
+  const h = deferredFixture()
+  h.prepend(50)
+  h.column.scrollTop = 230
+  h.column.dispatchEvent(new Event('scroll'))
+  expect(h.column.scrollTop).toBe(250)
+  expect(h.viewport.preserving).toBe(true)
+  expect(h.scroll).not.toHaveBeenCalled()
+  // The compensated position is the baseline for the next delivery.
+  h.column.scrollTop = 300
+  h.column.dispatchEvent(new Event('scroll'))
+  expect(h.column.scrollTop).toBe(300)
+  expect(h.viewport.preserving).toBe(false)
+})
+
+it('releases deferred preservation when scrolling arrives with a compensated history commit', () => {
+  const h = deferredFixture()
+  h.viewport.commitHistory(() => { h.prepend(60) })
+  expect(h.column.scrollTop).toBe(260)
+  // The commit's own scroll delivery is not scrolling by the reader.
+  h.column.dispatchEvent(new Event('scroll'))
+  expect(h.viewport.preserving).toBe(true)
+  h.viewport.commitHistory(() => { h.prepend(40) })
+  h.column.scrollTop = 250
+  h.column.dispatchEvent(new Event('scroll'))
+  expect(h.column.scrollTop).toBe(250)
+  expect(h.viewport.preserving).toBe(false)
+  expect(h.scroll).toHaveBeenCalledOnce()
+})
+
 it.each([
   { count: 64, slot: false }, { count: 4096, slot: false },
   { count: 64, slot: true }, { count: 4096, slot: true },

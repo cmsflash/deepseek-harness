@@ -244,6 +244,26 @@ describe('Chat scroll: progressive history keeps the settled reader anchor', () 
     expect(h.top()).toBe(1_000)
   })
 
+  it('follows a touch gesture that keeps scrolling after a scrollend', () => {
+    const h = readableRows()
+    const placeholder = document.createElement('div')
+    placeholder.dataset.chatWindowPlaceholder = ''
+    h.row(0).append(placeholder)
+    fireEvent(h.scroller, new Event('touchstart', { bubbles: true }))
+    h.scroller.scrollTop = 600
+    fireEvent.scroll(h.scroller)
+    // A browser raises scrollend for a scroll write, or for momentum this touch stopped, with the finger down.
+    fireEvent(h.scroller, new Event('scrollend'))
+    h.scroller.scrollTop = 800
+    fireEvent.scroll(h.scroller)
+    expect(h.top()).toBe(800)
+    fireEvent(h.scroller, new Event('scrollend'))
+    h.grow(h.row(0), 100)
+    h.resize()
+    expect(h.screenTop(h.row(1))).toBe(-300)
+    expect(h.top()).toBe(900)
+  })
+
   it('allows browser-driven scrolling after the last deferred body without a page input event', () => {
     const h = readableRows()
     const placeholder = document.createElement('div')

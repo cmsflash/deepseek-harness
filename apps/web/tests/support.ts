@@ -123,10 +123,13 @@ export async function pinBrowserClock(page: Page): Promise<void> {
  * the recorded Web user-source timezone independently of the host timezone.
  * @param browser - Playwright browser owning the page.
  * @param height - Viewport height; width is fixed to the lane baseline.
+ * @param hasTouch - Whether the page reports a touch screen, so dispatched touch points scroll natively.
  * @returns the initialized page.
  */
-export async function newEnglishPage(browser: Browser, height = 1000): Promise<Page> {
-  return await browser.newPage({ viewport: { width: 1680, height }, locale: 'en-US', timezoneId: 'Asia/Shanghai' })
+export async function newEnglishPage(browser: Browser, height = 1000, hasTouch = false): Promise<Page> {
+  return await browser.newPage({
+    viewport: { width: 1680, height }, locale: 'en-US', timezoneId: 'Asia/Shanghai', hasTouch,
+  })
 }
 
 /**
