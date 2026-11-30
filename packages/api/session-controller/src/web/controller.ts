@@ -9,7 +9,8 @@ import { entryFor } from '../history-shared/paging.ts'
 import { EventListener, ListenerBuffer } from '../history/listener.ts'
 import { history, projections, resolveHistoryRequest, validateObservationAddress } from '../history/controller.ts'
 import type { HistoryTurnUsage } from '../history-shared/turn-usage.ts'
-import type { SessionFollowFrame, SessionFollowRequest } from '../types.ts'
+import type { ProjectionChanges } from '../projection-changes.ts'
+import type { SessionFollowFrame, SessionFollowRequest, SessionProjectionBaseline } from '../types.ts'
 
 /** The snapshot or resumed opening a follow yields before its queued frames. */
 type Opening = Extract<SessionFollowFrame, { readonly type: 'snapshot' | 'resumed' }>
@@ -26,12 +27,14 @@ export class WebController {
    * @param historyController - passive reading and listener construction.
    * @param promote - background activation requested before an opening snapshot is delivered.
    * @param resumeEventLimit - most events a resumed opening may carry; a larger gap opens with a snapshot, and 0 disables resume.
+   * @param changes - the record of observed projection changes, read to leave out values a requester holds.
    */
   constructor(
     private readonly ctx: Context,
     private readonly historyController: HistoryController,
     private readonly promote: (observation: SessionObservation) => void,
     private readonly resumeEventLimit: number,
+    private readonly changes: ProjectionChanges,
   ) {}
 
   /**
@@ -50,8 +53,13 @@ export class WebController {
    * live log no longer has the opening's link at the opening cursor, so the
    * Client reconnects with its stale link and gets a snapshot.
    * Each `turn/end`, in the opening and after it, carries its complete turn's accounting.
+   * The opening's projections block carries the chain link at its cut. With
+   * `request.projections`, it leaves out the values the requester's version
+   * holds and lists their keys in `retained`: every key when the version is
+   * at the block's cut, otherwise the keys whose last change this Host
+   * observed in the live Session is at or before the version.
    * @param request - Session identity, page budget, step detail, assistant output, optional stored
-   *   lines, optional resume point and activation (default false).
+   *   lines, optional resume point, optional held projections version and activation (default false).
    * @param signal - cancellation for opening and streaming.
    * @returns an opening followed by uncovered queued increments.
    */
@@ -76,6 +84,11 @@ export class WebController {
       && continuesLog(observation, request.resume, this.resumeEventLimit)
       ? request.resume
       : undefined
+    const held = request.projections
+    const block = (): SessionProjectionBaseline => {
+      const whole = projections(observation)
+      return held === undefined ? whole : this.changes.relativeTo(sessionId, whole, held, observation.chain)
+    }
     let perCut: { readonly cursor: number; readonly turnUsage: HistoryTurnUsage }
     let opening: Opening
     if (resume === undefined) {
@@ -84,7 +97,7 @@ export class WebController {
       opening = {
         type: 'snapshot',
         header: { ...observation.header },
-        projections: projections(observation),
+        projections: block(),
         ...computed.page,
       }
     } else {
@@ -98,7 +111,7 @@ export class WebController {
         after: resume.afterSeq,
         cursor: computed.page.cursor,
         records: computed.page.records,
-        projections: projections(observation),
+        projections: block(),
       }
     }
     const turnUsage = perCut.turnUsage

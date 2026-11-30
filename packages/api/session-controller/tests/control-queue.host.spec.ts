@@ -5,6 +5,7 @@ import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SessionControlController } from '../src/control.ts'
+import { ProjectionChanges } from '../src/projection-changes.ts'
 import type { SessionControlFrame } from '../src/types.ts'
 import {
   mountAgentLoopTestDependencies,
@@ -34,7 +35,7 @@ async function harness(): Promise<{
   await mountAgentLoopTestDependencies(ctx)
   const loop = await mountAgentLoopTestHarness(ctx)
   const agent = await loop.create(SessionId('queue-session'))
-  return { ctx, control: new SessionControlController(ctx), agent, inbox: agent.inbox }
+  return { ctx, control: new SessionControlController(ctx, new ProjectionChanges()), agent, inbox: agent.inbox }
 }
 
 function message(text: string, source: 'user' | 'plugin' = 'user') {
@@ -96,7 +97,7 @@ describe('Session control Inbox projection', () => {
     ownedContexts.add(ctx)
     await mountAgentLoopTestDependencies(ctx)
     const loop = await mountAgentLoopTestHarness(ctx)
-    const control = new SessionControlController(ctx)
+    const control = new SessionControlController(ctx, new ProjectionChanges())
     const agent = await loop.create(SessionId('late-projection-queue'))
     const { inbox } = agent
     const abort = new AbortController()

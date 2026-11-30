@@ -40,6 +40,6 @@ Host 为它持有的每份日志维护一条会话日志链：覆盖该日志各
 
 ## 后果
 
-重连只传输断线期间写入的事件以及 projection 和 Assistant baseline，并保留读者已加载的页面；Host 重启后，只要所持事件已写入，它仍会续接。每条记录因链接值增加约 74 字节，约占大型快照的 2%；冷读要为每一行求哈希，约每个 3.3 KB 事件 1.6 µs。Client 自身不校验链接值，它原样返回 Host 给出的链接值，而[浏览器本地 Session 副本](2026-11-07-browser-local-session-copy.zh.md)会从收到的存储文本算出同一条链。没有链接值的记录无法作为续接起点：只剩由不保留链的持久化后端提供的日志，因为读迁移的日志现在自带预置链。projection baseline 仍是完整的；其中的 turn outline 每轮约增加 200 字节。`resumed` 开场不携带更早历史的边界或 step digest，因此不会改变 `hasMore`。若 Host 的日志丢失或改写了所持事件，它以快照应答，窗口可能因此后退；以前的 Client 会把这种重连当作协议违规而失败。
+重连只传输断线期间写入的事件以及 projection 和 Assistant baseline，并保留读者已加载的页面；Host 重启后，只要所持事件已写入，它仍会续接。每条记录因链接值增加约 74 字节，约占大型快照的 2%；冷读要为每一行求哈希，约每个 3.3 KB 事件 1.6 µs。Client 自身不校验链接值，它原样返回 Host 给出的链接值，而[浏览器本地 Session 副本](2026-11-07-browser-local-session-copy.zh.md)会从收到的存储文本算出同一条链。没有链接值的记录无法作为续接起点：只剩由不保留链的持久化后端提供的日志，因为读迁移的日志现在自带预置链。projection baseline 略去页面已持有的值（见[带版本的投影投递](2026-11-30-versioned-projection-delivery.zh.md)）；否则其中的 turn outline 每轮约增加 200 字节。`resumed` 开场不携带更早历史的边界或 step digest，因此不会改变 `hasMore`。若 Host 的日志丢失或改写了所持事件，它以快照应答，窗口可能因此后退；以前的 Client 会把这种重连当作协议违规而失败。
 
 只要浏览器持有某 Session 的事件，再次打开它就会续接：本地副本的 warm 池会保留被释放的 Session 及其窗口和 follow，并在其 follow 暂停期间追加副本在该窗口之后存下的事件，持有已核验本地副本的线程则从副本打开，并以副本最新的一行作为恢复点，因此 Host 只发送其后的事件。两者都没有，或恢复点已不在 Host 的链上、或落后超过 `followResumeEvents` 个事件的 Session，以快照开场。本决策部分取代 [Session 历史与事件传输](2026-08-18-session-history-and-event-transport.zh.md)和 [Session observation](2026-08-25-session-observations-and-projection-owned-client-state.zh.md) 两篇 Note 中的重连规则，它们的其他决策保持不变。

@@ -1090,14 +1090,15 @@ workspaceDesktop(): { name: string; available: boolean; fileManager: 'finder' | 
 
 /**
  * Follow one Session log from a snapshot, or from the end of a window the caller already holds.
- * @param request - durable address, opening window, optional stored lines, and an optional resume
- *   point naming the newest held event and its chain link. With `lines`, records of a `resumed`
- *   opening and live event frames are stored lines wherever the Host checks them against its
- *   Session log chain.
+ * @param request - durable address, opening window, optional stored lines, an optional resume
+ *   point naming the newest held event and its chain link, and the projections version the
+ *   caller holds. With `lines`, records of a `resumed` opening and live event frames are stored
+ *   lines wherever the Host checks them against its Session log chain.
  * @param signal - cancellation owned by the Remote stream carrier.
  * @returns a complete opening snapshot, or a `resumed` opening holding only the
  *   events after the resume point, followed by gap-free durable event frames and
- *   optional cursorless assistant-stream frames.
+ *   optional cursorless assistant-stream frames. With `projections`, the opening's
+ *   projections block leaves out the values that version holds and lists their keys.
  */
 @Remote({ mode: 'stream' }) follow(request: SessionFollowRequest, signal: AbortSignal): AsyncIterable<SessionFollowFrame>
 
@@ -1105,17 +1106,22 @@ workspaceDesktop(): { name: string; available: boolean; fileManager: 'finder' | 
  * Read exact projections, returning cached hints only when migration is required.
  * @param request - Session whose current values are required.
  * @param signal - cancellation for the Session read.
- * @returns a sequenced baseline, cached hints when migration is deferred, or null when absent.
+ * @returns a sequenced baseline with the Session log chain link at its cut when the Host keeps
+ *   a chain, cached hints when migration is deferred, or null when absent.
  */
 @Remote('projections') projections(request: SessionProjectionsRequest, signal: AbortSignal): Promise<SessionProjectionsValue>
 
 /**
- * Stream a complete live-control baseline followed by replacement frames.
- * @param request - Sessions the Client already holds.
+ * Stream a live-control baseline followed by change frames.
+ * @param request - Sessions the Client already holds, and whether it applies splices and
+ *   blocks that list retained keys.
  * @param signal - cancellation owned by the Remote stream carrier.
- * @returns one complete baseline, holding the Sessions the caller's checkpoints
- *   do not cover and listing the retained ones by identity, followed by live
- *   replacement frames.
+ * @returns one baseline, holding the Sessions the caller's versions do not
+ *   cover and listing the retained ones by identity, followed by live change
+ *   frames; with `delta`, a block leaves out the values the caller's version
+ *   holds, and an array value can arrive as a splice of its earlier value.
+ *   A non-owner receives only the Sessions its access admits, and no frame
+ *   link for a Session this stream withheld a block, an identity, or a frame of.
  */
 @Remote({ mode: 'stream' }) async *control(request: SessionControlRequest, signal: AbortSignal): AsyncIterable<SessionControlFrame>
 ```

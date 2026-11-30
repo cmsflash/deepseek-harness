@@ -2744,20 +2744,20 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: '@Remote({ mode: \'stream\' }) follow(request: SessionFollowRequest, signal: AbortSignal): AsyncIterable<SessionFollowFrame>',
         description: 'Follow one Session log from a snapshot, or from the end of a window the caller already holds.',
-        parameters: [{ name: 'request', description: 'durable address, opening window, optional stored lines, and an optional resume point naming the newest held event and its chain link. With `lines`, records of a `resumed` opening and live event frames are stored lines wherever the Host checks them against its Session log chain.' }, { name: 'signal', description: 'cancellation owned by the Remote stream carrier.' }],
-        returns: 'a complete opening snapshot, or a `resumed` opening holding only the events after the resume point, followed by gap-free durable event frames and optional cursorless assistant-stream frames.',
+        parameters: [{ name: 'request', description: 'durable address, opening window, optional stored lines, an optional resume point naming the newest held event and its chain link, and the projections version the caller holds. With `lines`, records of a `resumed` opening and live event frames are stored lines wherever the Host checks them against its Session log chain.' }, { name: 'signal', description: 'cancellation owned by the Remote stream carrier.' }],
+        returns: 'a complete opening snapshot, or a `resumed` opening holding only the events after the resume point, followed by gap-free durable event frames and optional cursorless assistant-stream frames. With `projections`, the opening\'s projections block leaves out the values that version holds and lists their keys.',
       },
       {
         signature: '@Remote(\'projections\') projections(request: SessionProjectionsRequest, signal: AbortSignal): Promise<SessionProjectionsValue>',
         description: 'Read exact projections, returning cached hints only when migration is required.',
         parameters: [{ name: 'request', description: 'Session whose current values are required.' }, { name: 'signal', description: 'cancellation for the Session read.' }],
-        returns: 'a sequenced baseline, cached hints when migration is deferred, or null when absent.',
+        returns: 'a sequenced baseline with the Session log chain link at its cut when the Host keeps a chain, cached hints when migration is deferred, or null when absent.',
       },
       {
         signature: '@Remote({ mode: \'stream\' }) async *control(request: SessionControlRequest, signal: AbortSignal): AsyncIterable<SessionControlFrame>',
-        description: 'Stream a complete live-control baseline followed by replacement frames.',
-        parameters: [{ name: 'request', description: 'Sessions the Client already holds.' }, { name: 'signal', description: 'cancellation owned by the Remote stream carrier.' }],
-        returns: 'one complete baseline, holding the Sessions the caller\'s checkpoints do not cover and listing the retained ones by identity, followed by live replacement frames.',
+        description: 'Stream a live-control baseline followed by change frames.',
+        parameters: [{ name: 'request', description: 'Sessions the Client already holds, and whether it applies splices and blocks that list retained keys.' }, { name: 'signal', description: 'cancellation owned by the Remote stream carrier.' }],
+        returns: 'one baseline, holding the Sessions the caller\'s versions do not cover and listing the retained ones by identity, followed by live change frames; with `delta`, a block leaves out the values the caller\'s version holds, and an array value can arrive as a splice of its earlier value. A non-owner receives only the Sessions its access admits, and no frame link for a Session this stream withheld a block, an identity, or a frame of.',
       },
     ],
   },
@@ -8157,15 +8157,15 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionControlFrame',
-    declaration: 'export type SessionControlFrame = {\n    readonly type: \'baseline\';\n    readonly value: SessionControlBaseline;\n} | ({\n    readonly type: \'projection\';\n} & SessionProjectionUpdate);',
+    declaration: 'export type SessionControlFrame = {\n    readonly type: \'baseline\';\n    readonly value: SessionControlBaseline;\n} | ({\n    readonly type: \'projection\';\n} & SessionProjectionUpdate) | ({\n    readonly type: \'projection-splice\';\n} & SessionProjectionSplice);',
   },
   {
     name: 'SessionControlKnown',
-    declaration: 'export interface SessionControlKnown {\n    readonly sessionId: SessionId;\n    readonly asOfSeq: number;\n    readonly link: SessionChainLink;\n}',
+    declaration: 'export interface SessionControlKnown extends SessionProjectionsHeld {\n    readonly sessionId: SessionId;\n}',
   },
   {
     name: 'SessionControlRequest',
-    declaration: 'export interface SessionControlRequest {\n    readonly known?: readonly SessionControlKnown[];\n}',
+    declaration: 'export interface SessionControlRequest {\n    readonly known?: readonly SessionControlKnown[];\n    readonly delta?: true;\n}',
   },
   {
     name: 'SessionCreateRequest',
@@ -8289,7 +8289,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionFollowRequest',
-    declaration: 'export interface SessionFollowRequest extends Pick<SessionPageRequest, \'maxMessages\' | \'turnWindow\'> {\n    readonly address: SessionAddress;\n    readonly activate?: boolean;\n    readonly assistantStream?: true;\n    readonly stepDetail?: SessionStepDetail;\n    readonly resume?: SessionFollowResume;\n    readonly lines?: true;\n}',
+    declaration: 'export interface SessionFollowRequest extends Pick<SessionPageRequest, \'maxMessages\' | \'turnWindow\'> {\n    readonly address: SessionAddress;\n    readonly activate?: boolean;\n    readonly assistantStream?: true;\n    readonly stepDetail?: SessionStepDetail;\n    readonly resume?: SessionFollowResume;\n    readonly lines?: true;\n    readonly projections?: SessionProjectionsHeld;\n}',
   },
   {
     name: 'SessionFollowResume',
@@ -8473,7 +8473,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionProjectionBaseline',
-    declaration: 'export interface SessionProjectionBaseline {\n    readonly asOfSeq: number;\n    readonly values: SessionProjectionValues;\n    readonly link?: SessionChainLink;\n}',
+    declaration: 'export interface SessionProjectionBaseline {\n    readonly asOfSeq: number;\n    readonly values: SessionProjectionValues;\n    readonly link?: SessionChainLink;\n    readonly retained?: readonly string[];\n}',
   },
   {
     name: 'SessionProjectionChange',
@@ -8490,6 +8490,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionProjectionMap',
     declaration: 'export interface SessionProjectionMap {\n}',
+  },
+  {
+    name: 'SessionProjectionsHeld',
+    declaration: 'export interface SessionProjectionsHeld {\n    readonly asOfSeq: number;\n    readonly link: SessionChainLink;\n}',
+  },
+  {
+    name: 'SessionProjectionSplice',
+    declaration: 'export interface SessionProjectionSplice {\n    readonly sessionId: SessionId;\n    readonly key: string;\n    readonly seq: number;\n    readonly link?: SessionChainLink;\n    readonly base: number;\n    readonly length: number;\n    readonly start: number;\n    readonly items: readonly JsonValue[];\n}',
   },
   {
     name: 'SessionProjectionsRequest',
@@ -8513,7 +8521,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionProjectionUpdate',
-    declaration: 'export interface SessionProjectionUpdate {\n    readonly sessionId: SessionId;\n    readonly key: string;\n    readonly value: JsonValue;\n    readonly seq: number;\n}',
+    declaration: 'export interface SessionProjectionUpdate {\n    readonly sessionId: SessionId;\n    readonly key: string;\n    readonly value: JsonValue;\n    readonly seq: number;\n    readonly link?: SessionChainLink;\n}',
   },
   {
     name: 'SessionProjectionValue',

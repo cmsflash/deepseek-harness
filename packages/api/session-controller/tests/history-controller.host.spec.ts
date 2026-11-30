@@ -4,6 +4,7 @@ import SessionStore, { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HistoryController } from '../src/history/controller.ts'
 import { WebController } from '../src/web/controller.ts'
+import { ProjectionChanges } from '../src/projection-changes.ts'
 import { installSessionReadTestServices } from './test-remote.ts'
 
 const roots: Context[] = []
@@ -19,7 +20,9 @@ async function fixture() {
   await ctx.plugin(SessionStore)
   installSessionReadTestServices(ctx)
   const history = new HistoryController(ctx)
-  const web = new WebController(ctx, history, (observation) => { observation[Symbol.dispose]() }, 0)
+  const web = new WebController(
+    ctx, history, (observation) => { observation[Symbol.dispose]() }, 0, new ProjectionChanges(),
+  )
   const session = ctx.sessions.create(SessionId('history-target'), { meta: { cwd: '/history-test' } })
   const abort = new AbortController()
   aborters.push(abort)
@@ -160,7 +163,7 @@ describe('HistoryController passive reads', () => {
   it('does not promote a live Session when activation was requested', async () => {
     const f = await fixture()
     const promote = vi.fn()
-    const web = new WebController(f.ctx, f.history, promote, 0)
+    const web = new WebController(f.ctx, f.history, promote, 0, new ProjectionChanges())
     const stream = web.follow({ address: f.address, activate: true }, f.abort.signal)[Symbol.asyncIterator]()
     expect(await stream.next()).toMatchObject({ value: { type: 'snapshot' } })
     const pending = stream.next()

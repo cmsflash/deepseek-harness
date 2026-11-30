@@ -1503,12 +1503,42 @@ describe('Session Client stream adapters', () => {
     })
     stream.start()
     await vi.waitFor(() => { expect(accept).toHaveBeenCalledOnce() })
-    expect(remote.controlRequests).toEqual([{ known: [checkpoint] }])
+    // Every opening also states that this Client applies splices and blocks with retained keys.
+    expect(remote.controlRequests).toEqual([{ known: [checkpoint], delta: true }])
 
     held = []
     stream.restart()
     await vi.waitFor(() => { expect(accept).toHaveBeenCalledTimes(2) })
-    expect(remote.controlRequests).toEqual([{ known: [checkpoint] }, { known: [] }])
+    expect(remote.controlRequests).toEqual([{ known: [checkpoint], delta: true }, { known: [], delta: true }])
+    await stream.dispose()
+  })
+
+  it('offers the projection values the Session holds on each physical follow, read at that opening', async () => {
+    const remote = new ScriptedSessionRemote(
+      [
+        { frames: [snapshot(1, [entry(0), entry(1)])], terminal: new RemoteStreamCarrierError('lost') },
+        { frames: [resumed(1, 1, [])], terminal: new RemoteStreamCarrierError('lost again') },
+        { frames: [resumed(1, 1, [])], hold: true },
+      ],
+      [],
+    )
+    const versions = [undefined, { asOfSeq: 1, link: linkFor(1) }, { asOfSeq: 4, link: linkFor(4) }]
+    const held = vi.fn(() => versions.shift())
+    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, {
+      sessionId: SID,
+      full: () => false,
+      projections: held,
+      publish: vi.fn(),
+      failed: vi.fn(),
+    })
+
+    await stream.open({})
+    await vi.waitFor(() => { expect(remote.followRequests).toHaveLength(3) })
+
+    expect(held).toHaveBeenCalledTimes(3)
+    expect(remote.followRequests[0]).not.toHaveProperty('projections')
+    expect(remote.followRequests[1]?.projections).toEqual({ asOfSeq: 1, link: linkFor(1) })
+    expect(remote.followRequests[2]?.projections).toEqual({ asOfSeq: 4, link: linkFor(4) })
     await stream.dispose()
   })
 

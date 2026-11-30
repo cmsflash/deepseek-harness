@@ -32,6 +32,7 @@ import { decodeStoredLine } from '../src/history-shared/wire-event.ts'
 import { HistoryController } from '../src/history/controller.ts'
 import { EventListener } from '../src/history/listener.ts'
 import { WebController } from '../src/web/controller.ts'
+import { ProjectionChanges } from '../src/projection-changes.ts'
 import { installSessionReadTestServices, testSessionPersistence, testStoredChain } from './test-remote.ts'
 
 type Opening = Extract<SessionFollowFrame, { readonly type: 'snapshot' | 'resumed' }>
@@ -108,7 +109,9 @@ async function dispose(ctx: Context): Promise<void> {
 }
 
 const webOf = (ctx: Context): WebController =>
-  new WebController(ctx, new HistoryController(ctx), (observation) => { observation[Symbol.dispose]() }, 1000)
+  new WebController(
+    ctx, new HistoryController(ctx), (observation) => { observation[Symbol.dispose]() }, 1000, new ProjectionChanges(),
+  )
 
 async function fixture(resumeEventLimit = 1000, liveChain = true): Promise<Fixture> {
   const ctx = new Context()
@@ -119,6 +122,7 @@ async function fixture(resumeEventLimit = 1000, liveChain = true): Promise<Fixtu
   installSessionReadTestServices(ctx)
   const web = new WebController(
     ctx, new HistoryController(ctx), (observation) => { observation[Symbol.dispose]() }, resumeEventLimit,
+    new ProjectionChanges(),
   )
   const session = ctx.sessions.create(undefined, { meta: { cwd: '/workspace' } })
   if (liveChain) {

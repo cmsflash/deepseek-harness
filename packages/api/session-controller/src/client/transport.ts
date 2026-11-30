@@ -26,6 +26,7 @@ import type {
   SessionPage,
   SessionPageRequest,
   SessionProjectionBaseline,
+  SessionProjectionsHeld,
   SessionStepDetail,
 } from '../types.ts'
 import {
@@ -196,7 +197,10 @@ export type SessionControlStream = RemoteSnapshotStream<
 export interface SessionControlStreamOptions {
   /** Apply a complete baseline or one later update. */
   readonly accept: (frame: SessionControlFrame) => void
-  /** Read the Sessions whose projections this Client holds, once per physical generation. */
+  /**
+   * Read the Sessions whose projections the Client holds at a linked cut, once per
+   * opening; the baseline leaves out what those versions cover.
+   */
   readonly known: () => readonly SessionControlKnown[]
   /** Observe a retryable carrier loss before reconnection. */
   readonly carrierFailed?: (error: RemoteStreamCarrierError) => void
@@ -214,6 +218,12 @@ export interface SessionEventStreamOptions {
   readonly sessionId: SessionId
   /** Whether full history is currently required, passed to local reads as their `full` flag. */
   readonly full: () => boolean
+  /**
+   * Read the projection values the Session holds, once per physical follow.
+   * The opening's projections block then leaves out the values the Host can
+   * show to be unchanged; omitted or answering `undefined`, it carries every value.
+   */
+  readonly projections?: () => SessionProjectionsHeld | undefined
   /**
    * Map sharing identical local request headers inside one Session; omitted, the
    * stream keeps a private one, so the reads it serves do not share headers
@@ -240,7 +250,7 @@ export function createSessionControlStream(
 ): SessionControlStream {
   const stream = remote.$stream<SessionControlFrame>({
     name: 'session control stream',
-    open: signal => remote.session.control({ known: options.known() }, signal),
+    open: signal => remote.session.control({ known: options.known(), delta: true }, signal),
     ended: accepted => accepted
       ? new RemoteStreamCarrierError('session control stream ended without a terminal result')
       : new Error('session control stream ended before its opening snapshot'),
@@ -267,6 +277,7 @@ export class SessionEventStream extends RemoteJournalStream<
   private readonly source: SessionHistorySource | undefined
   private readonly sessionId: SessionId
   private readonly full: () => boolean
+  private readonly projections: (() => SessionProjectionsHeld | undefined) | undefined
   private headers: Map<string, JsonValue> | undefined
   private localFailureLogged = false
 
@@ -300,6 +311,7 @@ export class SessionEventStream extends RemoteJournalStream<
     this.source = options.source
     this.sessionId = options.sessionId
     this.full = options.full
+    this.projections = options.projections
     this.headers = options.sharedHeaders
   }
 
@@ -435,6 +447,7 @@ export class SessionEventStream extends RemoteJournalStream<
     let assistantRevision: number | undefined
     const resolved = this.resolveRequest(request)
     const resume = resumePoint(held)
+    const projections = this.projections?.()
     for await (const frame of this.remote.session.follow({
       address: this.address,
       activate: true,
@@ -442,6 +455,7 @@ export class SessionEventStream extends RemoteJournalStream<
       ...(this.source === undefined ? {} : { lines: true }),
       ...this.repairRequest(resolved),
       ...(resume === undefined ? {} : { resume }),
+      ...(projections === undefined ? {} : { projections }),
     }, signal)) {
       if (frame.type === 'line') {
         yield { type: 'entry', entry: lineEntryRecord(frame) }

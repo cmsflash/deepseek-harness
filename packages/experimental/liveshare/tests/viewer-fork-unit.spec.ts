@@ -359,6 +359,43 @@ describe('branch annotations', () => {
     expect(control[1]).toEqual({ type: 'baseline' })
     expect(control[2]).toEqual({ type: 'delta', value: { projections: {} } })
   })
+
+  it('keeps the retained keys of a partial block and relays change frames unchanged', async () => {
+    const h = harness({ child })
+    const lineageOf = (id: string) => h.fork.lineageFor('share-1', id, viewer)
+    const partial = { asOfSeq: 9, link: 'a'.repeat(64), values: {}, retained: ['title', 'turnOutline'] }
+
+    // A block that leaves out held values still states the branch facts, which no Host key retains.
+    const followed = await collect(h.fork.withLineageFrames((async function* () {
+      yield { type: 'snapshot', projections: partial }
+    })(), 'session/follow', 'child-1', lineageOf))
+    expect(followed[0]).toEqual({
+      type: 'snapshot',
+      // oxlint-disable-next-line typescript/no-unsafe-assignment -- typed test doubles and mock calls.
+      projections: { ...partial, values: { forkLineage: expect.anything() } },
+    })
+
+    const splice = {
+      type: 'projection-splice', sessionId: 'child-1', key: 'turnOutline', seq: 12, link: 'b'.repeat(64),
+      base: 9, length: 4, start: 3, items: [{ turn: 4 }],
+    }
+    const whole = { type: 'projection', sessionId: 'child-1', key: 'title', value: 'renamed', seq: 12 }
+    const control = await collect(h.fork.withLineageFrames((async function* () {
+      yield { type: 'baseline', value: { projections: { 'child-1': partial }, retained: ['source-1'] } }
+      yield splice
+      yield whole
+    })(), 'session/control', undefined, lineageOf))
+    expect(control[0]).toEqual({
+      type: 'baseline',
+      value: {
+        // oxlint-disable-next-line typescript/no-unsafe-assignment -- typed test doubles and mock calls.
+        projections: { 'child-1': { ...partial, values: { forkLineage: expect.anything() } } },
+        retained: ['source-1'],
+      },
+    })
+    expect(control[1]).toBe(splice)
+    expect(control[2]).toBe(whole)
+  })
 })
 
 async function collect(values: AsyncGenerator): Promise<unknown[]> {

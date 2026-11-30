@@ -380,20 +380,37 @@ export class SessionManager {
 
   /** Resident per-session projection store (create-on-demand; outlives instantiation). */
   private projectionStore(sessionId: SessionId): ProjectionValueStore {
-    let store = this.projectionStores.get(sessionId)
-    if (store === undefined) {
-      store = new ProjectionValueStore()
-      const projections = store
-      store.subscribeAny(() => {
-        // Newer history or control metadata corrects a resident Session's stale list hint.
-        if (projections.values().sessionListMetadata?.blank === false) {
-          this.sessions.get(sessionId)?.handleBlank(false)
-        }
-        this.notifier.markDirty()
-      })
-      this.projectionStores.set(sessionId, store)
-    }
+    const existing = this.projectionStores.get(sessionId)
+    if (existing !== undefined) return existing
+    const store: ProjectionValueStore = new ProjectionValueStore(() => { this.reloadProjections(sessionId, store) })
+    store.subscribeAny(() => {
+      // Newer history or control metadata corrects a resident Session's stale list hint.
+      if (store.values().sessionListMetadata?.blank === false) {
+        this.sessions.get(sessionId)?.handleBlank(false)
+      }
+      this.notifier.markDirty()
+    })
+    this.projectionStores.set(sessionId, store)
     return store
+  }
+
+  /**
+   * Read a Session's projections again after its store reported that it lacks
+   * a value the Host left out. A read already in flight may predate the change
+   * the store missed, so it is abandoned. The answer seeds the store whole, so
+   * it cannot report the store incomplete again. When the read fails, the store
+   * stays without a version: the load state reports the failure, the next
+   * control baseline and follow opening carry whole values, and the read is
+   * repeated by the next report, {@link refreshProjections} call, or Host generation.
+   * @param sessionId - Session whose store reported.
+   * @param store - the reporting store; one this manager no longer holds is ignored.
+   */
+  private reloadProjections(sessionId: SessionId, store: ProjectionValueStore): void {
+    if (this.disposed || this.projectionStores.get(sessionId) !== store) return
+    this.projectionInflight.get(sessionId)?.controller.abort()
+    this.projectionInflight.delete(sessionId)
+    this.projectionLoads.delete(sessionId)
+    void this.refreshProjections(sessionId)
   }
 
   /**
@@ -419,7 +436,12 @@ export class SessionManager {
           if (value !== null) {
             switch (value.kind) {
               case 'sequenced':
-                store.seed({ values: value.values, asOfSeq: sessionSeqCursor(value.asOfSeq) })
+                // The read names no held values, so its block is whole whatever else it carries.
+                store.seed({
+                  values: value.values,
+                  asOfSeq: sessionSeqCursor(value.asOfSeq),
+                  ...(value.link === undefined ? {} : { link: value.link }),
+                })
                 break
               case 'migration-required':
                 store.applyCached(value.values)
@@ -713,27 +735,38 @@ export class SessionManager {
   // ---- Live control and Host-event sinks ----
 
   /**
-   * Apply a complete control baseline or one later replacement frame.
-   * @param frame - baseline or live control replacement from Session Controller.
+   * Apply a control baseline or one later frame: a whole value, or an array
+   * value stated as a splice of the one the Session's store holds.
+   * @param frame - baseline or live control frame from Session Controller.
    */
   handleControlFrame(frame: SessionControlFrame): void {
-    if (frame.type === 'baseline') {
-      this.replaceControlBaseline(frame.value)
-      return
+    switch (frame.type) {
+      case 'baseline':
+        this.replaceControlBaseline(frame.value)
+        return
+      case 'projection':
+        this.projectionStore(frame.sessionId).apply(frame.key, frame.value, SessionSeq(frame.seq), frame.link)
+        break
+      case 'projection-splice':
+        this.projectionStore(frame.sessionId).applySplice(frame.key, { ...frame, seq: SessionSeq(frame.seq) })
+        break
+      /* v8 ignore next 2 -- closed control-frame union. */
+      default:
+        assertNever(frame, 'session control frame')
     }
-    this.projectionStore(frame.sessionId).apply(frame.key, frame.value, SessionSeq(frame.seq))
     this.notifier.markDirty()
   }
 
   /**
-   * Sessions whose control-baseline projections this Client holds at a linked cut.
-   * @returns one checkpoint per Session, in store order.
+   * Sessions whose projections this Client holds at a linked cut, whichever
+   * source seeded them: a control baseline, a follow opening, or a projections read.
+   * @returns one version per Session, in store order.
    */
   controlKnown(): readonly SessionControlKnown[] {
     const known: SessionControlKnown[] = []
     for (const [sessionId, store] of this.projectionStores) {
-      const checkpoint = store.controlCheckpoint()
-      if (checkpoint !== undefined) known.push({ sessionId, ...checkpoint })
+      const version = store.version()
+      if (version !== undefined) known.push({ sessionId, ...version })
     }
     return known
   }
@@ -742,7 +775,7 @@ export class SessionManager {
     for (const [sessionId, block] of Object.entries(baseline.projections)) {
       const store = this.projectionStore(sessionId as SessionId)
       const asOfSeq = sessionSeqCursor(block.asOfSeq)
-      store.seedControl({ ...block, asOfSeq })
+      store.seed({ ...block, asOfSeq })
     }
     // A retained Session keeps the values the Host just confirmed at their cut.
     // A Session the baseline leaves out keeps them too: a Host that restarted

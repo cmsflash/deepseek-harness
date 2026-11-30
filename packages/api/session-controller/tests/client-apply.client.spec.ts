@@ -133,8 +133,8 @@ describe('Session Controller Client apply', () => {
     client.connection.reconnect()
     await mock.streams.opened(CONTROL, 2)
     expect(mock.log.requests(CONTROL)).toEqual([
-      { known: [] },
-      { known: [{ sessionId, asOfSeq: 3, link }] },
+      { known: [], delta: true },
+      { known: [{ sessionId, asOfSeq: 3, link }], delta: true },
     ])
     expect(mock.log.streams(CONTROL)).toHaveLength(2)
   })

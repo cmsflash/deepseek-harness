@@ -13,6 +13,7 @@ import { SessionLogLink, type SessionLogChain } from '@deepseek-ai/dsh-session-p
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { titleProjectionDefinition } from '@deepseek-ai/dsh-session-title'
 import { SessionControlController } from '../src/control.ts'
+import { ProjectionChanges } from '../src/projection-changes.ts'
 import type {
   SessionChainLink,
   SessionControlBaseline,
@@ -58,7 +59,7 @@ async function harness(): Promise<Harness> {
     content: [{ type: 'text', text: 'first' }],
     source: { kind: 'user' },
   }), { surfaceOp: 'append' })
-  const control = new SessionControlController(ctx)
+  const control = new SessionControlController(ctx, new ProjectionChanges())
   return {
     ctx,
     control,
@@ -160,12 +161,14 @@ describe('Session control baselines', () => {
       expect(keys).toContain('title')
       const frames = []
       for (const _ of keys) frames.push((await iterator.next()).value)
-      expect(frames).toEqual(keys.map(key => ({
+      // Only the last frame of the announcement carries the chain link at its cut.
+      expect(frames).toEqual(keys.map((key, index) => ({
         type: 'projection',
         sessionId: later.id,
         key,
         value: (snapshot.values as Record<string, unknown>)[key],
         seq: later.seq - 1,
+        ...(index === keys.length - 1 ? { link: testLink(later.seq - 1) } : {}),
       })))
     } finally {
       abort.abort()

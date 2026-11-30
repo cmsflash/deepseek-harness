@@ -10,6 +10,7 @@ import type { MessageSource } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import { HistoryController } from '../src/history/controller.ts'
 import { WebController } from '../src/web/controller.ts'
+import { ProjectionChanges } from '../src/projection-changes.ts'
 import type { SessionFollowFrame, SessionPage, SessionWireEvent } from '@deepseek-ai/dsh-api-session-controller/types'
 import { createSessionTestRemote, installSessionReadTestServices } from './test-remote.ts'
 
@@ -61,7 +62,10 @@ async function harness(): Promise<{ ctx: Context }> {
 /** Initialize the independent snapshot owner and Web aggregation for direct journal tests. */
 async function controllers(ctx: Context): Promise<{ history: HistoryController; web: WebController }> {
   const history = new HistoryController(ctx)
-  return { history, web: new WebController(ctx, history, (observation) => { observation[Symbol.dispose]() }, 0) }
+  return {
+    history,
+    web: new WebController(ctx, history, (observation) => { observation[Symbol.dispose]() }, 0, new ProjectionChanges()),
+  }
 }
 
 /** Drain one Session follow until `count` event frames arrive. */

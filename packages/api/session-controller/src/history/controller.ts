@@ -6,7 +6,7 @@ import type { SessionId, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
 import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import {
-  addressId, lineRecords, linkAtOf,
+  addressId, chainLink, lineRecords, linkAtOf,
   validateHistoryWindow, validateHistoryInterval, validateExpandStepsRequest, validateAddress, rejectNotFound,
 } from '../history.ts'
 import { DEFAULT_MAX_MESSAGES, paginate, pageRecords, entryFor, detailPage } from '../history-shared/paging.ts'
@@ -102,7 +102,8 @@ export class HistoryController {
    * Read exact projections or migration cache hints without activating the Session.
    * @param request - Session identity whose exact projection baseline is required.
    * @param signal - read cancellation.
-   * @returns exact sequenced values, migration cache hints, or null when absent.
+   * @returns exact sequenced values with the Session log chain link at their cut when the
+   *   Host keeps a chain for the log, migration cache hints, or null when absent.
    */
   async projections(request: SessionProjectionsRequest, signal: AbortSignal): Promise<SessionProjectionsValue> {
     const { sessionId } = request
@@ -114,7 +115,13 @@ export class HistoryController {
       const live = this.ctx.sessions.get(sessionId)
       if (live !== undefined) {
         const snapshot = this.ctx.sessionProjections.snapshot(live)
-        return { kind: 'sequenced', asOfSeq: snapshot.asOfSeq, values: snapshot.values as SessionProjectionValues }
+        const link = chainLink(this.ctx.get('sessionPersistence')?.liveChain?.(sessionId), snapshot.asOfSeq)
+        return {
+          kind: 'sequenced',
+          asOfSeq: snapshot.asOfSeq,
+          values: snapshot.values as SessionProjectionValues,
+          ...(link === undefined ? {} : { link }),
+        }
       } else {
         const stored = await this.ctx.get('sessionPersistence')?.stat(sessionId, { signal })
         signal.throwIfAborted()
@@ -315,12 +322,18 @@ export function history(
 /**
  * Convert the projection baseline without acquiring or retaining its observation.
  * @param observation - projected read cut owned by the caller.
- * @returns the exact baseline; missing projection support fails explicitly.
+ * @returns the exact baseline, with the observed log's chain link at its cut when the
+ *   Host keeps a chain for the log; missing projection support fails explicitly.
  */
 export function projections(observation: SessionObservation): SessionProjectionBaseline {
   const snapshot = observation.projections
   if (snapshot === undefined) throw new RemoteError('session/projections-unavailable', 'Session projections are unavailable', {})
-  return { asOfSeq: snapshot.asOfSeq, values: snapshot.values as SessionProjectionValues }
+  const link = chainLink(observation.chain, snapshot.asOfSeq)
+  return {
+    asOfSeq: snapshot.asOfSeq,
+    values: snapshot.values as SessionProjectionValues,
+    ...(link === undefined ? {} : { link }),
+  }
 }
 
 /**

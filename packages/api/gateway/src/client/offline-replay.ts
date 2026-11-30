@@ -234,7 +234,7 @@ export class OfflineReplay {
     const key = streamKey(endpoint, payload)
     const episode = this.episode
     if (episode !== undefined) return this.replay(recording, key, resumesHeldWindow(endpoint, payload), signal, episode.signal)
-    return this.record(recording, key, signal, live(), endpoint === 'session/control' && namesKnown(payload))
+    return this.record(recording, key, signal, live(), endpoint === 'session/control' ? knownOf(payload) : [])
   }
 
   /** Stop probing and flush pending stream logs. */
@@ -276,14 +276,14 @@ export class OfflineReplay {
     key: string,
     signal: AbortSignal,
     source: AsyncIterable<unknown>,
-    relative: boolean,
+    known: readonly unknown[],
   ): AsyncIterable<unknown> {
     let opened = false
     try {
       for await (const item of source) {
         if (!opened) {
           opened = true
-          if (recording !== undefined) this.restartLog(key, item, relative)
+          if (recording !== undefined) this.restartLog(key, item, known)
         } else if (recording === 'log') {
           this.appendLog(key, item)
         }
@@ -299,20 +299,20 @@ export class OfflineReplay {
    * Start a new log with an opening item.
    * @param key - record key.
    * @param item - the opening item.
-   * @param relative - whether the opening is a control baseline that restates only
-   *   what changed since the checkpoints its request named; the earlier record is
+   * @param known - the versions a control opening's request named. With any, the
+   *   baseline restates only what changed since them, and the earlier record is
    *   folded into it (see {@link foldControlBaseline}) so the record still describes
-   *   every Session.
+   *   every Session with whole values.
    */
-  private restartLog(key: string, item: unknown, relative: boolean): void {
+  private restartLog(key: string, item: unknown, known: readonly unknown[]): void {
     const previous = this.logs.get(key)
     clearTimeout(previous?.timer)
     const log: StreamLog = { items: [item], timer: undefined, folding: undefined }
-    if (relative) {
+    if (known.length > 0) {
       const earlier = previous === undefined
         ? this.read(key).then((stored): readonly unknown[] => Array.isArray(stored) ? stored as readonly unknown[] : [])
         : (previous.folding ?? Promise.resolve()).then(() => previous.items)
-      log.folding = earlier.then((items) => { log.items.splice(0, 1, ...foldControlBaseline(items, item)) })
+      log.folding = earlier.then((items) => { log.items.splice(0, 1, ...foldControlBaseline(items, item, known)) })
     }
     this.logs.set(key, log)
     this.schedulePersist(key)
@@ -425,59 +425,112 @@ function withoutKnown(payload: unknown): unknown {
 
 /**
  * @param payload - wire payload of one control opening.
- * @returns whether the opening names checkpoints, so its baseline omits the Sessions they cover.
+ * @returns the versions the opening names, so its baseline leaves out what they cover; empty when it names none.
  */
-function namesKnown(payload: unknown): boolean {
-  if (!isRecord(payload) || !isRecord(payload.args) || !isRecord(payload.args.request)) return false
-  const known = payload.args.request.known
-  return Array.isArray(known) && known.length > 0
+function knownOf(payload: unknown): readonly unknown[] {
+  if (!isRecord(payload) || !isRecord(payload.args) || !isRecord(payload.args.request)) return []
+  const known: unknown = payload.args.request.known
+  return Array.isArray(known) ? known : []
 }
 
 /**
  * Complete a relative control baseline from the earlier record. A Session with
  * a block in the earlier baseline gets that block, updated by the record's
- * later projection frames; a block a frame changed loses its link, so a page
- * seeded from it cannot claim the Host's checkpoint for values the Host never
- * sent as one block. A Session known only from frames keeps its newest frame per
- * key after the baseline: a block would replace every value the page holds for
- * it, including list-cached ones, while a frame changes only its key. The new
- * baseline's own blocks replace both.
+ * later frames. The record follows each such Session's version as the Client's
+ * projection store does: a block's linked cut, moved by every later frame that
+ * carries a link. A block a frame changed carries that version's link when its
+ * newest value is at that cut and no link otherwise, so a page seeded from it
+ * never claims a version the Host did not state for exactly these values.
+ * A Session known only from frames keeps its newest frame per key after the
+ * baseline: a block would replace every value the page holds for it, including
+ * list-cached ones, while a frame changes only its key.
+ *
+ * A `projection-splice` frame rebuilds its key's array from the recorded value
+ * under the rule the Client's projection store applies. When the recorded value
+ * is not the one the splice changes, the record cannot state the new value: it
+ * drops the key and the Session's version.
+ *
+ * The new baseline's own blocks replace both. A block of it that lists
+ * `retained` keys takes from the earlier record the values that record holds
+ * and goes on listing the rest, so a page that still holds those keeps them
+ * when the block seeds it. The block keeps its link only when the record
+ * holds every one of them and its version of the Session is the one the
+ * request named; otherwise the record's values may be older than the ones the
+ * Host left out.
  * @param earlier - the earlier record's items, opening first.
  * @param opening - the new opening item.
- * @returns the items that replace the opening: a complete baseline followed by
- *   the carried frames, or the opening alone when it is not a baseline or
- *   nothing earlier completes it.
+ * @param known - the versions the new opening's request named.
+ * @returns the items that replace the opening: a baseline whose blocks hold
+ *   every value the record can state, followed by the carried frames; or the
+ *   opening alone when it is not a baseline, or when nothing earlier completes
+ *   it and none of its blocks lists `retained` keys.
  */
-function foldControlBaseline(earlier: readonly unknown[], opening: unknown): unknown[] {
+function foldControlBaseline(earlier: readonly unknown[], opening: unknown, known: readonly unknown[]): unknown[] {
   if (!isBaselineFrame(opening) || !isRecord(opening.value.projections)) return [opening]
   const restated = opening.value.projections
-  const blocks = new Map<string, Readonly<Record<string, unknown>>>()
+  const partial = new Map<string, PartialBlock>()
+  for (const [sessionId, block] of Object.entries(restated)) {
+    if (isPartialBlock(block)) partial.set(sessionId, block)
+  }
+  const sessions = new Map<string, RecordedSession>()
   const frames = new Map<string, ProjectionFrame>()
   for (const item of earlier) {
     if (isBaselineFrame(item) && isRecord(item.value.projections)) {
       for (const [sessionId, block] of Object.entries(item.value.projections)) {
-        if (isRecord(block)) blocks.set(sessionId, block)
+        if (isRecord(block)) sessions.set(sessionId, recordedSession(block))
       }
-    } else if (isProjectionFrame(item) && !Object.hasOwn(restated, item.sessionId)) {
-      const block = blocks.get(item.sessionId)
-      if (block === undefined) {
-        const key = JSON.stringify([item.sessionId, item.key])
-        if (item.seq > (frames.get(key)?.seq ?? -1)) frames.set(key, item)
-        continue
-      }
-      const asOfSeq = typeof block.asOfSeq === 'number' ? block.asOfSeq : -1
-      if (item.seq <= asOfSeq) continue
-      const values = isRecord(block.values) ? block.values : {}
-      blocks.set(item.sessionId, { asOfSeq: item.seq, values: { ...values, [item.key]: item.value } })
+      continue
     }
+    const change = isProjectionFrame(item) || isSpliceFrame(item) ? item : undefined
+    // A Session the new baseline restates whole takes nothing from the earlier record.
+    if (change === undefined || (Object.hasOwn(restated, change.sessionId) && !partial.has(change.sessionId))) continue
+    const session = sessions.get(change.sessionId)
+    if (session === undefined) foldFrame(frames, change)
+    else foldChange(session, change)
   }
-  if (blocks.size === 0 && frames.size === 0) return [opening]
+  if (sessions.size === 0 && frames.size === 0 && partial.size === 0) return [opening]
+  const blocks = [...sessions].map(([sessionId, session]) => [sessionId, recordedBlock(session)] as const)
+  const completed = [...partial].map(([sessionId, block]) => {
+    const session = sessions.get(sessionId)
+    const version = session?.version
+    const vouched = version !== undefined && known.some(entry => isRecord(entry) && entry.sessionId === sessionId
+      && entry.asOfSeq === version.asOfSeq && entry.link === version.link)
+    const held = session === undefined
+      ? (key: string): HeldValue | undefined => frames.get(frameKey(sessionId, key))
+      : (key: string): HeldValue | undefined => session.rows.get(key)
+    return [sessionId, completedBlock(block, held, vouched)] as const
+  })
   const { retained: _covered, ...value } = opening.value
   return [
-    { ...opening, value: { ...value, projections: { ...Object.fromEntries(blocks), ...restated } } },
-    ...frames.values(),
+    { ...opening, value: { ...value, projections: { ...Object.fromEntries(blocks), ...restated, ...Object.fromEntries(completed) } } },
+    ...[...frames.values()].filter(frame => !partial.has(frame.sessionId)),
   ]
 }
+
+/** One recorded value of one projection key and the seq it was recorded at. */
+interface HeldValue {
+  readonly value: unknown
+  readonly seq: number
+}
+
+/**
+ * What the earlier record states about one Session its baseline held a block
+ * for: the block's values with the later frames applied, each at its own seq,
+ * and the version those values are, tracked as the Client's projection store
+ * tracks its own.
+ */
+interface RecordedSession {
+  /** The block as recorded, emitted again when no frame changed it. */
+  readonly block: Readonly<Record<string, unknown>>
+  /** The block's cut: the seq a key the block does not carry is absent at. */
+  readonly cut: number
+  readonly rows: Map<string, HeldValue>
+  version: { readonly asOfSeq: number; readonly link: string } | undefined
+  changed: boolean
+}
+
+/** One baseline block that leaves out the values of its `retained` keys. */
+type PartialBlock = Readonly<Record<string, unknown>> & { readonly retained: readonly unknown[] }
 
 /** One recorded control frame that replaces a single projection key of one Session. */
 interface ProjectionFrame {
@@ -486,6 +539,20 @@ interface ProjectionFrame {
   readonly key: string
   readonly value: unknown
   readonly seq: number
+  readonly link?: unknown
+}
+
+/** One recorded control frame that states an array projection value as a change of the earlier one. */
+interface SpliceFrame {
+  readonly type: 'projection-splice'
+  readonly sessionId: string
+  readonly key: string
+  readonly seq: number
+  readonly base: number
+  readonly length: number
+  readonly start: number
+  readonly items: readonly unknown[]
+  readonly link?: unknown
 }
 
 function isBaselineFrame(item: unknown): item is { readonly type: 'baseline'; readonly value: Readonly<Record<string, unknown>> } {
@@ -495,6 +562,133 @@ function isBaselineFrame(item: unknown): item is { readonly type: 'baseline'; re
 function isProjectionFrame(item: unknown): item is ProjectionFrame {
   return isRecord(item) && item.type === 'projection' && typeof item.sessionId === 'string'
     && typeof item.key === 'string' && typeof item.seq === 'number'
+}
+
+function isSpliceFrame(item: unknown): item is SpliceFrame {
+  return isRecord(item) && item.type === 'projection-splice' && typeof item.sessionId === 'string'
+    && typeof item.key === 'string' && typeof item.seq === 'number' && typeof item.base === 'number'
+    && typeof item.length === 'number' && typeof item.start === 'number' && Array.isArray(item.items)
+}
+
+function isPartialBlock(block: unknown): block is PartialBlock {
+  return isRecord(block) && Array.isArray(block.retained)
+}
+
+function frameKey(sessionId: string, key: string): string {
+  return JSON.stringify([sessionId, key])
+}
+
+function recordedSession(block: Readonly<Record<string, unknown>>): RecordedSession {
+  const cut = typeof block.asOfSeq === 'number' ? block.asOfSeq : -1
+  const values = isRecord(block.values) ? block.values : {}
+  return {
+    block,
+    cut,
+    rows: new Map(Object.entries(values).map(([key, value]) => [key, { value, seq: cut }])),
+    version: typeof block.asOfSeq === 'number' && typeof block.link === 'string' ? { asOfSeq: cut, link: block.link } : undefined,
+    changed: false,
+  }
+}
+
+/**
+ * The array one splice produces from a recorded value, by the rule the Client's
+ * projection store applies: the value is an array of the stated length, recorded
+ * at a seq from the splice's `base` on. The caller has shown that seq to be below the splice's.
+ * @param held - the recorded value of the splice's key, when the record holds one.
+ * @param splice - the recorded splice.
+ * @returns the new array, or undefined when the record does not hold the value the splice changes.
+ */
+function splicedValue(held: HeldValue | undefined, splice: SpliceFrame): readonly unknown[] | undefined {
+  if (held === undefined || !Array.isArray(held.value) || held.value.length !== splice.length || held.seq < splice.base) return undefined
+  const earlier: readonly unknown[] = held.value
+  return [...earlier.slice(0, splice.start), ...splice.items]
+}
+
+/** Apply one frame to a Session the earlier record holds a block for. */
+function foldChange(session: RecordedSession, change: ProjectionFrame | SpliceFrame): void {
+  const row = session.rows.get(change.key)
+  if (change.seq > (row?.seq ?? session.cut)) {
+    session.changed = true
+    const value = change.type === 'projection' ? change.value : splicedValue(row, change)
+    if (change.type === 'projection-splice' && value === undefined) {
+      session.rows.delete(change.key)
+      session.version = undefined
+      return
+    }
+    session.rows.set(change.key, { value, seq: change.seq })
+  }
+  if (session.version !== undefined && typeof change.link === 'string' && change.seq > session.version.asOfSeq) {
+    session.version = { asOfSeq: change.seq, link: change.link }
+  }
+}
+
+/** Apply one frame to the newest whole-value frames of Sessions the earlier record holds no block for. */
+function foldFrame(frames: Map<string, ProjectionFrame>, change: ProjectionFrame | SpliceFrame): void {
+  const key = frameKey(change.sessionId, change.key)
+  const held = frames.get(key)
+  if (change.seq <= (held?.seq ?? -1)) return
+  if (change.type === 'projection') {
+    frames.set(key, change)
+    return
+  }
+  const value = splicedValue(held, change)
+  if (value === undefined) {
+    frames.delete(key)
+    return
+  }
+  frames.set(key, {
+    type: 'projection',
+    sessionId: change.sessionId,
+    key: change.key,
+    value,
+    seq: change.seq,
+    ...(change.link === undefined ? {} : { link: change.link }),
+  })
+}
+
+/**
+ * @param session - one Session of the earlier record with its later frames applied.
+ * @returns the block as recorded when no frame changed it; otherwise its values
+ *   at the newest seq a frame stated, with the version's link when the version is at that seq.
+ */
+function recordedBlock(session: RecordedSession): Readonly<Record<string, unknown>> {
+  if (!session.changed) return session.block
+  let asOfSeq = session.cut
+  const values: Record<string, unknown> = {}
+  for (const [key, row] of session.rows) {
+    values[key] = row.value
+    asOfSeq = Math.max(asOfSeq, row.seq)
+  }
+  // A value above the version's cut belongs to an event whose last frame the record lacks.
+  return { asOfSeq, values, ...(session.version?.asOfSeq === asOfSeq ? { link: session.version.link } : {}) }
+}
+
+/**
+ * One baseline block with the values of its `retained` keys filled in from the earlier record.
+ * @param block - a block that lists `retained` keys.
+ * @param held - the earlier record's value of one key of the block's Session.
+ * @param vouched - whether the earlier record holds the Session at the version the request named.
+ * @returns the block with every retained value the record holds. The keys the
+ *   record does not hold stay in `retained`, and the block has no `retained`
+ *   once none is left. It keeps its link only when `vouched` and none is left.
+ */
+function completedBlock(
+  block: PartialBlock, held: (key: string) => HeldValue | undefined, vouched: boolean,
+): Readonly<Record<string, unknown>> {
+  const { retained, link, ...rest } = block
+  const values: Record<string, unknown> = {}
+  const unheld: unknown[] = []
+  for (const key of retained) {
+    const row = typeof key === 'string' ? held(key) : undefined
+    if (typeof key !== 'string' || row === undefined) unheld.push(key)
+    else values[key] = row.value
+  }
+  return {
+    ...rest,
+    values: { ...values, ...(isRecord(block.values) ? block.values : {}) },
+    ...(unheld.length === 0 ? {} : { retained: unheld }),
+    ...(vouched && unheld.length === 0 && link !== undefined ? { link } : {}),
+  }
 }
 
 /** Whether a stream request is a Session follow that resumes a window its caller already holds. */

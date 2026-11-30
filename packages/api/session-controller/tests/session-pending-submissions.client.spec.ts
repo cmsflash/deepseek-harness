@@ -10,13 +10,14 @@ import type { FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-att
 import { SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session/types'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { createClientTest, webApp } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
 import type { PendingSubmissionRetirement } from '../src/client/contract/session.ts'
 import type { SessionRequestId } from '../src/types.ts'
-import { ev, historyValue } from './event-script.client.ts'
+import { ev, historyValue, plainTurn } from './event-script.client.ts'
 import { sessionBench } from './remote/bench.client.ts'
 import {
-  FOLLOW, err, fileRef, followScript, history, imageRef, pushEvent,
+  FOLLOW, err, fileRef, followScript, history, imageRef, linkFor, pushEvent,
 } from './remote/session.client.ts'
 
 /** A Session talks through the Gateway client; its dependency cone is the Typert registry and the Connection. */
@@ -680,6 +681,103 @@ describe('observed retirement', () => {
     expect(session.getSnapshot().pendingSubmissions).toHaveLength(1)
     expect(frames).toHaveLength(1)
     frames[0]?.(0)
+    expect(session.getSnapshot().pendingSubmissions).toEqual([])
+  })
+})
+
+describe('an opening that leaves the inbox out because the store holds it', () => {
+  /** Make the next minted id the one every zero byte yields, so a case can name an echo's id before registering it. */
+  function mintZeroIdNext(): void {
+    vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementationOnce(array => array)
+  }
+
+  /**
+   * A Session whose store holds an inbox naming `requestId` at seq 3, or at
+   * `movedTo` when a frame moved it since, and an unaccepted echo with that id.
+   */
+  async function heldInbox(
+    session: BenchSession,
+    onAccept: () => void,
+    onRetire: (retirement: PendingSubmissionRetirement) => void,
+    movedTo?: number,
+  ): Promise<SessionRequestId> {
+    mintZeroIdNext()
+    const requestId = randomUUID() as SessionRequestId
+    const inbox = { 'next-turn': [queuedItem(requestId)], 'next-step': [] }
+    session.projections.seed({ asOfSeq: SessionSeq(3), values: { inbox }, link: linkFor(3) })
+    if (movedTo !== undefined) session.projections.apply('inbox', { ...inbox }, SessionSeq(movedTo))
+    // The store's own notification finds no echo yet.
+    await Promise.resolve()
+    mintZeroIdNext()
+    const handle = session.beginSubmission({ mode: 'queue', text: 'held', attachments: [], onAccept, onRetire })
+    expect(handle.requestId).toBe(requestId)
+    expect(session.getSnapshot().pendingSubmissions).toEqual([])
+    return requestId
+  }
+
+  /** An opening at seq 9 whose block carries no inbox and lists `retained` as held. */
+  function opening(retained?: readonly string[]) {
+    const value = {
+      ...historyValue(plainTurn(SessionSeq(4), 1, '问', '答')),
+      projections: { asOfSeq: 9, values: {}, ...(retained === undefined ? {} : { retained }), link: linkFor(9) },
+    }
+    return followScript({ ok: true, value })
+  }
+
+  it('accepts an echo from the retained inbox as it does from a carried one', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    const onAccept = vi.fn()
+    const onRetire = vi.fn()
+    const requestId = await heldInbox(session, onAccept, onRetire)
+    mock.stream(FOLLOW, opening(['inbox']))
+
+    await session.open()
+
+    expect(mock.log.requests(FOLLOW)[0]).toMatchObject({ projections: { asOfSeq: 3, link: linkFor(3) } })
+    expect(session.projections.seqOf('inbox')).toBe(9)
+    expect(onAccept).toHaveBeenCalledOnce()
+    expect(session.getSnapshot().pendingSubmissions.map(echo => echo.requestId)).toEqual([requestId])
+    // The position was recorded at the cut, so a later splice that cancels the row retires the echo.
+    await pushEvent(mock, {
+      type: 'agent/inbox/spliced', seq: SessionSeq(10), time: 1,
+      data: { target: 'next-turn', start: 0, removedCount: 1, inserted: [], outcome: 'canceled' },
+    })
+    await settleFrames()
+    expect(onRetire).toHaveBeenCalledExactlyOnceWith({ reason: 'failed' })
+  })
+
+  it('records a retained inbox at its own seq when a frame already moved it past the cut', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    const onAccept = vi.fn()
+    const onRetire = vi.fn()
+    // The control stream is ahead of the follow: the inbox already states the queue as of seq 12.
+    const requestId = await heldInbox(session, onAccept, onRetire, 12)
+    mock.stream(FOLLOW, opening(['inbox']))
+
+    await session.open()
+    expect(session.projections.seqOf('inbox')).toBe(12)
+    expect(onAccept).toHaveBeenCalledOnce()
+
+    // A splice at seq 10 is already part of the value the store holds, so it changes no recorded position.
+    await pushEvent(mock, {
+      type: 'agent/inbox/spliced', seq: SessionSeq(10), time: 1,
+      data: { target: 'next-turn', start: 0, removedCount: 1, inserted: [], outcome: 'canceled' },
+    })
+    await settleFrames()
+    expect(onRetire).not.toHaveBeenCalled()
+    expect(session.getSnapshot().pendingSubmissions.map(echo => echo.requestId)).toEqual([requestId])
+  })
+
+  it('observes no inbox when the opening carries none and the store holds none', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    const onAccept = vi.fn()
+    session.beginSubmission({ mode: 'queue', text: 'unseen', attachments: [], onAccept })
+    mock.stream(FOLLOW, opening())
+
+    await session.open()
+
+    expect(session.projections.seqOf('inbox')).toBeUndefined()
+    expect(onAccept).not.toHaveBeenCalled()
     expect(session.getSnapshot().pendingSubmissions).toEqual([])
   })
 })

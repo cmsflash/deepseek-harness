@@ -455,8 +455,8 @@ export class ClientSessions implements ISessions {
   }
 
   /**
-   * Sessions whose control-baseline projections this Client holds at a linked cut.
-   * @returns one checkpoint per Session, for the next control opening.
+   * Sessions whose projections this Client holds at a linked cut.
+   * @returns one version per Session, for the next control opening.
    */
   controlKnown(): ReturnType<SessionManager['controlKnown']> {
     return this.manager.controlKnown()

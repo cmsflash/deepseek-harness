@@ -20,6 +20,7 @@ import { SessionLogLink } from '@deepseek-ai/dsh-session-persistence'
 import { remoteMethods, type PeerId, type PeerScope, type Principal, type RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import type SessionController from '../src/index.ts'
 import { ApiSessionList } from '../src/list.ts'
 import type {
@@ -29,6 +30,13 @@ import type {
   SessionSearchValue,
 } from '../src/types.ts'
 import { createSessionTestController } from './test-remote.ts'
+
+declare module '@deepseek-ai/dsh-session-projection/types' {
+  interface SessionProjectionMap {
+    /** Texts of every user message, oldest first. */
+    'test/access-texts': readonly string[]
+  }
+}
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface PrincipalMap {
@@ -301,6 +309,103 @@ describe('Session Controller access', () => {
     const guest = await opening(GUEST)
     expect(guest.projections).toEqual({})
     expect(guest.retained).toEqual([SHARED])
+  })
+
+  /** Register an array projection, provide a chain that links every seq, and return the oracle link. */
+  async function withSplicedProjection(ctx: Context): Promise<(seq: number) => string> {
+    await ctx.sessionProjections.register({
+      key: 'test/access-texts',
+      stateSchema: z.array(z.string()).readonly(),
+      init: () => [],
+      apply: (state: readonly string[], event) => (event.type === 'user/message'
+        ? [...state, (event.data.content[0] as { readonly text: string }).text]
+        : state),
+      wire: { viewSchema: z.array(z.string()).readonly(), view: (state: readonly string[]) => state },
+      stateVersion: 1,
+    })
+    const link = (seq: number): string => createHash('sha256').update(String(seq)).digest('hex')
+    ctx.provide('sessionPersistence', {
+      liveChain: () => ({ length: 64, linkAt: (seq: number) => (0 <= seq && seq < 64 ? SessionLogLink(link(seq)) : undefined) }),
+    } as never)
+    return link
+  }
+
+  function say(agent: Agent, text: string): number {
+    return agent.session.append('user/message', message(text), { surfaceOp: 'append' }).seq
+  }
+
+  /** Read change frames until the array projection's frame of one event of one Session. */
+  async function textsFrame(
+    iterator: AsyncIterator<SessionControlFrame>, sessionId: SessionId, seq: number,
+  ): Promise<Exclude<SessionControlFrame, { type: 'baseline' }>> {
+    for (;;) {
+      const next = await iterator.next()
+      if (next.done === true || next.value.type === 'baseline') throw new Error('control stream ended')
+      const frame = next.value
+      if (sessionId !== frame.sessionId) throw new Error(`the stream yielded a frame of "${frame.sessionId}"`)
+      if (frame.key === 'test/access-texts' && frame.seq === seq) return frame
+    }
+  }
+
+  it('filters session/control splice frames for a non-owner as it filters whole frames', async () => {
+    const { ctx, shared, hidden, as } = await harness()
+    await withSplicedProjection(ctx)
+    guestPolicy(ctx, LIST_CALLS, READS_SHARED)
+    const abort = new AbortController()
+    const guest = as(GUEST, 'control').sessionController.control({ delta: true }, abort.signal)[Symbol.asyncIterator]()
+    const owner = as(OWNER, 'control').sessionController.control({ delta: true }, abort.signal)[Symbol.asyncIterator]()
+    await guest.next()
+    await owner.next()
+
+    say(hidden, 'private one')
+    const hiddenSeq = say(hidden, 'private two')
+
+    expect(await textsFrame(owner, PRIVATE, hiddenSeq)).toMatchObject({
+      type: 'projection-splice', start: 1, items: ['private two'],
+    })
+    say(shared, 'shared one')
+    const sharedSeq = say(shared, 'shared two')
+    // The private Session's frames were queued first; the guest's stream yields none of them.
+    expect(await textsFrame(guest, SHARED, sharedSeq)).toMatchObject({
+      type: 'projection-splice', start: 1, items: ['shared two'],
+    })
+    abort.abort()
+    await Promise.all([guest.return?.(), owner.return?.()])
+  })
+
+  it('sends a non-owner no frame link for a Session this stream withheld a frame of', async () => {
+    const { ctx, shared, hidden, as } = await harness()
+    const link = await withSplicedProjection(ctx)
+    const readsPrivate: RemoteAccessBinding = { role: READER, resource: { kind: 'session', id: PRIVATE } }
+    const bindings = guestPolicy(ctx, LIST_CALLS, READS_SHARED, readsPrivate)
+    const abort = new AbortController()
+    const guest = as(GUEST, 'control').sessionController.control({ delta: true }, abort.signal)[Symbol.asyncIterator]()
+    await guest.next()
+
+    // The array projection is registered last, so its frame is each event's last.
+    const admitted = say(shared, 'one')
+    expect((await textsFrame(guest, SHARED, admitted)).link).toBe(link(admitted))
+
+    // The stream filters a frame when it is read, so the other Session's frame
+    // marks the point where the withheld event's frames have been dropped.
+    bindings.splice(bindings.indexOf(READS_SHARED), 1)
+    say(shared, 'two')
+    const marker = say(hidden, 'marker')
+    expect((await textsFrame(guest, PRIVATE, marker)).link).toBe(link(marker))
+    bindings.push(READS_SHARED)
+
+    // The caller did not receive every change through these seqs, so no frame claims a link.
+    const after = say(shared, 'three')
+    const resumed = await textsFrame(guest, SHARED, after)
+    expect(resumed).toMatchObject({ type: 'projection-splice', items: ['three'] })
+    expect(Object.hasOwn(resumed, 'link')).toBe(false)
+    const later = say(shared, 'four')
+    expect(Object.hasOwn(await textsFrame(guest, SHARED, later), 'link')).toBe(false)
+    // The other Session's frames keep their links.
+    const other = say(hidden, 'marker two')
+    expect((await textsFrame(guest, PRIVATE, other)).link).toBe(link(other))
+    abort.abort()
+    await guest.return?.()
   })
 
   it('records a non-owner caller on the prompt source and leaves owner sources unchanged', async () => {
