@@ -36,8 +36,9 @@ export type {
 } from './sessions/manager.ts'
 export type { Session } from './sessions/session.ts'
 export type {
-  ProjectionControlCheckpoint,
+  ProjectionSplice,
   ProjectionsBaseline,
+  ProjectionsVersion,
   ProjectionValueStore,
   SessionProjectionMap,
   UseProjection,

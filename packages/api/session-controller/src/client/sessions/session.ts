@@ -170,7 +170,7 @@ export interface SessionOptions {
   /**
    * Manager-owned projection value store to adopt (frames route through the
    * manager and values outlive instantiation); omitted, the Session owns a
-   * private store (bare object-layer construction).
+   * private store (bare object-layer construction), which nothing reloads.
    */
   projections?: ProjectionValueStore
   /** Step detail every page of this Session requests; omitted means `full`. */
@@ -307,7 +307,9 @@ export class Session implements SessionFace {
    * carries projection values, and no client-side domain folding exists.
    * Manager-owned when constructed through SessionManager (frames route and
    * the store outlives instantiation, the title-snapshot precedent); a bare
-   * construction gets a private store.
+   * construction gets a private store. Every follow this Session opens offers
+   * the store's version, so the opening leaves out the values the store holds;
+   * only a manager-owned store is read again when it lacks one of them.
    */
   readonly projections: ProjectionValueStore
 
@@ -1279,6 +1281,7 @@ export class Session implements SessionFace {
       stepDetail: () => this.effectiveStepDetail(),
       sessionId: this.sessionId,
       full: () => this.fullHistoryRequired,
+      projections: () => this.projections.version(),
       ...(historySource === undefined ? {} : { source: historySource, sharedHeaders: this.sharedHeaders }),
       publish: (change) => {
         if (generation !== this.openGeneration || this.events !== events) return
@@ -1639,9 +1642,14 @@ export class Session implements SessionFace {
     }
     for (const entry of entries) this.observeSubmissionEvent(entry.event)
     if (projections !== undefined) {
-      const inbox = projections.values.inbox as InboxState | undefined
+      // A block may leave `inbox` out because the store holds it; the seeded store then has the
+      // value, at the cut or at the seq of a newer frame. Without a row the capability is absent.
+      const carried = projections.values.inbox as InboxState | undefined
+      const seq = carried === undefined ? this.projections.seqOf('inbox') : projections.asOfSeq
+      if (seq === undefined) return
+      const inbox = carried ?? this.projections.get('inbox') as InboxState
       for (const target of ['next-turn', 'next-step'] as const) {
-        this.observeSubmissionInsertions(target, inbox?.[target] ?? [], 0, projections.asOfSeq)
+        this.observeSubmissionInsertions(target, inbox[target], 0, seq)
       }
     }
   }

@@ -5,6 +5,7 @@ import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SessionControlController } from '../src/control.ts'
+import { ProjectionChanges } from '../src/projection-changes.ts'
 import type { SessionControlFrame } from '../src/types.ts'
 import {
   mountAgentLoopTestDependencies,
@@ -35,7 +36,7 @@ async function harness(): Promise<{
   await mountAgentLoopTestDependencies(ctx)
   const loop = await mountAgentLoopTestHarness(ctx)
   const agent = await loop.create(brandString<SessionId>('queue-session'))
-  return { ctx, control: new SessionControlController(ctx), agent, inbox: agent.inbox }
+  return { ctx, control: new SessionControlController(ctx, new ProjectionChanges()), agent, inbox: agent.inbox }
 }
 
 function message(text: string, source: 'user' | 'plugin' = 'user') {
@@ -59,7 +60,8 @@ describe('Session control Inbox projection', () => {
 
   /** The Inbox value one projection frame carries. */
   function inboxValue(frame: Extract<SessionControlFrame, { type: 'projection' }>): unknown {
-    return frame.changes.find(change => change.key === 'inbox')?.val
+    const entry = frame.changes.find(change => 'val' in change && change.key === 'inbox')
+    return entry !== undefined && 'val' in entry ? entry.val : undefined
   }
 
   it('projects both pending lists in baselines and live replacement frames', async () => {
@@ -102,7 +104,7 @@ describe('Session control Inbox projection', () => {
     ownedContexts.add(ctx)
     await mountAgentLoopTestDependencies(ctx)
     const loop = await mountAgentLoopTestHarness(ctx)
-    const control = new SessionControlController(ctx)
+    const control = new SessionControlController(ctx, new ProjectionChanges())
     const agent = await loop.create(brandString<SessionId>('late-projection-queue'))
     const { inbox } = agent
     const abort = new AbortController()

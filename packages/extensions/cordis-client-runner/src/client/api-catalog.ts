@@ -812,20 +812,24 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type PendingSubmissionRetirement = {\n    readonly reason: \'observed\';\n    readonly attachments: readonly (ImageAttachmentRef | FileAttachmentRef)[];\n} | {\n    readonly reason: \'failed\';\n};',
   },
   {
-    name: 'ProjectionControlCheckpoint',
-    declaration: 'export interface ProjectionControlCheckpoint {\n    readonly asOfSeq: SessionSeqCursor;\n    readonly link: SessionChainLink;\n}',
-  },
-  {
     name: 'ProjectionsBaseline',
-    declaration: 'export interface ProjectionsBaseline {\n    asOfSeq: SessionSeqCursor;\n    values: Readonly<Record<string, unknown>>;\n    link?: SessionChainLink;\n}',
+    declaration: 'export interface ProjectionsBaseline {\n    asOfSeq: SessionSeqCursor;\n    values: Readonly<Record<string, unknown>>;\n    link?: SessionChainLink;\n    retained?: readonly string[];\n}',
   },
   {
     name: 'ProjectionsFace',
     declaration: 'export interface ProjectionsFace {\n    faceOf(key: string): ObservableSnapshot<unknown>;\n}',
   },
   {
+    name: 'ProjectionSplice',
+    declaration: 'export interface ProjectionSplice {\n    readonly seq: SessionSeqCursor;\n    readonly link?: SessionChainLink;\n    readonly base: number;\n    readonly length: number;\n    readonly start: number;\n    readonly items: readonly unknown[];\n}',
+  },
+  {
+    name: 'ProjectionsVersion',
+    declaration: 'export interface ProjectionsVersion {\n    readonly asOfSeq: SessionSeqCursor;\n    readonly link: SessionChainLink;\n}',
+  },
+  {
     name: 'ProjectionValueStore',
-    declaration: 'export class ProjectionValueStore {\n    faceOf(key: string): ObservableSnapshot<unknown>;\n    get(key: string): unknown;\n    seqOf(key: string): SessionSeqCursor | undefined;\n    values(): Readonly<Partial<SessionProjectionMap>>;\n    controlCheckpoint(): ProjectionControlCheckpoint | undefined;\n    subscribeAny(listener: () => void): () => void;\n    apply(key: string, value: unknown, seq: SessionSeqCursor): void;\n    applyCached(values: Readonly<Record<string, unknown>>): void;\n    seed(baseline: ProjectionsBaseline): void;\n    clear(): void;\n    seedControl(baseline: ProjectionsBaseline): void;\n    beginGeneration(): void;\n    confirmGeneration(): void;\n}',
+    declaration: 'export class ProjectionValueStore {\n    constructor(private readonly onIncomplete?: () => void);\n    faceOf(key: string): ObservableSnapshot<unknown>;\n    get(key: string): unknown;\n    seqOf(key: string): SessionSeqCursor | undefined;\n    values(): Readonly<Partial<SessionProjectionMap>>;\n    version(): ProjectionsVersion | undefined;\n    subscribeAny(listener: () => void): () => void;\n    apply(key: string, value: unknown, seq: SessionSeqCursor, link?: SessionChainLink): void;\n    applySplice(key: string, splice: ProjectionSplice): void;\n    applyCached(values: Readonly<Record<string, unknown>>): void;\n    seed(baseline: ProjectionsBaseline): void;\n    clear(): void;\n    beginGeneration(): void;\n    confirmGeneration(): void;\n}',
   },
   {
     name: 'PromptContentPart',

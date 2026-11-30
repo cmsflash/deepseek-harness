@@ -26,6 +26,7 @@ import { resolveSessionResource } from './session-resource.ts'
 import { SessionControlController } from './control.ts'
 import { HeadAnnouncer } from './head-announcer.ts'
 import { HistoryController } from './history/controller.ts'
+import { ProjectionChanges } from './projection-changes.ts'
 import { StateController } from './state/controller.ts'
 import { WebController } from './web/controller.ts'
 import { SessionFileReferences } from './file-references.ts'
@@ -199,7 +200,8 @@ export class SessionController extends TypertRemoteService {
       if ('error' in result) throw result.error
       return result.agent
     }), 'session-controller: file-upload Agent resolver')
-    this.controlState = new SessionControlController(ctx)
+    const projectionChanges = new ProjectionChanges()
+    this.controlState = new SessionControlController(ctx, projectionChanges)
     // Registered before history so reverse-order teardown closes every
     // follower before waiting for already-admitted promotions.
     ctx.effect(() => async () => {
@@ -211,6 +213,7 @@ export class SessionController extends TypertRemoteService {
     this.stateController = new StateController(ctx, this.historyController)
     this.webController = new WebController(
       ctx, this.historyController, (observation) => { this.promote(observation) }, this.followResumeEvents,
+      projectionChanges,
     )
     this.listState = new ApiSessionList(ctx, this.listWorkSliceMs)
     await this.commands.initialize()
@@ -616,14 +619,15 @@ export class SessionController extends TypertRemoteService {
 
   /**
    * Follow one Session log from a snapshot, or from the end of a window the caller already holds.
-   * @param request - durable address, opening window, optional stored lines, and an optional resume
-   *   point naming the newest held event and its chain link. With `lines`, records of a `resumed`
-   *   opening and live event frames are stored lines wherever the Host checks them against its
-   *   Session log chain.
+   * @param request - durable address, opening window, optional stored lines, an optional resume
+   *   point naming the newest held event and its chain link, and the projections version the
+   *   caller holds. With `lines`, records of a `resumed` opening and live event frames are stored
+   *   lines wherever the Host checks them against its Session log chain.
    * @param signal - cancellation owned by the Remote stream carrier.
    * @returns a complete opening snapshot, or a `resumed` opening holding only the
    *   events after the resume point, followed by gap-free durable event frames and
-   *   optional cursorless assistant-stream frames.
+   *   optional cursorless assistant-stream frames. With `projections`, the opening's
+   *   projections block leaves out the values that version holds and lists their keys.
    */
   @Remote({ mode: 'stream' })
   follow(request: SessionFollowRequest, signal: AbortSignal): AsyncIterable<SessionFollowFrame> {
@@ -634,7 +638,8 @@ export class SessionController extends TypertRemoteService {
    * Read exact projections, returning cached hints only when migration is required.
    * @param request - Session whose current values are required.
    * @param signal - cancellation for the Session read.
-   * @returns a sequenced baseline, cached hints when migration is deferred, or null when absent.
+   * @returns a sequenced baseline with the Session log chain link at its cut when the Host keeps
+   *   a chain, cached hints when migration is deferred, or null when absent.
    */
   @Remote('projections')
   projections(request: SessionProjectionsRequest, signal: AbortSignal): Promise<SessionProjectionsValue> {
@@ -642,31 +647,49 @@ export class SessionController extends TypertRemoteService {
   }
 
   /**
-   * Stream a complete live-control baseline followed by replacement frames.
-   * @param request - Sessions the Client already holds.
+   * Stream a live-control baseline followed by change frames.
+   * @param request - Sessions the Client already holds, and whether it applies splices and
+   *   blocks that list retained keys.
    * @param signal - cancellation owned by the Remote stream carrier.
-   * @returns one complete baseline, holding the Sessions the caller's checkpoints
-   *   do not cover and listing the retained ones by identity, followed by live
-   *   replacement frames.
+   * @returns one baseline, holding the Sessions the caller's versions do not
+   *   cover and listing the retained ones by identity, followed by live change
+   *   frames; with `delta`, a block leaves out the values the caller's version
+   *   holds, and an array value can arrive as a splice of its earlier value.
+   *   A non-owner receives only the Sessions its access admits, and no frame
+   *   link for a Session this stream withheld a block, an identity, or a frame of.
    */
   @Remote({ mode: 'stream' })
   async *control(request: SessionControlRequest, signal: AbortSignal): AsyncIterable<SessionControlFrame> {
+    // A frame's link states that the caller holds every change of the Session
+    // through its seq, which stops being true once this stream withheld one.
+    const withheld = new Set<SessionId>()
+    const admits = (sessionId: SessionId): boolean => {
+      if (this.ctx.remoteAccess.allows({ kind: 'session', id: sessionId })) return true
+      withheld.add(sessionId)
+      return false
+    }
     for await (const frame of this.controlState.control(request, signal)) {
       switch (frame.type) {
         case 'baseline': {
           const projections = Object.fromEntries(Object.entries(frame.value.projections)
-            .filter(([sessionId]) => this.ctx.remoteAccess.allows({ kind: 'session', id: sessionId as SessionId })))
-          const retained = frame.value.retained
-            ?.filter(sessionId => this.ctx.remoteAccess.allows({ kind: 'session', id: sessionId }))
+            .filter(([sessionId]) => admits(sessionId as SessionId)))
+          const retained = frame.value.retained?.filter(admits)
           yield {
             type: 'baseline',
             value: { ...frame.value, projections, ...(retained === undefined ? {} : { retained }) },
           }
           break
         }
-        case 'projection':
-          if (this.ctx.remoteAccess.allows({ kind: 'session', id: frame.sessionId })) yield frame
+        case 'projection': {
+          if (!admits(frame.sessionId)) break
+          if (frame.link === undefined || !withheld.has(frame.sessionId)) {
+            yield frame
+            break
+          }
+          const { link: _unheld, ...unlinked } = frame
+          yield unlinked
           break
+        }
         /* v8 ignore next -- closed control-frame union. */
         default:
           assertNever(frame)

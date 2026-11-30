@@ -8,8 +8,10 @@
  * control-stream projection routing pre- and post-instantiation, the list
  * rows' title projection).
  */
-import { describe, expect } from 'vitest'
+import { describe, expect, onTestFinished, vi } from 'vitest'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionSeq } from '@deepseek-ai/dsh-session/types'
 import { ok, type RemoteMock } from '@deepseek-ai/dsh-remote-mock'
 import {
@@ -18,16 +20,23 @@ import {
 import { ProjectionValueStore } from '../src/client/sessions/projection-store.ts'
 import { SessionManager } from '../src/client/sessions/manager.ts'
 import type { SessionRemotes } from '../src/client/sessions/remotes.ts'
+import type { SessionChainLink, SessionProjectionsValue } from '../src/types.ts'
 import { entries, plainTurn } from './event-script.client.ts'
 import { sessionBench } from './remote/bench.client.ts'
-import { FOLLOW, followScript, sessionWorld } from './remote/session.client.ts'
+import { FOLLOW, err, followScript, sessionWorld } from './remote/session.client.ts'
 
 // Test-domain keys merged into the projection map (the Service Definition package's
 // pure-type outlet), the same way domain host plugins merge theirs.
 declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionMap {
     'test/marks': { marks: string[] }
+    'test/list': string[]
   }
+}
+
+/** A distinct Session log chain link per seq; the Client never interprets one. */
+function link(seq: number): SessionChainLink {
+  return brandString<SessionChainLink>(seq.toString(16).padStart(64, '0'))
 }
 
 const SID = 'fk-s1' as SessionId
@@ -208,6 +217,246 @@ describe('Session projection value semantics', () => {
   })
 })
 
+describe('projection store version', () => {
+  it('takes the cut of a linked block and drops it for an unlinked one', () => {
+    const store = new ProjectionValueStore()
+    expect(store.version()).toBeUndefined()
+
+    store.seed({ asOfSeq: SessionSeq(4), values: { title: 'Linked' }, link: link(4) })
+    expect(store.version()).toEqual({ asOfSeq: 4, link: link(4) })
+
+    store.seed({ asOfSeq: SessionSeq(6), values: { title: 'Unlinked' } })
+    expect(store.version()).toBeUndefined()
+  })
+
+  it('moves an existing version with a linked frame above it and never creates one from a frame', () => {
+    const store = new ProjectionValueStore()
+    store.apply('title', 'No version yet', SessionSeq(3), link(3))
+    expect(store.version()).toBeUndefined()
+
+    store.seed({ asOfSeq: SessionSeq(4), values: { title: 'Seeded' }, link: link(4) })
+    // A frame at or below the version's cut says nothing newer.
+    store.apply('title', 'Replayed', SessionSeq(4), link(4))
+    store.apply('title', 'Stale', SessionSeq(2), link(2))
+    expect(store.version()).toEqual({ asOfSeq: 4, link: link(4) })
+
+    store.apply('title', 'Newer', SessionSeq(7), link(7))
+    expect(store.version()).toEqual({ asOfSeq: 7, link: link(7) })
+    expect(store.get('title')).toBe('Newer')
+  })
+
+  it('moves the version with the linked last frame of an event, not with the frames before it', () => {
+    const store = new ProjectionValueStore()
+    store.seed({ asOfSeq: SessionSeq(4), values: { title: 'Seeded', 'test/list': ['a'] }, link: link(4) })
+
+    // One event at seq 9 changed two keys: only its last frame carries the link.
+    store.apply('title', 'Changed', SessionSeq(9))
+    expect(store.version()).toEqual({ asOfSeq: 4, link: link(4) })
+    expect(store.get('title')).toBe('Changed')
+
+    store.applySplice('test/list', { seq: SessionSeq(9), link: link(9), base: 4, length: 1, start: 1, items: ['b'] })
+    expect(store.version()).toEqual({ asOfSeq: 9, link: link(9) })
+    expect(store.get('test/list')).toEqual(['a', 'b'])
+  })
+
+  it('moves the version with a linked frame whose value the row did not take', () => {
+    const store = new ProjectionValueStore()
+    store.seed({ asOfSeq: SessionSeq(4), values: { title: 'Seeded' }, link: link(4) })
+    // A list block already put a newer value in the row.
+    store.apply('title', 'From the list', SessionSeq(8))
+    expect(store.version()).toEqual({ asOfSeq: 4, link: link(4) })
+
+    store.apply('title', 'Older frame', SessionSeq(6), link(6))
+    expect(store.get('title')).toBe('From the list')
+    expect(store.version()).toEqual({ asOfSeq: 6, link: link(6) })
+  })
+
+  it('keeps the version across a new Host generation and drops it on clear', () => {
+    const store = new ProjectionValueStore()
+    store.seed({ asOfSeq: SessionSeq(4), values: { title: 'Seeded' }, link: link(4) })
+    store.beginGeneration()
+    expect(store.version()).toEqual({ asOfSeq: 4, link: link(4) })
+    store.confirmGeneration()
+    expect(store.version()).toEqual({ asOfSeq: 4, link: link(4) })
+
+    store.clear()
+    expect(store.version()).toBeUndefined()
+  })
+
+  it('drops the version when a persisted-checkpoint view replaces an unconfirmed generation, and keeps it otherwise', () => {
+    const store = new ProjectionValueStore()
+    store.seed({ asOfSeq: SessionSeq(4), values: { title: 'Seeded' }, link: link(4) })
+    store.applyCached({ title: 'Hint under a confirmed value' })
+    expect(store.version()).toEqual({ asOfSeq: 4, link: link(4) })
+
+    store.beginGeneration()
+    store.applyCached({ title: 'Checkpoint view' })
+    expect(store.get('title')).toBe('Checkpoint view')
+    expect(store.version()).toBeUndefined()
+  })
+})
+
+describe('projection splices', () => {
+  function seeded(onIncomplete?: () => void): ProjectionValueStore {
+    const store = new ProjectionValueStore(onIncomplete)
+    store.seed({ asOfSeq: SessionSeq(4), values: { 'test/list': ['a', 'b', 'c'], title: 'Seeded' }, link: link(4) })
+    return store
+  }
+
+  it('keeps the elements before start, replaces the rest, and notifies the key face', async () => {
+    const incomplete = vi.fn()
+    const store = seeded(incomplete)
+    const held = store.get('test/list')
+    let notified = 0
+    onTestFinished(store.faceOf('test/list').subscribe(() => { notified++ }))
+    const values = store.values()
+
+    store.applySplice('test/list', { seq: SessionSeq(7), link: link(7), base: 2, length: 3, start: 2, items: ['C', 'd'] })
+
+    expect(store.get('test/list')).toEqual(['a', 'b', 'C', 'd'])
+    expect(store.get('test/list')).not.toBe(held)
+    expect(held).toEqual(['a', 'b', 'c'])
+    expect(store.seqOf('test/list')).toBe(7)
+    expect(store.values()).not.toBe(values)
+    expect(store.version()).toEqual({ asOfSeq: 7, link: link(7) })
+    await Promise.resolve()
+    expect(notified).toBe(1)
+    expect(incomplete).not.toHaveBeenCalled()
+  })
+
+  it('applies to a row whose seq equals the base and confirms an unconfirmed generation', () => {
+    const store = seeded()
+    store.beginGeneration()
+
+    store.applySplice('test/list', { seq: SessionSeq(5), base: 4, length: 3, start: 3, items: ['d'] })
+
+    expect(store.get('test/list')).toEqual(['a', 'b', 'c', 'd'])
+    // An unlinked splice changes the value and leaves the version where it was.
+    expect(store.version()).toEqual({ asOfSeq: 4, link: link(4) })
+    // The generation is confirmed: a persisted-checkpoint view now only leaves a hint.
+    store.applyCached({ 'test/list': ['cached'] })
+    expect(store.get('test/list')).toEqual(['a', 'b', 'c', 'd'])
+  })
+
+  it('shortens the array when the splice carries no element after start', () => {
+    const store = seeded()
+    store.applySplice('test/list', { seq: SessionSeq(6), base: 4, length: 3, start: 1, items: [] })
+    expect(store.get('test/list')).toEqual(['a'])
+    expect(store.seqOf('test/list')).toBe(6)
+  })
+
+  it('ignores a stale splice, which still moves the version when it carries a newer link', async () => {
+    const incomplete = vi.fn()
+    const store = seeded(incomplete)
+    store.apply('test/list', ['x'], SessionSeq(9))
+    let notified = 0
+    onTestFinished(store.faceOf('test/list').subscribe(() => { notified++ }))
+    await Promise.resolve()
+    notified = 0
+
+    store.applySplice('test/list', { seq: SessionSeq(9), base: 4, length: 3, start: 1, items: ['replayed'] })
+    store.applySplice('test/list', { seq: SessionSeq(6), link: link(6), base: 4, length: 3, start: 1, items: ['older'] })
+
+    expect(store.get('test/list')).toEqual(['x'])
+    expect(store.seqOf('test/list')).toBe(9)
+    expect(store.version()).toEqual({ asOfSeq: 6, link: link(6) })
+    await Promise.resolve()
+    expect(notified).toBe(0)
+    expect(incomplete).not.toHaveBeenCalled()
+  })
+
+  it.for([
+    ['the row holds another number of elements', { seq: 7, base: 4, length: 2, start: 1, items: ['x'] }, 'test/list'],
+    ['the row is older than the base', { seq: 7, base: 5, length: 3, start: 1, items: ['x'] }, 'test/list'],
+    ['the row holds no array', { seq: 7, base: 4, length: 3, start: 1, items: ['x'] }, 'title'],
+    ['the key has no row', { seq: 7, base: 4, length: 3, start: 1, items: ['x'] }, 'test/marks'],
+  ] as const)('refuses a splice when %s: the row stays, the version drops, and the owner is told', ([, splice, key]) => {
+    const incomplete = vi.fn()
+    const store = seeded(incomplete)
+    const before = store.values()
+
+    store.applySplice(key, { ...splice, seq: SessionSeq(splice.seq), link: link(splice.seq) })
+
+    expect(store.values()).toBe(before)
+    expect(store.seqOf('test/list')).toBe(4)
+    expect(store.version()).toBeUndefined()
+    expect(incomplete).toHaveBeenCalledOnce()
+  })
+
+  it('refuses a splice of a cached row, and of any row when no owner listens', () => {
+    const incomplete = vi.fn()
+    const cached = new ProjectionValueStore(incomplete)
+    cached.applyCached({ 'test/list': ['a', 'b', 'c'] })
+    cached.applySplice('test/list', { seq: SessionSeq(7), base: 4, length: 3, start: 1, items: ['x'] })
+    expect(cached.get('test/list')).toEqual(['a', 'b', 'c'])
+    expect(incomplete).toHaveBeenCalledOnce()
+
+    // A store a Session owns by itself has no owner to tell: it only loses its version.
+    const bare = seeded()
+    bare.applySplice('test/list', { seq: SessionSeq(7), base: 4, length: 9, start: 1, items: ['x'] })
+    expect(bare.get('test/list')).toEqual(['a', 'b', 'c'])
+    expect(bare.version()).toBeUndefined()
+  })
+})
+
+describe('blocks that leave held values out', () => {
+  it('keeps a retained key, raises its seq to the cut, and clears a key in neither list', async () => {
+    const incomplete = vi.fn()
+    const store = new ProjectionValueStore(incomplete)
+    store.seed({
+      asOfSeq: SessionSeq(4),
+      values: { 'test/list': ['a'], title: 'Old title', 'test/marks': { marks: ['gone at 9'] } },
+      link: link(4),
+    })
+    const held = store.get('test/list')
+    let notified = 0
+    onTestFinished(store.faceOf('test/list').subscribe(() => { notified++ }))
+
+    store.seed({ asOfSeq: SessionSeq(9), values: { title: 'New title' }, retained: ['test/list'], link: link(9) })
+
+    expect(store.get('test/list')).toBe(held)
+    expect(store.seqOf('test/list')).toBe(9)
+    expect(store.get('title')).toBe('New title')
+    expect(store.get('test/marks')).toBeUndefined()
+    expect(store.version()).toEqual({ asOfSeq: 9, link: link(9) })
+    await Promise.resolve()
+    expect(notified).toBe(0)
+    expect(incomplete).not.toHaveBeenCalled()
+    // The raised seq lets a splice based at the cut apply.
+    store.applySplice('test/list', { seq: SessionSeq(10), base: 9, length: 1, start: 1, items: ['b'] })
+    expect(store.get('test/list')).toEqual(['a', 'b'])
+  })
+
+  it('leaves a retained row that a newer frame already moved past the cut', () => {
+    const store = new ProjectionValueStore()
+    store.seed({ asOfSeq: SessionSeq(4), values: { 'test/list': ['a'] }, link: link(4) })
+    store.apply('test/list', ['a', 'b'], SessionSeq(12))
+
+    store.seed({ asOfSeq: SessionSeq(9), values: {}, retained: ['test/list'], link: link(9) })
+
+    expect(store.get('test/list')).toEqual(['a', 'b'])
+    expect(store.seqOf('test/list')).toBe(12)
+    expect(store.version()).toEqual({ asOfSeq: 9, link: link(9) })
+  })
+
+  it.for([
+    ['has no row', undefined],
+    ['holds only a persisted-checkpoint view', ['cached']],
+  ] as const)('reports itself incomplete when a retained key %s, and applies the rest of the block', ([, cached]) => {
+    const incomplete = vi.fn()
+    const store = new ProjectionValueStore(incomplete)
+    store.seed({ asOfSeq: SessionSeq(4), values: { title: 'Old title' }, link: link(4) })
+    if (cached !== undefined) store.applyCached({ 'test/list': [...cached] })
+
+    store.seed({ asOfSeq: SessionSeq(9), values: { title: 'New title' }, retained: ['test/list'], link: link(9) })
+
+    expect(store.get('title')).toBe('New title')
+    expect(store.get('test/list')).toBeUndefined()
+    expect(store.version()).toBeUndefined()
+    expect(incomplete).toHaveBeenCalledOnce()
+  })
+})
+
 describe('Session tail-page seeding', () => {
   it('seeds the store from a history response carrying a projections block', async ({ mock, start }) => {
     const session = await sessionBench(mock, start, SID)
@@ -238,6 +487,283 @@ describe('Session tail-page seeding', () => {
     session.projections.apply('test/marks', { marks: ['pushed'] }, SessionSeq(9))
     await session.resync()
     expect(session.projections.get('test/marks')).toEqual({ marks: ['pushed'] })
+  })
+})
+
+describe('versioned delivery through the manager', () => {
+  type ProjectionsRead = Awaited<ReturnType<ClientTestFixtures['remote']['session']['projections']>>
+  const sequenced = (asOfSeq: number, values: Record<string, unknown>, linked = true): ProjectionsRead => ok({
+    kind: 'sequenced', asOfSeq, values, ...(linked ? { link: link(asOfSeq) } : {}),
+  } as SessionProjectionsValue)
+
+  function seededManager(mock: RemoteMock, remote: ClientTestFixtures['remote']): SessionManager {
+    const manager = makeManager(mock, remote)
+    onTestFinished(() => manager.dispose())
+    manager.handleControlFrame({
+      type: 'baseline',
+      value: { projections: { [SID]: { asOfSeq: 4, values: { 'test/list': ['a', 'b'], title: 'Seeded' }, link: link(4) } } },
+    })
+    return manager
+  }
+
+  it('applies a splice frame to the held value and reports the moved version as known', ({ mock, remote }) => {
+    const manager = seededManager(mock, remote)
+    expect(manager.controlKnown()).toEqual([{ sessionId: SID, asOfSeq: 4, link: link(4) }])
+
+    manager.handleControlFrame({
+      type: 'projection', sessionId: SID, seq: 7, link: link(7),
+      changes: [{ key: 'test/list', base: 4, length: 2, start: 2, items: ['c'] }],
+    })
+
+    expect(manager.projectionValues(SID)?.['test/list']).toEqual(['a', 'b', 'c'])
+    expect(manager.controlKnown()).toEqual([{ sessionId: SID, asOfSeq: 7, link: link(7) }])
+
+    // A whole-value frame carrying its event's link moves the version the same way.
+    manager.handleControlFrame({ type: 'projection', sessionId: SID, seq: 8, changes: [{ key: 'title', val: 'Renamed' }], link: link(8) })
+    expect(manager.controlKnown()).toEqual([{ sessionId: SID, asOfSeq: 8, link: link(8) }])
+    expect(remote.session.projections).not.toHaveBeenCalled()
+  })
+
+  it('moves the known version with the linked last frame of an event that changed two keys', ({ mock, remote }) => {
+    const manager = seededManager(mock, remote)
+
+    manager.handleControlFrame({ type: 'projection', sessionId: SID, seq: 9, changes: [{ key: 'title', val: 'Changed' }] })
+    expect(manager.controlKnown()).toEqual([{ sessionId: SID, asOfSeq: 4, link: link(4) }])
+
+    manager.handleControlFrame({
+      type: 'projection', sessionId: SID, seq: 9, link: link(9),
+      changes: [{ key: 'test/list', base: 4, length: 2, start: 2, items: ['c'] }],
+    })
+    expect(manager.controlKnown()).toEqual([{ sessionId: SID, asOfSeq: 9, link: link(9) }])
+    expect(manager.projectionValues(SID)).toMatchObject({ title: 'Changed', 'test/list': ['a', 'b', 'c'] })
+  })
+
+  it('applies every entry of one linked frame and moves the version to its seq', ({ mock, remote }) => {
+    const manager = seededManager(mock, remote)
+
+    manager.handleControlFrame({
+      type: 'projection', sessionId: SID, seq: 9, link: link(9),
+      changes: [{ key: 'title', val: 'Changed' }, { key: 'test/list', base: 4, length: 2, start: 2, items: ['c'] }],
+    })
+
+    expect(manager.controlKnown()).toEqual([{ sessionId: SID, asOfSeq: 9, link: link(9) }])
+    expect(manager.projectionValues(SID)).toMatchObject({ title: 'Changed', 'test/list': ['a', 'b', 'c'] })
+    expect(remote.session.projections).not.toHaveBeenCalled()
+  })
+
+  for (const order of ['whole entry first', 'splice entry first'] as const) {
+    it(`names no version after a linked frame holding a splice it cannot apply, ${order}`, async ({ mock, remote }) => {
+      const manager = seededManager(mock, remote)
+      const answer = Promise.withResolvers<ProjectionsRead>()
+      remote.session.projections.mockReturnValueOnce(answer.promise)
+      const whole = { key: 'title', val: 'Changed' }
+      const refused = { key: 'test/list', base: 6, length: 3, start: 3, items: ['d'] }
+
+      manager.handleControlFrame({
+        type: 'projection', sessionId: SID, seq: 9, link: link(9),
+        changes: order === 'whole entry first' ? [whole, refused] : [refused, whole],
+      })
+
+      // The whole entry landed, the frame's link moved nothing, and one read is in flight.
+      expect(manager.projectionValues(SID)).toMatchObject({ title: 'Changed', 'test/list': ['a', 'b'] })
+      expect(manager.controlKnown()).toEqual([])
+      expect(remote.session.projections).toHaveBeenCalledOnce()
+
+      // A later linked frame creates no version while the store has none.
+      manager.handleControlFrame({ type: 'projection', sessionId: SID, seq: 10, link: link(10), changes: [{ key: 'title', val: 'Again' }] })
+      expect(manager.controlKnown()).toEqual([])
+
+      answer.resolve(sequenced(10, { 'test/list': ['a', 'b', 'c', 'd'], title: 'Again' }))
+      await vi.waitFor(() => { expect(manager.getListSnapshot().projectionsBySession[SID]?.state).toBe('ready') })
+      expect(manager.projectionValues(SID)).toMatchObject({ title: 'Again', 'test/list': ['a', 'b', 'c', 'd'] })
+      expect(manager.controlKnown()).toEqual([{ sessionId: SID, asOfSeq: 10, link: link(10) }])
+      expect(remote.session.projections).toHaveBeenCalledOnce()
+    })
+  }
+
+  it('reports the version a follow opening or a projections read seeded, not only a control baseline', async ({ mock, remote, start }) => {
+    mock.load(sessionWorld)
+    const client = await start()
+    const manager = new SessionManager(client.ctx.remote)
+    onTestFinished(() => manager.dispose())
+    const other = 'fk-s2' as SessionId
+    remote.session.projections.mockResolvedValueOnce(sequenced(3, { title: 'Read' }))
+    await manager.refreshProjections(other)
+    mock.stream(FOLLOW, followScript(ok({
+      cursor: 6, records: [], hasMore: false, projections: { asOfSeq: 6, values: { title: 'Opened' }, link: link(6) },
+    })))
+    await manager.get(SID).open()
+
+    expect(manager.controlKnown()).toEqual([
+      { sessionId: other, asOfSeq: 3, link: link(3) },
+      { sessionId: SID, asOfSeq: 6, link: link(6) },
+    ])
+  })
+
+  it('reads the projections again when a splice cannot apply, and seeds the store whole from the answer', async ({ mock, remote }) => {
+    const manager = seededManager(mock, remote)
+    const answer = Promise.withResolvers<ProjectionsRead>()
+    remote.session.projections.mockReturnValueOnce(answer.promise)
+
+    manager.handleControlFrame({
+      type: 'projection', sessionId: SID, seq: 7, link: link(7),
+      changes: [{ key: 'test/list', base: 6, length: 3, start: 3, items: ['d'] }],
+    })
+
+    // The row stays, the store names no version, and the read is in flight.
+    expect(manager.projectionValues(SID)?.['test/list']).toEqual(['a', 'b'])
+    expect(manager.controlKnown()).toEqual([])
+    expect(remote.session.projections).toHaveBeenCalledExactlyOnceWith({ sessionId: SID }, expect.anything())
+    expect(manager.getListSnapshot().projectionsBySession[SID]?.state).toBe('loading')
+
+    answer.resolve(sequenced(7, { 'test/list': ['a', 'b', 'c', 'd'], title: 'Seeded' }))
+    await vi.waitFor(() => { expect(manager.getListSnapshot().projectionsBySession[SID]?.state).toBe('ready') })
+
+    expect(manager.projectionValues(SID)?.['test/list']).toEqual(['a', 'b', 'c', 'd'])
+    expect(manager.controlKnown()).toEqual([{ sessionId: SID, asOfSeq: 7, link: link(7) }])
+    expect(remote.session.projections).toHaveBeenCalledOnce()
+  })
+
+  it('reads the projections again when a block retains a key the store lacks', async ({ mock, remote }) => {
+    const manager = seededManager(mock, remote)
+    remote.session.projections.mockResolvedValueOnce(sequenced(9, { 'test/marks': { marks: ['m'] }, title: 'Changed' }))
+
+    manager.handleControlFrame({
+      type: 'baseline',
+      value: { projections: { [SID]: { asOfSeq: 9, values: { title: 'Changed' }, retained: ['test/marks'], link: link(9) } } },
+    })
+    expect(manager.controlKnown()).toEqual([])
+    expect(manager.projectionValues(SID)).toEqual({ title: 'Changed' })
+
+    await vi.waitFor(() => { expect(manager.controlKnown()).toEqual([{ sessionId: SID, asOfSeq: 9, link: link(9) }]) })
+    expect(manager.projectionValues(SID)).toEqual({ 'test/marks': { marks: ['m'] }, title: 'Changed' })
+    expect(remote.session.projections).toHaveBeenCalledOnce()
+  })
+
+  it('abandons a read already in flight, whose answer may predate the missed change', async ({ mock, remote }) => {
+    const manager = makeManager(mock, remote)
+    onTestFinished(() => manager.dispose())
+    const early = Promise.withResolvers<ProjectionsRead>()
+    remote.session.projections.mockReturnValueOnce(early.promise)
+    const first = manager.refreshProjections(SID)
+    manager.handleControlFrame({ type: 'projection', sessionId: SID, seq: 2, changes: [{ key: 'test/list', val: ['a'] }] })
+    remote.session.projections.mockResolvedValueOnce(sequenced(7, { 'test/list': ['a', 'b', 'c'] }))
+
+    manager.handleControlFrame({
+      type: 'projection', sessionId: SID, seq: 7,
+      changes: [{ key: 'test/list', base: 5, length: 2, start: 2, items: ['c'] }],
+    })
+    await vi.waitFor(() => { expect(manager.controlKnown()).toEqual([{ sessionId: SID, asOfSeq: 7, link: link(7) }]) })
+    early.resolve(sequenced(9, { 'test/list': ['abandoned'] }))
+    await first
+
+    expect(remote.session.projections).toHaveBeenCalledTimes(2)
+    expect(manager.projectionValues(SID)?.['test/list']).toEqual(['a', 'b', 'c'])
+    expect(manager.getListSnapshot().projectionsBySession[SID]?.state).toBe('ready')
+  })
+
+  it('reads again after a completed read when a later splice cannot apply', async ({ mock, remote }) => {
+    const manager = makeManager(mock, remote)
+    onTestFinished(() => manager.dispose())
+    remote.session.projections.mockResolvedValueOnce(sequenced(4, { 'test/list': ['a'] }))
+    await manager.refreshProjections(SID)
+    remote.session.projections.mockResolvedValueOnce(sequenced(8, { 'test/list': ['a', 'b', 'c'] }))
+
+    manager.handleControlFrame({
+      type: 'projection', sessionId: SID, seq: 8,
+      changes: [{ key: 'test/list', base: 6, length: 2, start: 2, items: ['c'] }],
+    })
+
+    await vi.waitFor(() => { expect(manager.projectionValues(SID)?.['test/list']).toEqual(['a', 'b', 'c']) })
+    expect(remote.session.projections).toHaveBeenCalledTimes(2)
+  })
+
+  it.for([
+    ['fails', err<SessionProjectionsValue>(new RemoteError('gateway/internal', 'offline', {})), 'error'],
+    ['answers without a link', sequenced(7, { 'test/list': ['a', 'b', 'c'] }, false), 'ready'],
+  ] as const)('reads once and stays without a version when the reload %s', async ([, answer, state], { mock, remote }) => {
+    const manager = seededManager(mock, remote)
+    remote.session.projections.mockResolvedValueOnce(answer)
+
+    manager.handleControlFrame({
+      type: 'projection', sessionId: SID, seq: 7,
+      changes: [{ key: 'test/list', base: 6, length: 3, start: 3, items: ['d'] }],
+    })
+    await vi.waitFor(() => { expect(manager.getListSnapshot().projectionsBySession[SID]?.state).toBe(state) })
+    await Promise.resolve()
+
+    expect(remote.session.projections).toHaveBeenCalledOnce()
+    // Without a version the next control opening and follow name nothing, so the Host sends whole values.
+    expect(manager.controlKnown()).toEqual([])
+    // The next splice the store cannot apply asks once more.
+    remote.session.projections.mockResolvedValueOnce(sequenced(8, { 'test/list': ['a', 'b', 'c', 'd', 'e'] }))
+    manager.handleControlFrame({
+      type: 'projection', sessionId: SID, seq: 8,
+      changes: [{ key: 'test/list', base: 7, length: 4, start: 4, items: ['e'] }],
+    })
+    await vi.waitFor(() => { expect(manager.controlKnown()).toEqual([{ sessionId: SID, asOfSeq: 8, link: link(8) }]) })
+    expect(remote.session.projections).toHaveBeenCalledTimes(2)
+    expect(manager.projectionValues(SID)?.['test/list']).toEqual(['a', 'b', 'c', 'd', 'e'])
+  })
+
+  it('reads nothing for a store the manager no longer holds, or after disposal', async ({ mock, remote }) => {
+    const manager = seededManager(mock, remote)
+    const session = manager.get(SID)
+    const store = session.projections
+    manager.handleSessionRemoved(SID)
+    store.applySplice('test/list', { seq: SessionSeq(7), base: 6, length: 3, start: 3, items: ['d'] })
+    expect(remote.session.projections).not.toHaveBeenCalled()
+
+    const disposed = seededManager(mock, remote)
+    const held = disposed.get(SID).projections
+    await disposed.dispose()
+    held.applySplice('test/list', { seq: SessionSeq(7), base: 6, length: 3, start: 3, items: ['d'] })
+    expect(remote.session.projections).not.toHaveBeenCalled()
+  })
+})
+
+describe('follow openings and the held version', () => {
+  it('offers the store version on every follow it opens, read when that follow opens', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    const turn = plainTurn(SessionSeq(0), 0, '问', '答')
+    mock.stream(FOLLOW, followScript(ok({
+      cursor: 5, records: entries(turn), hasMore: false,
+      projections: { asOfSeq: 5, values: { 'test/list': ['a'] }, link: link(5) },
+    })))
+    await session.open()
+    expect(mock.log.requests(FOLLOW)[0]).not.toHaveProperty('projections')
+
+    // A control frame moves the version between the two openings.
+    session.projections.apply('test/list', ['a', 'b'], SessionSeq(8), link(8))
+    mock.stream(FOLLOW, followScript(ok({
+      cursor: 5, records: entries(turn), hasMore: false,
+      projections: { asOfSeq: 8, values: {}, retained: ['test/list'], link: link(8) },
+    })))
+    await session.resync()
+
+    expect(mock.log.requests(FOLLOW)[1]).toMatchObject({ projections: { asOfSeq: 8, link: link(8) } })
+    expect(session.projections.get('test/list')).toEqual(['a', 'b'])
+    expect(session.projections.version()).toEqual({ asOfSeq: 8, link: link(8) })
+  })
+
+  it('keeps the values an opening lists as retained and takes the ones it carries', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    session.projections.seed({
+      asOfSeq: SessionSeq(3), values: { 'test/list': ['a'], title: 'Held', 'test/marks': { marks: ['dropped'] } }, link: link(3),
+    })
+    const held = session.projections.get('test/list')
+    mock.stream(FOLLOW, followScript(ok({
+      cursor: 5, records: entries(plainTurn(SessionSeq(0), 0, '问', '答')), hasMore: false,
+      projections: { asOfSeq: 5, values: { title: 'Changed' }, retained: ['test/list'], link: link(5) },
+    })))
+
+    await session.open()
+
+    expect(mock.log.requests(FOLLOW)[0]).toMatchObject({ projections: { asOfSeq: 3, link: link(3) } })
+    expect(session.projections.get('test/list')).toBe(held)
+    expect(session.projections.seqOf('test/list')).toBe(5)
+    expect(session.projections.values()).toEqual({ 'test/list': ['a'], title: 'Changed' })
+    expect(session.projections.version()).toEqual({ asOfSeq: 5, link: link(5) })
   })
 })
 

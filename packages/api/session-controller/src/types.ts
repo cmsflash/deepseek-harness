@@ -69,13 +69,33 @@ export interface SessionProjectionHints {
   readonly values: Partial<SessionProjectionSummaryValues>
 }
 
-/** Complete projection values at an exact Session event cursor. */
+/**
+ * Projection values at an exact Session event cursor: every value, or, in
+ * answer to a request that said which values it holds, the values that changed
+ * since then and the keys of the rest.
+ */
 export interface SessionProjectionBaseline {
   readonly asOfSeq: number
-  /** Provider-validated values; omitted keys are absent capabilities at this cut. */
+  /** Provider-validated values; a key in neither this nor `retained` is an absent capability at this cut. */
   readonly values: SessionProjectionValues
   /** Session log chain link at `asOfSeq`, when the Host keeps a chain for the log. */
   readonly link?: SessionChainLink
+  /**
+   * Keys whose values the Host left out because the requester holds them: the
+   * value of each at `asOfSeq` is the one the requester has. Present only in
+   * answer to a {@link SessionFollowRequest} with `projections` or a
+   * {@link SessionControlRequest} with `delta`.
+   */
+  readonly retained?: readonly string[]
+}
+
+/**
+ * The projection values a Client holds for one Session: the values the Host
+ * computed at `asOfSeq`, when the Session log's chain link there was `link`.
+ */
+export interface SessionProjectionsHeld {
+  readonly asOfSeq: number
+  readonly link: SessionChainLink
 }
 
 /** Typed known projections plus JSON-safe values contributed outside this compilation face. */
@@ -638,6 +658,12 @@ export interface SessionFollowRequest extends Pick<SessionPageRequest, 'maxMessa
    * {@link SessionLineEntry} when the Host can check its stored line; snapshot records stay decoded.
    */
   readonly lines?: true
+  /**
+   * The projection values the Client holds for this Session. The opening's
+   * projections block then carries only the values the Host cannot show to be
+   * unchanged since `asOfSeq`, and lists the others in `retained`.
+   */
+  readonly projections?: SessionProjectionsHeld
 }
 
 /**
@@ -758,24 +784,32 @@ export type SessionFollowFrame =
   | SessionLineEntry
   | { readonly type: 'assistant-stream'; readonly frame: SessionAssistantStreamFrame }
 
-/** Complete live control baseline emitted once per control stream generation. */
+/**
+ * Live control baseline emitted once per control stream generation. With the
+ * request's `known` and `delta`, a block carries only the values that changed
+ * since the Client's cut and lists the rest in its own `retained`.
+ */
 export interface SessionControlBaseline {
   readonly projections: Readonly<Record<SessionId, SessionProjectionBaseline>>
   /** Known Sessions the baseline omits because their projections are unchanged at the same cut and link. */
   readonly retained?: readonly SessionId[]
 }
 
-/** One Session whose control-baseline projections the Client holds at a linked cut. */
-export interface SessionControlKnown {
+/** One Session whose projections the Client holds at a linked cut. */
+export interface SessionControlKnown extends SessionProjectionsHeld {
   readonly sessionId: SessionId
-  readonly asOfSeq: number
-  readonly link: SessionChainLink
 }
 
 /** One `session/control` opening. */
 export interface SessionControlRequest {
   /** Sessions the Client holds; the baseline omits those unchanged and lists them in `retained`. */
   readonly known?: readonly SessionControlKnown[]
+  /**
+   * The Client applies splice entries in change frames and baseline blocks
+   * that list `retained` keys. Without it, every entry and block carries whole
+   * values.
+   */
+  readonly delta?: true
 }
 
 /** Path of the authenticated route that serves a Session's stored log lines, oldest first. */
@@ -801,6 +835,34 @@ export interface SessionLinesHead {
 }
 
 /**
+ * One changed projection value of a committed event: the key's new whole
+ * value, or — on a control stream opened with {@link SessionControlRequest.delta}
+ * — an array value stated as a splice of the value the same key had before it.
+ */
+export type SessionProjectionChangeEntry =
+  | {
+    /** Key whose view the event changed. */
+    readonly key: string
+    /** The key's new whole value. */
+    readonly val: SessionProjectionValue
+  }
+  | {
+    /** Key whose view the event changed. */
+    readonly key: string
+    /**
+     * Seq of the change that produced the earlier value. That value is the
+     * key's value at every seq from `base` through the event's `seq - 1`.
+     */
+    readonly base: number
+    /** Number of elements in the earlier value. */
+    readonly length: number
+    /** Index of the first element that differs from the earlier value; at least 1. */
+    readonly start: number
+    /** The new value's elements from `start` on. */
+    readonly items: readonly JsonValue[]
+  }
+
+/**
  * Projection changes caused by one committed Session event; the Host emits one
  * update per event that changed at least one client-visible projection view.
  */
@@ -810,14 +872,28 @@ export interface SessionProjectionUpdate {
   readonly seq: number
   /**
    * One entry per client-visible key whose view the event changed, in
-   * registration order without duplicate keys, with the key's new value as
-   * `val`. A key absent from `changes` is unchanged; unlike a baseline, absence
-   * does not mean an absent capability.
+   * registration order without duplicate keys. A whole-value entry carries the
+   * key's new value as `val`; a splice entry states an array value by keeping
+   * the elements before `start` of the value the key had at `base` and
+   * replacing the rest with `items`, and reaches only a control stream opened
+   * with `delta`. A key absent from `changes` is unchanged; unlike a baseline,
+   * absence does not mean an absent capability.
    */
-  readonly changes: readonly { readonly key: string; readonly val: SessionProjectionValue }[]
+  readonly changes: readonly SessionProjectionChangeEntry[]
+  /**
+   * Session log chain link at `seq`, when the Host keeps a chain for the log,
+   * on the last frame the Host sends for the Session's event at `seq` only: a
+   * Client that received it holds every change through `seq`.
+   */
+  readonly link?: SessionChainLink
 }
 
-/** Host-wide live state stream. Each generation starts with exactly one baseline. */
+/**
+ * Host-wide live state stream. Each generation starts with exactly one
+ * baseline. A splice entry inside a `projection` frame's `changes` reaches
+ * only a stream opened with {@link SessionControlRequest.delta}; every other
+ * stream receives the same change as a whole-value entry.
+ */
 export type SessionControlFrame =
   | { readonly type: 'baseline'; readonly value: SessionControlBaseline }
   | ({ readonly type: 'projection' } & SessionProjectionUpdate)

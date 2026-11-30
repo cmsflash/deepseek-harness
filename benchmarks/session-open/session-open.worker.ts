@@ -32,6 +32,7 @@ import TokenMeter from '@deepseek-ai/dsh-token-meter'
 // These Host-only adapters have no public Node export and are compiled into the benchmark worker.
 import { HistoryController } from '../../packages/api/session-controller/src/history/controller.ts'
 import { WebController } from '../../packages/api/session-controller/src/web/controller.ts'
+import { ProjectionChanges } from '../../packages/api/session-controller/src/projection-changes.ts'
 import { assertBuiltBenchmarkRuntime } from '../support/built-worker.ts'
 import { SYNTHETIC_SESSION_ID } from './session-open.constants.ts'
 
@@ -173,7 +174,7 @@ class SessionBenchmarkHost {
       history = new WebController(ctx, new HistoryController(ctx), (observation) => {
         // First-history ends at snapshot delivery; Agent-resume owns live activation and retention.
         observation[Symbol.dispose]()
-      }, 0)
+      }, 0, new ProjectionChanges())
     }
     if (agentScenario) await ctx.plugin(AgentLoop, { agents: [] })
     return new SessionBenchmarkHost(ctx, scenario, history)

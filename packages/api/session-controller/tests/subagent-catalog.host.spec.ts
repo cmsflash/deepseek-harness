@@ -13,6 +13,7 @@ import {
   testSessionPersistence,
 } from './test-remote.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import type { SessionControlFrame, SessionProjectionChangeEntry } from '../src/types.ts'
 
 const defaults = {
   defaultModelSelection: () => ({ provider: 'fixture', model: 'fixture-model' }),
@@ -77,13 +78,18 @@ describe('SessionController subagent catalog', () => {
       parent.append('subagent/catalog', {
         version: 0, childId: CHILD, childCreatedAt: 8, mode: 'continuable', label: 'worker',
       })
+      const catalogOf = (current: SessionControlFrame): unknown => {
+        if (current.type !== 'projection') return undefined
+        const entry = current.changes.find(
+          (change: SessionProjectionChangeEntry): boolean => 'val' in change && change.key === 'subagentCatalog',
+        )
+        return entry !== undefined && 'val' in entry ? entry.val : undefined
+      }
       let frame = await stream.next()
-      let catalog = frame.done || frame.value.type !== 'projection'
-        ? undefined : frame.value.changes.find(change => change.key === 'subagentCatalog')?.val
+      let catalog = frame.done ? undefined : catalogOf(frame.value)
       while (!frame.done && !(Array.isArray(catalog) && catalog.length === 1)) {
         frame = await stream.next()
-        catalog = frame.done || frame.value.type !== 'projection'
-          ? undefined : frame.value.changes.find(change => change.key === 'subagentCatalog')?.val
+        catalog = frame.done ? undefined : catalogOf(frame.value)
       }
       expect(frame.value).toMatchObject({ type: 'projection', sessionId: PARENT })
       expect(catalog).toMatchObject([{ id: CHILD, createdAt: 8, mode: 'continuable', label: 'worker' }])

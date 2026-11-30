@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-11-30-versioned-projection-delivery.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-30-versioned-projection-delivery.md
+/agent-note-versioned-projection-delivery:
+  en: ee6e5b1e875a6a39
+  zh: 783df5c50b6f86c8
+/agent-note-versioned-projection-delivery/problem:
+  en: 5b6537e70bc94245
+  zh: b480cfcf9230865d
+/agent-note-versioned-projection-delivery/decision:
+  en: 998f056930377fae
+  zh: fcb04077694883ed
+/agent-note-versioned-projection-delivery/alternatives-considered:
+  en: 3f6af478a435b87f
+  zh: f568e9300a1d1055
+/agent-note-versioned-projection-delivery/consequences:
+  en: fbe202c2cd8a241f
+  zh: 4041cc8c4d307490

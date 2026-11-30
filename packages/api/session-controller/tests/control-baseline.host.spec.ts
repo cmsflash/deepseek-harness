@@ -13,6 +13,7 @@ import { SessionLogLink, type SessionLogChain } from '@deepseek-ai/dsh-session-p
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { titleProjectionDefinition } from '@deepseek-ai/dsh-session-title'
 import { SessionControlController } from '../src/control.ts'
+import { ProjectionChanges } from '../src/projection-changes.ts'
 import type {
   SessionChainLink,
   SessionControlBaseline,
@@ -58,7 +59,7 @@ async function harness(): Promise<Harness> {
     content: [{ type: 'text', text: 'first' }],
     source: { kind: 'user' },
   }), { surfaceOp: 'append' })
-  const control = new SessionControlController(ctx)
+  const control = new SessionControlController(ctx, new ProjectionChanges())
   return {
     ctx,
     control,
@@ -163,6 +164,7 @@ describe('Session control baselines', () => {
         sessionId: later.id,
         seq: later.seq - 1,
         changes: keys.map(key => ({ key, val: (snapshot.values as Record<string, unknown>)[key] })),
+        link: testLink(later.seq - 1),
       })
     } finally {
       abort.abort()

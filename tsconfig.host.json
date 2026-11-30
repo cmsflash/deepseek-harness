@@ -182,6 +182,7 @@
     "apps/web/tests/session-follow-resume.e2e.ts",
     "apps/web/tests/local-copy.e2e.ts",
     "apps/web/tests/local-copy-refresh.e2e.ts",
+    "apps/web/tests/projection-delta.e2e.ts",
     "apps/web/tests/hmr-live.e2e.ts",
     "apps/web/tests/preview-boot.e2e.ts",
     "apps/web/tests/seeded-history.e2e.ts",

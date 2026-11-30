@@ -414,6 +414,334 @@ describe('OfflineReplay', () => {
     later.dispose()
   })
 
+  /** The record key of a control stream opened with `delta`. */
+  const DELTA_KEY = 'stream session/control {"args":{"request":{"delta":true}}}'
+  const link = (seq: number): string => seq.toString(16).padStart(64, '0')
+  const splice = (sessionId: string, key: string, seq: number, base: number, length: number, start: number, tail: readonly unknown[]) =>
+    ({ type: 'projection', sessionId, seq, changes: [{ key, base, length, start, items: tail }] })
+
+  /**
+   * Record one control opening with its later frames, then a reconnect opening
+   * that names `known`, and read the record the reconnect left.
+   */
+  async function refolded(earlier: readonly unknown[], known: readonly unknown[], reopened: readonly unknown[]): Promise<unknown> {
+    const store = memoryStore()
+    const signal = new AbortController().signal
+    const recorder = new OfflineReplay(store, fakeConnection(), fakeEnvironment())
+    const open = async (request: Record<string, unknown>, frames: readonly unknown[]): Promise<void> => {
+      await collect(recorder.stream('session/control', { args: { request } }, signal, () => items(...frames)), frames.length)
+      await vi.advanceTimersByTimeAsync(1_000)
+    }
+    if (earlier.length > 0) await open({ delta: true }, earlier)
+    await open({ known, delta: true }, reopened)
+    recorder.dispose()
+    return store.data.get(DELTA_KEY)
+  }
+
+  /** A version no recorded Session holds: it only makes a reconnect opening relative. */
+  const elsewhere = [{ sessionId: 'elsewhere', asOfSeq: 1, link: link(1) }]
+  const restarted = { type: 'baseline', value: { projections: {} } }
+
+  it('applies recorded splices to an earlier block as the Client does, and drops a value it cannot rebuild', async () => {
+    const stale = { asOfSeq: 9, values: { turnOutline: ['a'] }, link: link(9) }
+    expect(await refolded([
+      {
+        type: 'baseline',
+        value: {
+          projections: {
+            grown: { asOfSeq: 4, values: { title: 'Grown', turnOutline: ['a', 'b'] }, link: link(4) },
+            stale,
+            short: { asOfSeq: 2, values: { title: 'Short', turnOutline: ['a'] }, link: link(2) },
+            early: { asOfSeq: 2, values: { turnOutline: ['a'] } },
+            scalar: { asOfSeq: 2, values: { turnOutline: 'none' } },
+            absent: { asOfSeq: 2, values: {}, link: link(2) },
+          },
+        },
+      },
+      splice('grown', 'turnOutline', 6, 4, 2, 1, ['B', 'c']),
+      splice('grown', 'turnOutline', 8, 6, 3, 3, ['d']),
+      // At or below the value's own seq: already stated.
+      splice('grown', 'turnOutline', 7, 6, 3, 1, ['x']),
+      splice('stale', 'turnOutline', 9, 4, 1, 1, ['x']),
+      // The recorded value is not the one each of these changes.
+      splice('short', 'turnOutline', 5, 2, 2, 1, ['b']),
+      splice('early', 'turnOutline', 5, 3, 1, 1, ['b']),
+      splice('scalar', 'turnOutline', 5, 2, 1, 1, ['b']),
+      splice('absent', 'turnOutline', 5, 2, 1, 1, ['b']),
+      // An entry without its elements is no change.
+      { type: 'projection', sessionId: 'grown', seq: 20, changes: [{ key: 'turnOutline', base: 8, length: 4, start: 1 }] },
+    ], elsewhere, [restarted])).toEqual([{
+      type: 'baseline',
+      value: {
+        projections: {
+          grown: { asOfSeq: 8, values: { title: 'Grown', turnOutline: ['a', 'B', 'c', 'd'] } },
+          stale,
+          short: { asOfSeq: 2, values: { title: 'Short' } },
+          early: { asOfSeq: 2, values: {} },
+          scalar: { asOfSeq: 2, values: {} },
+          absent: { asOfSeq: 2, values: {} },
+        },
+      },
+    }])
+  })
+
+  it('states the splices of a Session known only from frames as one whole frame per key', async () => {
+    expect(await refolded([
+      restarted,
+      { type: 'projection', sessionId: 'later', seq: 3, changes: [{ key: 'turnOutline', val: ['a'] }], link: link(3) },
+      { ...splice('later', 'turnOutline', 5, 3, 1, 1, ['b']), link: link(5) },
+      splice('later', 'turnOutline', 4, 3, 1, 1, ['x']),
+      // No whole value was recorded for this key.
+      splice('later', 'todos', 5, 1, 1, 1, ['x']),
+      { type: 'projection', sessionId: 'lost', seq: 3, changes: [{ key: 'turnOutline', val: ['a'] }] },
+      splice('lost', 'turnOutline', 6, 3, 2, 1, ['b']),
+      { type: 'projection', sessionId: 'unlinked', seq: 2, changes: [{ key: 'steps', val: ['a'] }] },
+      splice('unlinked', 'steps', 3, 2, 1, 1, ['b']),
+    ], elsewhere, [restarted])).toEqual([
+      restarted,
+      { type: 'projection', sessionId: 'later', seq: 5, changes: [{ key: 'turnOutline', val: ['a', 'b'] }], link: link(5) },
+      { type: 'projection', sessionId: 'unlinked', seq: 3, changes: [{ key: 'steps', val: ['a', 'b'] }] },
+    ])
+  })
+
+  it('fills the retained keys of a reconnect block from the record, keeping its link at the version the request named', async () => {
+    const later = { ...splice('run', 'turnOutline', 11, 6, 2, 2, ['c']), link: link(11) }
+    expect(await refolded([
+      {
+        type: 'baseline',
+        value: {
+          projections: {
+            run: { asOfSeq: 4, values: { title: 'Run', turnOutline: ['a'], todos: ['t'], gone: 1 }, link: link(4) },
+            steady: { asOfSeq: 4, values: { title: 'Steady' }, link: link(4) },
+          },
+        },
+      },
+      // One event's frames: only its last one carries the link.
+      splice('run', 'turnOutline', 6, 4, 1, 1, ['b']),
+      { type: 'projection', sessionId: 'run', seq: 6, changes: [{ key: 'sessionStats', val: { turns: 2 } }], link: link(6) },
+      // A linked frame at or below the held version leaves the version where it is.
+      { type: 'projection', sessionId: 'steady', seq: 3, changes: [{ key: 'title', val: 'Older' }], link: link(3) },
+    ], [
+      { sessionId: 'run', asOfSeq: 6, link: link(6) },
+      { sessionId: 'steady', asOfSeq: 4, link: link(4) },
+    ], [
+      {
+        type: 'baseline',
+        value: {
+          projections: {
+            run: { asOfSeq: 9, values: { todos: ['t', 'u'] }, link: link(9), retained: ['title', 'turnOutline', 'sessionStats'] },
+            steady: { asOfSeq: 7, values: {}, retained: ['title'] },
+          },
+        },
+      },
+      later,
+    ])).toEqual([
+      {
+        type: 'baseline',
+        value: {
+          projections: {
+            run: {
+              asOfSeq: 9,
+              values: { title: 'Run', turnOutline: ['a', 'b'], sessionStats: { turns: 2 }, todos: ['t', 'u'] },
+              link: link(9),
+            },
+            steady: { asOfSeq: 7, values: { title: 'Steady' } },
+          },
+        },
+      },
+      later,
+    ])
+  })
+
+  it('keeps the link of the newest frame on a block that frames changed, across two reconnects', async () => {
+    const store = memoryStore()
+    const signal = new AbortController().signal
+    const recorder = new OfflineReplay(store, fakeConnection(), fakeEnvironment())
+    const open = async (known: readonly unknown[], frames: readonly unknown[]): Promise<unknown> => {
+      await collect(recorder.stream('session/control', { args: { request: { known, delta: true } } }, signal, () => items(...frames)), frames.length)
+      await vi.advanceTimersByTimeAsync(1_000)
+      return store.data.get(DELTA_KEY)
+    }
+    await open([], [
+      {
+        type: 'baseline',
+        value: {
+          projections: {
+            run: { asOfSeq: 4, values: { turnOutline: ['a'], todos: [] }, link: link(4) },
+            open: { asOfSeq: 4, values: { turnOutline: ['a'], todos: [] }, link: link(4) },
+          },
+        },
+      },
+      { ...splice('run', 'turnOutline', 6, 4, 1, 1, ['b']), link: link(6) },
+      // The record ends inside this event: its last frame, the one with the link, never arrived.
+      { ...splice('open', 'turnOutline', 6, 4, 1, 1, ['b']), link: link(6) },
+      { type: 'projection', sessionId: 'open', seq: 8, changes: [{ key: 'todos', val: ['t'] }] },
+    ])
+    // The Host holds both Sessions where the page does, so it restates neither.
+    const held = [{ sessionId: 'run', asOfSeq: 6, link: link(6) }, { sessionId: 'open', asOfSeq: 6, link: link(6) }]
+    expect(await open(held, [
+      { type: 'baseline', value: { projections: {}, retained: ['run', 'open'] } },
+      { type: 'projection', sessionId: 'run', seq: 8, changes: [{ key: 'todos', val: ['t'] }], link: link(8) },
+    ])).toEqual([
+      {
+        type: 'baseline',
+        value: {
+          projections: {
+            run: { asOfSeq: 6, values: { turnOutline: ['a', 'b'], todos: [] }, link: link(6) },
+            open: { asOfSeq: 8, values: { turnOutline: ['a', 'b'], todos: ['t'] } },
+          },
+        },
+      },
+      { type: 'projection', sessionId: 'run', seq: 8, changes: [{ key: 'todos', val: ['t'] }], link: link(8) },
+    ])
+    // The second reconnect's block keeps its link: the record still holds the version the page names.
+    expect(await open([{ sessionId: 'run', asOfSeq: 8, link: link(8) }], [{
+      type: 'baseline',
+      value: { projections: { run: { asOfSeq: 10, values: { todos: ['t', 'u'] }, link: link(10), retained: ['turnOutline'] } } },
+    }])).toEqual([{
+      type: 'baseline',
+      value: {
+        projections: {
+          run: { asOfSeq: 10, values: { turnOutline: ['a', 'b'], todos: ['t', 'u'] }, link: link(10) },
+          open: { asOfSeq: 8, values: { turnOutline: ['a', 'b'], todos: ['t'] } },
+        },
+      },
+    }])
+    recorder.dispose()
+  })
+
+  it('drops the link of a reconnect block the record cannot vouch for, and leaves the keys it does not hold retained', async () => {
+    const partial = (retained: readonly unknown[]) => ({ asOfSeq: 9, values: { todos: [] }, link: link(9), retained })
+    expect(await refolded([
+      {
+        type: 'baseline',
+        value: {
+          projections: {
+            moved: { asOfSeq: 4, values: { title: 'Moved' }, link: link(4) },
+            unlinked: { asOfSeq: 4, values: { title: 'Unlinked' } },
+            missing: { asOfSeq: 4, values: { title: 'Missing' }, link: link(4) },
+            refused: { asOfSeq: 4, values: { turnOutline: ['a'] }, link: link(4) },
+            odd: { asOfSeq: 4, values: { title: 'Odd' }, link: link(4) },
+          },
+        },
+      },
+      // A frame's link moves a version the record holds; it never gives it one.
+      { type: 'projection', sessionId: 'unlinked', seq: 6, changes: [{ key: 'todos', val: [] }], link: link(6) },
+      splice('refused', 'turnOutline', 6, 4, 2, 1, ['b']),
+      { type: 'projection', sessionId: 'framed', seq: 3, changes: [{ key: 'title', val: 'Framed' }], link: link(3) },
+      { type: 'projection', sessionId: 'framed', seq: 3, changes: [{ key: 'gone', val: 1 }] },
+    ], [
+      'junk',
+      // The page took this version from a source the control record never saw.
+      { sessionId: 'moved', asOfSeq: 5, link: link(5) },
+      { sessionId: 'unlinked', asOfSeq: 6, link: link(6) },
+      { sessionId: 'missing', asOfSeq: 4, link: link(4) },
+      { sessionId: 'refused', asOfSeq: 4, link: link(4) },
+      { sessionId: 'odd', asOfSeq: 4, link: link(4) },
+      { sessionId: 'framed', asOfSeq: 3, link: link(3) },
+    ], [{
+      type: 'baseline',
+      value: {
+        projections: {
+          moved: partial(['title']),
+          unlinked: partial(['title']),
+          missing: partial(['title', 'turnOutline']),
+          refused: partial(['turnOutline']),
+          odd: { asOfSeq: 9, link: link(9), retained: ['title', 7] },
+          framed: partial(['title']),
+          fresh: partial(['title']),
+        },
+      },
+    }])).toEqual([{
+      type: 'baseline',
+      value: {
+        projections: {
+          moved: { asOfSeq: 9, values: { title: 'Moved', todos: [] } },
+          unlinked: { asOfSeq: 9, values: { title: 'Unlinked', todos: [] } },
+          // A page that still holds these keys keeps them; one that does not reads the projections again.
+          missing: { asOfSeq: 9, values: { title: 'Missing', todos: [] }, retained: ['turnOutline'] },
+          refused: { asOfSeq: 9, values: { todos: [] }, retained: ['turnOutline'] },
+          odd: { asOfSeq: 9, values: { title: 'Odd' }, retained: [7] },
+          framed: { asOfSeq: 9, values: { title: 'Framed', todos: [] } },
+          fresh: { asOfSeq: 9, values: { todos: [] }, retained: ['title'] },
+        },
+      },
+    }])
+  })
+
+  it('leaves a reconnect block its retained keys, without its link, when no record holds them', async () => {
+    const known = [{ sessionId: 'run', asOfSeq: 6, link: link(6) }]
+    const opening = {
+      type: 'baseline',
+      value: { projections: { run: { asOfSeq: 9, values: { todos: ['t'] }, link: link(9), retained: ['turnOutline'] } }, retained: ['idle'] },
+    }
+    expect(await refolded([], known, [opening])).toEqual([
+      { type: 'baseline', value: { projections: { run: { asOfSeq: 9, values: { todos: ['t'] }, retained: ['turnOutline'] } } } },
+    ])
+  })
+
+  it('reads a record an earlier build wrote in this build\'s forms, so an offline copy survives the cut-over', async () => {
+    const store = memoryStore()
+    const signal = new AbortController().signal
+    const block = { asOfSeq: 2, values: { title: 'Fork', turnOutline: ['a'] }, link: link(2) }
+    const partial = { asOfSeq: 3, values: {}, retained: ['title'] }
+    store.data.set(DELTA_KEY, [
+      { type: 'baseline', value: { projections: { fork: block, partial } } },
+      { type: 'projection', sessionId: 'fork', key: 'title', value: 'Renamed', seq: 3, link: link(3) },
+      { type: 'projection-splice', sessionId: 'fork', key: 'turnOutline', seq: 4, base: 2, length: 1, start: 1, items: ['b'], link: link(4) },
+      { type: 'other' },
+    ])
+
+    const replay = new OfflineReplay(store, fakeConnection(), fakeEnvironment(false))
+    const replayed = await collect(
+      replay.stream('session/control', { args: { request: { known: [], delta: true } } }, signal, () => items()),
+      4,
+    )
+    expect(replayed).toEqual([
+      { type: 'baseline', value: { projections: { fork: block, partial } } },
+      { type: 'projection', sessionId: 'fork', seq: 3, changes: [{ key: 'title', val: 'Renamed' }], link: link(3) },
+      { type: 'projection', sessionId: 'fork', seq: 4, changes: [{ key: 'turnOutline', base: 2, length: 1, start: 1, items: ['b'] }], link: link(4) },
+      { type: 'other' },
+    ])
+    replay.dispose()
+  })
+
+  it('reads the record of another stream as it was written', async () => {
+    const store = memoryStore()
+    const signal = new AbortController().signal
+    // Items that have the fields of an earlier build's control frames, in records that are not control records.
+    const keyed = { type: 'projection', sessionId: 'fork', key: 'title', value: 'Renamed', seq: 3 }
+    const spliced = { type: 'projection-splice', sessionId: 'fork', key: 'turnOutline', seq: 4, base: 2, length: 1, start: 1, items: ['b'] }
+    store.data.set('stream job/list {"args":{}}', [keyed, spliced])
+
+    const replay = new OfflineReplay(store, fakeConnection(), fakeEnvironment(false))
+    expect(await collect(replay.stream('job/list', { args: {} }, signal, () => items()), 2)).toEqual([keyed, spliced])
+    replay.dispose()
+  })
+
+  it('folds a reconnect opening over an earlier build\'s record, completing it in this build\'s forms', async () => {
+    const store = memoryStore()
+    const signal = new AbortController().signal
+    store.data.set(DELTA_KEY, [
+      { type: 'baseline', value: { projections: { fork: { asOfSeq: 4, values: { title: 'Fork', turnOutline: ['a'] }, link: link(4) } } } },
+      { type: 'projection-splice', sessionId: 'fork', key: 'turnOutline', seq: 6, base: 4, length: 1, start: 1, items: ['b'], link: link(6) },
+    ])
+    const recorder = new OfflineReplay(store, fakeConnection(), fakeEnvironment())
+    const known = [{ sessionId: 'fork', asOfSeq: 6, link: link(6) }]
+    const partial = {
+      type: 'baseline',
+      value: { projections: { fork: { asOfSeq: 9, values: { todos: [] }, link: link(9), retained: ['title', 'turnOutline'] } } },
+    }
+    await collect(recorder.stream('session/control', { args: { request: { known, delta: true } } }, signal, () => items(partial)), 1)
+    await vi.advanceTimersByTimeAsync(1_000)
+    recorder.dispose()
+
+    expect(store.data.get(DELTA_KEY)).toEqual([{
+      type: 'baseline',
+      value: { projections: { fork: { asOfSeq: 9, values: { title: 'Fork', turnOutline: ['a', 'b'], todos: [] }, link: link(9) } } },
+    }])
+  })
+
   it('ends every replayed stream as a carrier failure once the Host is reachable again', async () => {
     const store = memoryStore()
     const signal = new AbortController().signal

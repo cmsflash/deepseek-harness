@@ -9,6 +9,7 @@ import { subagentIdentityProjectionDefinition } from '@deepseek-ai/dsh-subagent/
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HistoryController } from '../src/history/controller.ts'
 import { WebController } from '../src/web/controller.ts'
+import { ProjectionChanges } from '../src/projection-changes.ts'
 import { installSessionReadTestServices, testSessionPersistence } from './test-remote.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
@@ -89,7 +90,7 @@ function controllers(
 } {
   roots.add(ctx[Context.root])
   const history = new HistoryController(ctx)
-  return { history, web: new WebController(ctx, history, promote, 0) }
+  return { history, web: new WebController(ctx, history, promote, 0, new ProjectionChanges()) }
 }
 
 async function setup(): Promise<{ ctx: Context; history: HistoryController; web: WebController }> {

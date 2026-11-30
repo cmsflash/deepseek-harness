@@ -4,13 +4,14 @@
  * the host is the only computation site; the client holds finished whole
  * values per key in one of two row kinds. A `sequenced` row
  * (`{ value, seq }`) comes from the connected Host — a follow opening
- * baseline, a Session Controller `projection` frame, a list block the Host
- * computed for an attached Session — and merges under **higher seq wins**
- * against other sequenced rows. A `cached` row (`{ value }`) comes from
- * a Host view of the persisted checkpoint, carries no comparable
- * seq, and yields to every sequenced write. No client-side domain folding
- * exists: a domain ships projection support with zero client code. Per-key
- * bare observable faces feed `useProjection` (ui-renderer binds them).
+ * baseline, a Session Controller `projection` frame, a splice entry of one, a
+ * list block the Host computed for an attached Session — and merges under
+ * **higher seq wins** against other sequenced rows. A `cached` row
+ * (`{ value }`) comes from a Host view of the persisted checkpoint, carries no
+ * comparable seq, and yields to every sequenced write. No client-side domain
+ * folding exists: a domain ships projection support with zero client code; a
+ * splice only rebuilds an array the Host computed from the elements it names.
+ * Per-key bare observable faces feed `useProjection` (ui-renderer binds them).
  */
 import type { SessionProjectionMap } from '@deepseek-ai/dsh-session-projection/types'
 import type { SessionSeqCursor } from '@deepseek-ai/dsh-session/types'
@@ -57,14 +58,40 @@ export interface ProjectionsBaseline {
   values: Readonly<Record<string, unknown>>
   /** Session log chain link at `asOfSeq`, when the Host keeps a chain for the log. */
   link?: SessionChainLink
+  /**
+   * Keys the Host left out of `values` because the store it answered holds
+   * them: each one's value at `asOfSeq` is the value that store has.
+   */
+  retained?: readonly string[]
 }
 
-/** Linked cut of the last control baseline that seeded a store. */
-export interface ProjectionControlCheckpoint {
-  /** The baseline's consistent-cut seq. */
+/**
+ * The cut a store holds every value of: the values the Host computed at
+ * `asOfSeq` of the Session log whose chain link there is `link`. A row may hold
+ * a value newer than the cut, never an older one.
+ */
+export interface ProjectionsVersion {
   readonly asOfSeq: SessionSeqCursor
-  /** Session log chain link the Host reported at that seq. */
   readonly link: SessionChainLink
+}
+
+/**
+ * One array value stated as a change of the value its key held before: the
+ * elements before `start` are kept and `items` replace the rest.
+ */
+export interface ProjectionSplice {
+  /** The new value's durable watermark. */
+  readonly seq: SessionSeqCursor
+  /** Session log chain link at `seq`, on the last frame the Host sends for that event. */
+  readonly link?: SessionChainLink
+  /** Seq of the change that produced the earlier value, which the key held from there through `seq - 1`. */
+  readonly base: number
+  /** Number of elements in the earlier value. */
+  readonly length: number
+  /** Index of the first element that differs from the earlier value. */
+  readonly start: number
+  /** The new value's elements from `start` on. */
+  readonly items: readonly unknown[]
 }
 
 /**
@@ -102,10 +129,18 @@ interface Channel {
  * first cached write such a store receives replaces them, so a Host that
  * restarted keeps showing what it sent before until something newer describes
  * the Session. A key the store
- * has never seen reads `undefined` (capability absent). A control baseline
- * also records its cut and Session log chain link, which the manager reports on
- * the next generation so the Host omits the Sessions whose values the Client
- * still holds. Faces are identity-stable
+ * has never seen reads `undefined` (capability absent).
+ *
+ * The store also keeps its {@link ProjectionsVersion}: the linked cut it holds
+ * every value of. A seeded block with a link sets it and one without clears
+ * it; a frame carrying a link moves an existing version forward and never
+ * creates one. The owner reports the version to the Host, which then leaves out
+ * the values the store holds: a block lists them as `retained` keys, and an
+ * array change arrives as a splice of the held value. When the store turns out
+ * to lack a value the Host left out, it drops its version and calls
+ * `onIncomplete`, and its owner reads the Session's projections again.
+ *
+ * Faces are identity-stable
  * per key (create-on-demand, cached) so the React side binds each exactly
  * once; the store-level channel (`subscribeAny`) serves coarse consumers (the
  * manager's list projection reads the `title` key).
@@ -113,11 +148,17 @@ interface Channel {
 export class ProjectionValueStore {
   private readonly rows = new Map<string, Row>()
   private readonly channels = new Map<string, Channel>()
-  private controlCheckpointValue: ProjectionControlCheckpoint | undefined
+  private versionValue: ProjectionsVersion | undefined
   private awaitingGenerationValue = false
   private valuesCache: Readonly<Partial<SessionProjectionMap>> | undefined
   /** Coarse any-key channel (no snapshot cache to rebuild: reads hit rows directly). */
   private readonly anyNotifier = new Notifier(() => {})
+
+  /**
+   * @param onIncomplete - called after the store dropped its version because it lacks a value
+   *   the Host left out; omitted, the store stays without a version until its next seeded block.
+   */
+  constructor(private readonly onIncomplete?: () => void) {}
 
   /**
    * Key-addressed bare observable face (the useProjection resolution path).
@@ -164,12 +205,11 @@ export class ProjectionValueStore {
   }
 
   /**
-   * Read the cut of the control baseline that last seeded this store.
-   * @returns the cut with the Host's log link, or `undefined` when no control
-   *   baseline seeded the current values.
+   * Read the linked cut this store holds every value of.
+   * @returns the version, or `undefined` when the store cannot name such a cut.
    */
-  controlCheckpoint(): ProjectionControlCheckpoint | undefined {
-    return this.controlCheckpointValue
+  version(): ProjectionsVersion | undefined {
+    return this.versionValue
   }
 
   /**
@@ -183,22 +223,46 @@ export class ProjectionValueStore {
   }
 
   /**
-   * Apply one finished value from the Session control stream.
+   * Apply one finished value the Host sequenced: a `projection` frame of the
+   * Session control stream, a list block's value, or a command's answer.
    * @param key - projection key.
    * @param value - whole value computed by the host unit.
    * @param seq - the unit's watermark at emission.
+   * @param link - Session log chain link at `seq`, which the Host puts on the last frame of
+   *   that event; with it an existing version below `seq` moves there, whether or not the row
+   *   took the value.
    */
-  apply(key: string, value: unknown, seq: SessionSeqCursor): void {
+  apply(key: string, value: unknown, seq: SessionSeqCursor, link?: SessionChainLink): void {
+    this.write(key, value, seq)
+    this.advance(seq, link)
+  }
+
+  /**
+   * Apply one splice entry of a change frame: rebuild the key's array from the
+   * value the row holds. The row must be sequenced at a seq from `base` up to
+   * but not including the splice's own, and hold an array of `length`
+   * elements. A splice at or below the row's seq is stale and changes no
+   * value. Any other row lacks the value the splice changes: it stays as it
+   * is, the store drops its version, and `onIncomplete` runs.
+   * @param key - projection key.
+   * @param splice - the change, as the Host stated it.
+   */
+  applySplice(key: string, splice: ProjectionSplice): void {
     const row = this.rows.get(key)
-    // higher seq wins among sequenced rows; replays and stale frames drop. A
-    // cached row has no comparable seq and always yields.
-    if (row?.kind === 'sequenced' && seq <= row.seq) return
-    const hint = row?.kind === 'cached' ? row.value : row?.hint
-    this.rows.set(key, hint === undefined
-      ? { kind: 'sequenced', value, seq }
-      : { kind: 'sequenced', value, seq, hint })
+    if (row?.kind === 'sequenced' && splice.seq <= row.seq) {
+      this.advance(splice.seq, splice.link)
+      return
+    }
+    if (row?.kind !== 'sequenced' || row.seq < splice.base
+      || !Array.isArray(row.value) || row.value.length !== splice.length) {
+      this.incomplete()
+      return
+    }
+    const kept: readonly unknown[] = row.value
+    this.rows.set(key, { ...row, value: [...kept.slice(0, splice.start), ...splice.items], seq: splice.seq })
     this.awaitingGenerationValue = false
     this.changed(key)
+    this.advance(splice.seq, splice.link)
   }
 
   /**
@@ -214,7 +278,7 @@ export class ProjectionValueStore {
   applyCached(values: Readonly<Record<string, unknown>>): void {
     if (this.awaitingGenerationValue) {
       this.awaitingGenerationValue = false
-      this.controlCheckpointValue = undefined
+      this.versionValue = undefined
       for (const [key, row] of this.rows) {
         if (row.kind !== 'cached' || Object.hasOwn(values, key)) continue
         this.rows.delete(key)
@@ -238,17 +302,23 @@ export class ProjectionValueStore {
   }
 
   /**
-   * Seed from a history tail page's projections block. Every cached row is
+   * Seed from one Host block at a consistent cut: a follow opening's, a
+   * control baseline's, or a projections read's. Every cached row is
    * discarded first, regardless of seq: the block comes from the connected
    * Session, and a value viewed from the persisted checkpoint never outranks
-   * it. Then every carried key lands under the same seq rule as frames, and a
-   * key the block omits is capability-absent as of the cut — its row clears
-   * unless a newer frame already superseded the cut (a stale baseline can
-   * neither overwrite nor clear newer sequenced values).
-   * @param baseline - the response's projections block.
+   * it. Then every carried key lands under the same seq rule as frames. A
+   * `retained` key keeps its value, and its row's seq rises to the cut. A key
+   * the block neither carries nor retains is capability-absent as of the
+   * cut — its row clears unless a newer frame already superseded the cut (a
+   * stale baseline can neither overwrite nor clear newer sequenced values).
+   *
+   * The block's cut becomes the store's version when the block carries a link;
+   * a block without one clears the version. A retained key the store has no
+   * sequenced value for leaves the store without the value the Host left out:
+   * the version is dropped and `onIncomplete` runs.
+   * @param baseline - the block.
    */
   seed(baseline: ProjectionsBaseline): void {
-    this.controlCheckpointValue = undefined
     this.awaitingGenerationValue = false
     for (const [key, row] of this.rows) {
       if (row.kind !== 'cached') continue
@@ -258,36 +328,37 @@ export class ProjectionValueStore {
     // Erased walk: the framework crosses the open key space; per-key typing
     // is re-established at the consumer (useProjection's map lookup).
     const values = baseline.values as Record<string, unknown>
-    for (const key of Object.keys(values)) this.apply(key, values[key], baseline.asOfSeq)
+    for (const key of Object.keys(values)) this.write(key, values[key], baseline.asOfSeq)
+    const retained = new Set(baseline.retained)
+    let missing = false
+    for (const key of retained) {
+      const row = this.rows.get(key)
+      // Every cached row was deleted above, so a row here is sequenced.
+      if (row?.kind !== 'sequenced') missing = true
+      else if (row.seq < baseline.asOfSeq) this.rows.set(key, { ...row, seq: baseline.asOfSeq })
+    }
     for (const [key, row] of this.rows) {
-      if (Object.hasOwn(values, key)) continue
-      // Every cached row was deleted above; the kind test only narrows the
-      // type so `row.seq` is readable.
+      if (Object.hasOwn(values, key) || retained.has(key)) continue
+      // The kind test only narrows the type so `row.seq` is readable.
       if (row.kind === 'sequenced' && row.seq > baseline.asOfSeq) continue
       this.rows.delete(key)
       this.changed(key)
     }
+    if (missing) {
+      this.incomplete()
+      return
+    }
+    this.versionValue = baseline.link === undefined ? undefined : { asOfSeq: baseline.asOfSeq, link: baseline.link }
   }
 
-  /** Discard one Host generation's values and watermarks while preserving subscribed faces. */
+  /** Discard one Host generation's values, watermarks and version while preserving subscribed faces. */
   clear(): void {
-    this.controlCheckpointValue = undefined
+    this.versionValue = undefined
     this.awaitingGenerationValue = false
     for (const key of this.rows.keys()) {
       this.rows.delete(key)
       this.changed(key)
     }
-  }
-
-  /**
-   * Seed from one control baseline and keep its cut, so the next generation
-   * can report the values it already holds.
-   * @param baseline - the baseline's block for this Session.
-   */
-  seedControl(baseline: ProjectionsBaseline): void {
-    this.seed(baseline)
-    if (baseline.link === undefined) return
-    this.controlCheckpointValue = { asOfSeq: baseline.asOfSeq, link: baseline.link }
   }
 
   /**
@@ -302,6 +373,32 @@ export class ProjectionValueStore {
   /** Keep the shown values as the current generation's: the Host vouched for their cut. */
   confirmGeneration(): void {
     this.awaitingGenerationValue = false
+  }
+
+  /** Write one sequenced value under higher-seq-wins; a cached row always yields. */
+  private write(key: string, value: unknown, seq: SessionSeqCursor): void {
+    const row = this.rows.get(key)
+    // Replays and stale frames drop. A cached row has no comparable seq.
+    if (row?.kind === 'sequenced' && seq <= row.seq) return
+    const hint = row?.kind === 'cached' ? row.value : row?.hint
+    this.rows.set(key, hint === undefined
+      ? { kind: 'sequenced', value, seq }
+      : { kind: 'sequenced', value, seq, hint })
+    this.awaitingGenerationValue = false
+    this.changed(key)
+  }
+
+  /** Move an existing version to a frame's linked seq above it. */
+  private advance(seq: SessionSeqCursor, link: SessionChainLink | undefined): void {
+    const version = this.versionValue
+    if (link === undefined || version === undefined || seq <= version.asOfSeq) return
+    this.versionValue = { asOfSeq: seq, link }
+  }
+
+  /** Drop the version of a store that lacks a value the Host left out, and tell the owner. */
+  private incomplete(): void {
+    this.versionValue = undefined
+    this.onIncomplete?.()
   }
 
   private changed(key: string): void {
