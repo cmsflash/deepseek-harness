@@ -37,6 +37,10 @@ const REPLAY_CONTEXT_WINDOW = 10_000_000
 const STREAM_PACE_MS = 24
 const GEOMETRY_TOLERANCE = 2
 const RESPONSIVE_REFLOW_TOLERANCE = 32
+const TOUCH_DRAG = 480
+const TOUCH_STEPS = 12
+/** Upper bound on the finger travel the browser withholds before a touch starts scrolling. */
+const TOUCH_SLOP = 32
 const LIVE_TEXT_PROMPT = 'CHAT_SCROLL_LIVE_USER Continue this long conversation while I inspect older history.'
 const LIVE_TEXT_FIRST = 'CHAT_SCROLL_LIVE_FIRST'
 const LIVE_TEXT_DONE = 'CHAT_SCROLL_LIVE_DONE'
@@ -120,6 +124,8 @@ interface ScrollWorldOptions {
   readonly paceMs?: number
   readonly replay?: ReplayOverrideDoc
   readonly seeds: readonly { fixture: ChatScrollFixture; id: string }[]
+  /** Report a touch screen, which {@link touchDragTranscript} needs to scroll natively. */
+  readonly touch?: boolean
 }
 
 function visibleFoldFixture(name: string, bodyParagraphs: number): ChatScrollFixture {
@@ -301,7 +307,7 @@ async function launchScrollWorld(options: ScrollWorldOptions): Promise<ScrollWor
     const assistantFrames: AssistantStreamFrame[] = []
     scaffold.ctx.on('session/event', (_session, event: SessionEvent) => { events.push(event) })
     scaffold.ctx.on('agent/assistant-stream', ({ frame }) => { assistantFrames.push(frame) })
-    page = await newEnglishPage(browser, 900)
+    page = await newEnglishPage(browser, 900, options.touch === true)
     if (options.remoteHistoryOnly) {
       await page.addInitScript(() => { localStorage.setItem('dsh.localCopy', JSON.stringify({ enabled: false })) })
     }
@@ -437,13 +443,14 @@ async function wheelTranscript(page: Page, deltaY: number): Promise<void> {
 }
 
 /**
- * Touch-style momentum fling over the transcript. Headless Chromium in the
- * test lane cannot synthesize device scrolling (Input.synthesizeScrollGesture
- * and Input.dispatchTouchEvent both deliver DOM events without moving any
- * scroller, and compositor scrollbars ignore synthetic mouse input), so the
- * fling replays the signature a real pan leaves on the scrollport: per-frame
- * decaying displacements the component never authored, carrying no wheel
- * events. Wheel-sign semantics: positive deltaY reads downward.
+ * Touch-style momentum fling over the transcript. On a page that reports no
+ * touch screen, headless Chromium in the test lane cannot synthesize device
+ * scrolling (Input.synthesizeScrollGesture and Input.dispatchTouchEvent both
+ * deliver DOM events without moving any scroller, and compositor scrollbars
+ * ignore synthetic mouse input), so the fling replays the signature a real pan
+ * leaves on the scrollport: per-frame decaying displacements the component
+ * never authored, carrying no wheel events. Wheel-sign semantics: positive
+ * deltaY reads downward.
  */
 async function flingTranscript(page: Page, deltaY: number): Promise<void> {
   await page.locator('[data-conversation-scroll]').evaluate(async (host, delta) => {
@@ -462,6 +469,67 @@ async function flingTranscript(page: Page, deltaY: number): Promise<void> {
     }
   }, deltaY)
   await nextPaint(page)
+}
+
+/**
+ * Drag one finger over the transcript through the browser's touch pipeline, which scrolls natively on a
+ * page that reports a touch screen, and wait until the transcript has followed it. The finger stays down
+ * for the whole drag, so the scrollport receives one `touchstart` followed only by scroll deliveries, and
+ * rests before lifting so no momentum follows.
+ * @param page - a page of a world launched with `touch`.
+ * @param distance - finger travel in pixels; positive moves down, toward older rows.
+ * @param flick - finger travel of a preceding flick whose momentum the drag's touch stops; omitted for a
+ * drag from rest.
+ * @returns how many `scrollend` events the scrollport received while the dragging finger was down.
+ */
+async function touchDragTranscript(page: Page, distance: number, flick?: number): Promise<number> {
+  const scrollport = page.locator('[data-conversation-scroll]')
+  const box = await scrollport.boundingBox()
+  if (box === null) throw new Error('conversation scrollport has no layout box')
+  const x = box.x + box.width / 2
+  const y = box.y + Math.min(140, box.height / 3)
+  const scrollEnds = await scrollport.evaluateHandle((host) => {
+    const state = { count: 0 }
+    host.addEventListener('touchstart', () => { state.count = 0 }, { capture: true, passive: true })
+    host.addEventListener('scrollend', (event) => { if (event.target === host) state.count += 1 })
+    return state
+  })
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    let start = Date.now() / 1000
+    if (flick !== undefined) {
+      // Event timestamps set the finger speed, so dispatch latency cannot slow the flick.
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }], timestamp: start })
+      for (let step = 1; step <= 10; step += 1) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove', touchPoints: [{ x, y: y + flick * step / 10 }], timestamp: start + step * 0.008,
+        })
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [], timestamp: start + 0.084 })
+      start = Math.max(Date.now() / 1000, start + 0.1)
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }], timestamp: start })
+    await nextPaint(page)
+    const anchor = await visibleFlowAnchor(page)
+    for (let step = 1; step <= TOUCH_STEPS; step += 1) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove', touchPoints: [{ x, y: y + distance * step / TOUCH_STEPS }],
+      })
+      await nextPaint(page)
+    }
+    await expect.poll(async () => await flowTop(page, anchor.key) - anchor.top, {
+      timeout: 10_000,
+      message: `flow row ${anchor.key} did not follow the finger`,
+    }).toBeGreaterThan(distance - TOUCH_SLOP)
+    const count = await scrollEnds.evaluate(state => state.count)
+    await page.waitForTimeout(300)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await nextPaint(page)
+    return count
+  } finally {
+    await cdp.detach()
+    await scrollEnds.dispose()
+  }
 }
 
 /**
@@ -2001,6 +2069,35 @@ describe('web e2e: long Chat scroll contract', () => {
           ].join('\n'),
           MODE,
         )
+        assertClean(world)
+      } finally {
+        await idle.dispose()
+      }
+    })
+  }, 90_000)
+
+  it.skipIf(MODE === 'record')('follows touch scrolling while offscreen history is still mounting', async () => {
+    await withScrollWorld({
+      failureShot: 'web-e2e-chat-scroll-touch-drag',
+      seeds: [{ fixture: RESTORE_FIXTURE_A, id: RESTORE_SESSION_A_ID }],
+      touch: true,
+    }, async (world) => {
+      // Hold background admission, so rows mount only as scrolling brings them near the viewport.
+      const idle = await holdTranscriptIdle(world.page)
+      try {
+        await openSeed(world.page, RESTORE_FIXTURE_A, RESTORE_FIXTURE_A.markers.assistant(RESTORE_FIXTURE_A.turns))
+        const placeholders = world.page.locator('[data-chat-window-placeholder]')
+        await expect.poll(() => placeholders.count()).toBeGreaterThan(0)
+        const pending = await placeholders.count()
+        // Without browser scroll anchoring, as at the tail and in browsers that lack it, the viewport compensates
+        // each row that mounts above the reader with its own scroll write, which the browser answers with a
+        // scrollend while the finger is still down.
+        await world.page.addStyleTag({ content: '[data-conversation-scroll] { overflow-anchor: none !important; }' })
+        expect(await touchDragTranscript(world.page, TOUCH_DRAG)).toBeGreaterThan(0)
+        expect(await placeholders.count()).toBeLessThan(pending)
+        // A touch that stops momentum receives the interrupted scroll's scrollend after its touchstart.
+        expect(await touchDragTranscript(world.page, TOUCH_DRAG, 300)).toBeGreaterThan(0)
+        expect(await placeholders.count()).toBeGreaterThan(0)
         assertClean(world)
       } finally {
         await idle.dispose()

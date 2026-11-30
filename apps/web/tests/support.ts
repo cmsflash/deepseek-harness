@@ -216,10 +216,13 @@ export async function pinBrowserClock(page: Page): Promise<void> {
  * The page {@link startWithSessionPanelHidden | starts with the Session panel hidden}.
  * @param browser - Playwright browser owning the page.
  * @param height - Viewport height; width is fixed to the lane baseline.
+ * @param hasTouch - Whether the page reports a touch screen, so dispatched touch points scroll natively.
  * @returns the initialized page.
  */
-export async function newEnglishPage(browser: Browser, height = 1000): Promise<Page> {
-  const page = await browser.newPage({ viewport: { width: 1680, height }, locale: 'en-US', timezoneId: 'Asia/Shanghai' })
+export async function newEnglishPage(browser: Browser, height = 1000, hasTouch = false): Promise<Page> {
+  const page = await browser.newPage({
+    viewport: { width: 1680, height }, locale: 'en-US', timezoneId: 'Asia/Shanghai', hasTouch,
+  })
   await startWithSessionPanelHidden(page)
   return page
 }

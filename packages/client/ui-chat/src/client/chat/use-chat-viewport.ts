@@ -68,12 +68,18 @@ interface ClosingLayout {
 interface PagingPosition {
   readonly row: HTMLElement
   readonly deferredOnly: boolean
+  /** The row's offset within the scroll content when last measured; scrolling this scrollport leaves it unchanged. */
+  contentTop: number
   readonly position: ChatScrollPosition
   readonly group: { readonly body: HTMLElement; readonly content: HTMLElement; readonly top: number } | null
 }
 
 const READING_INTENTS = ['wheel', 'touchstart', 'pointerdown', 'keydown', 'beforematch'] as const
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '])
+
+function contentTop(row: HTMLElement, scroller: HTMLElement): number {
+  return row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop
+}
 
 /** Owns one Chat scrollport's DOM operations, event listeners, and size observer. */
 export class ChatViewport {
@@ -144,6 +150,7 @@ export class ChatViewport {
     this.observation = { top: this.observation.top + scrollDelta, landing: null }
     this.settledContent = scroller.scrollHeight - this.spacerHeight()
     this.rebaseHistory?.(scrollDelta, column.offsetHeight - beforeHeight)
+    if (this.paging !== null) this.paging.contentTop = contentTop(this.paging.row, scroller)
   }
 
   /**
@@ -894,7 +901,8 @@ export class ChatViewport {
   /**
    * Retain one old row and its inner/outer offsets for paging and later content growth.
    * @param position - an explicit landing to retain; omitted callers capture the current reading position.
-   * @param deferredOnly - release on independent scrolling after deferred bodies finish; false retains legacy paging/restore ownership.
+   * @param deferredOnly - release when the scrollport scrolls while the retained row keeps its place in the
+   * content, and on any scroll delivery after deferred bodies finish; false retains legacy paging/restore ownership.
    */
   beginPreserving(position: ChatScrollPosition | null = this.capturePosition(), deferredOnly = false): void {
     this.stopPreserving()
@@ -914,13 +922,12 @@ export class ChatViewport {
     const content = body?.querySelector<HTMLElement>('[data-step-process-content]')
     const group = body === null || content == null ? null
       : { body, content, top: previousGroup?.top ?? top - body.getBoundingClientRect().top }
+    const rowTop = top - elements.scroller.getBoundingClientRect().top
+    const scrollTop = elements.scroller.scrollTop
     return {
       row, group, deferredOnly,
-      position: position ?? {
-        anchorKey: key,
-        anchorTop: top - elements.scroller.getBoundingClientRect().top,
-        scrollTop: elements.scroller.scrollTop,
-      },
+      contentTop: rowTop + scrollTop,
+      position: position ?? { anchorKey: key, anchorTop: rowTop, scrollTop },
     }
   }
 
@@ -1001,6 +1008,7 @@ export class ChatViewport {
     if (metrics === null) return null
     const top = row.getBoundingClientRect().top - elements.scroller.getBoundingClientRect().top
     const target = metrics.top + top - position.anchorTop
+    paging.contentTop = metrics.top + top
     return this.write(target, metrics, null, { key: position.anchorKey, top })
   }
 
@@ -1099,7 +1107,8 @@ export class ChatViewport {
     if (this.motion.active() || this.reader?.follow.animating) return 'motion'
     if (this.historyPointer) return 'pointer'
     if (this.historyScrolling.size === 0) return elements.scroller.scrollTop <= 0.5 ? 'prepend' : 'preserve'
-    if (this.preserving || typeof CSS === 'undefined' || !CSS.supports('overflow-anchor', 'auto')) return 'unavailable'
+    // A deferred-only anchor releases on reader scrolling, so it leaves browser anchoring available.
+    if (this.paging?.deferredOnly === false || typeof CSS === 'undefined' || !CSS.supports('overflow-anchor', 'auto')) return 'unavailable'
     return elements.scroller.scrollTop <= 0.5 ? 'prepend' : 'native'
   }
 
@@ -1155,12 +1164,23 @@ export class ChatViewport {
     if (this.elements === null || event.target !== this.elements.scroller) return
     if (this.observation.landing !== null && this.elements.scroller.scrollTop === this.observation.top) return
     this.invalidate()
-    if (this.paging?.deferredOnly === true && !this.hasWindowedBodies) this.stopPreserving()
+    let scroll: ViewportScroll | null = null
+    if (this.paging?.deferredOnly === true) {
+      if (!this.hasWindowedBodies) this.stopPreserving()
+      else if (Math.abs(contentTop(this.paging.row, this.elements.scroller) - this.paging.contentTop) <= 0.5) {
+        // The retained row kept its place in the content, so no layout change needs compensating and a write
+        // would only undo scrolling, which continues after a mid-gesture `scrollend` with no further reading
+        // gesture. Movement below the attribution threshold accumulates until it releases the anchor.
+        scroll = this.readScroll()
+        if (scroll?.movedByReader !== true) return
+        this.stopPreserving()
+      }
+    }
     if (this.paging !== null) {
       this.events?.resize()
       return
     }
-    const scroll = this.readScroll()
+    scroll ??= this.readScroll()
     if (scroll !== null) this.events?.scroll(scroll)
   }
 
