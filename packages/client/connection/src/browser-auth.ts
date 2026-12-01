@@ -5,6 +5,7 @@ import type { PeerId } from '@deepseek-ai/dsh-typert-protocol'
 import { CONNECT_PATH, type ConnectionInteractions } from './connect-protocol.ts'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import type { CredentialProvider, CredentialRecord } from '@deepseek-ai/dsh-credentials'
+import { isDirectLoopbackRequest, matchesSignInToken, type SignInTokenHash } from './sign-in-token.ts'
 import type {
   ConnectionIndexRequest,
   ConnectionIndexResponse,
@@ -205,9 +206,14 @@ async function initializeSecret(credentials: CredentialProvider): Promise<Buffer
  * tokenized URL — a home-screen PWA with its own cookie jar — can mint its
  * cookie by pasting the token.
  * @param tokenRejected - whether a token was submitted and not accepted.
+ * @param configuredToken - whether the deployment configures its own sign-in
+ * token; the field then lets a password manager fill it.
  * @returns the complete self-contained HTML document.
  */
-function unauthorizedPage(tokenRejected: boolean): string {
+function unauthorizedPage(tokenRejected: boolean, configuredToken: boolean): string {
+  const prompt = configuredToken
+    ? 'Enter this server\'s sign-in token to sign in on this browser.'
+    : 'Reopen the URL printed by <code>dsh web</code>, or paste its <code>token</code> value to sign in on this browser.'
   const rejected = tokenRejected
     ? '<p role="alert">That token was not accepted.</p>\n'
     : ''
@@ -233,9 +239,9 @@ button { font: inherit; padding: .5rem 1rem; justify-self: end; border: 0;
 <body>
 <main>
 <h1>dsh web</h1>
-${rejected}<p>Reopen the URL printed by <code>dsh web</code>, or paste its <code>token</code> value to sign in on this browser.</p>
+${rejected}<p>${prompt}</p>
 <form method="GET" action="./">
-<input type="password" name="token" aria-label="Token" autocomplete="off" autofocus>
+<input type="password" name="token" aria-label="Token" autocomplete="${configuredToken ? 'current-password' : 'off'}" autofocus>
 <button type="submit">Sign in</button>
 </form>
 </main>
@@ -245,9 +251,15 @@ ${rejected}<p>Reopen the URL printed by <code>dsh web</code>, or paste its <code
 }
 
 /**
- * Process launch-token exchange and persistent signed-cookie verification.
- * Connection loads the credential provider's signing secret during activation
- * and retains it for synchronous request authentication.
+ * Token exchange and persistent signed-cookie verification. Connection loads
+ * the credential provider's signing secret during activation and retains it
+ * for synchronous request authentication.
+ *
+ * Without a configured sign-in token, the process launch token is the one
+ * accepted token. With one, the configured token signs in from every trusted
+ * authority, and the launch token remains only for processes on this machine
+ * that read it from the startup line: it is accepted on a loopback-bound
+ * listener from a direct loopback request and nowhere else.
  */
 export class BrowserAuth {
   private readonly launchToken: string
@@ -257,6 +269,7 @@ export class BrowserAuth {
     processOwner: object,
     private readonly secret: Buffer,
     maxAgeDays: number,
+    private readonly signInToken: SignInTokenHash | undefined,
   ) {
     this.launchToken = processLaunchToken(processOwner)
     this.maxAgeMilliseconds = maxAgeDays * DAY_MILLISECONDS
@@ -272,14 +285,22 @@ export class BrowserAuth {
    * @param processOwner - root application context retaining one token across Connection reloads.
    * @param credentials - persistent credential provider for the Web profile.
    * @param maxAgeDays - positive absolute browser-cookie lifetime in days.
+   * @param signInToken - hash of the deployment's own sign-in token, if it configures one.
    * @returns initialized authentication owner with the process owner's launch token.
    */
   static async create(
     processOwner: object,
     credentials: CredentialProvider,
     maxAgeDays: number,
+    signInToken?: SignInTokenHash,
   ): Promise<BrowserAuth> {
-    return new BrowserAuth(processOwner, await initializeSecret(credentials), maxAgeDays)
+    return new BrowserAuth(processOwner, await initializeSecret(credentials), maxAgeDays, signInToken)
+  }
+
+  private acceptsToken(token: string, request: ConnectionTrustRequest, loopbackListener: boolean): boolean {
+    if (this.signInToken === undefined) return tokenMatches(token, this.launchToken)
+    if (tokenMatches(token, this.launchToken)) return loopbackListener && isDirectLoopbackRequest(request.headers)
+    return matchesSignInToken(this.signInToken, token)
   }
 
   /**
@@ -304,16 +325,24 @@ export class BrowserAuth {
    * minted cookie carries `Secure` when it does. Only that listener's own
    * protocol decides, never a `publicUrl` announcement or a forwarded header:
    * those describe a hop this process does not terminate.
+   * @param loopbackListener - whether the receiving listener is bound to a
+   * loopback address, which the launch token requires beside a configured
+   * sign-in token.
    * @returns true only when the caller may serve index.html.
    */
-  authorizeIndex(req: ConnectionIndexRequest, res: ConnectionIndexResponse, secure = false): boolean {
+  authorizeIndex(
+    req: ConnectionIndexRequest,
+    res: ConnectionIndexResponse,
+    secure = false,
+    loopbackListener = false,
+  ): boolean {
     /* v8 ignore next -- node:http always supplies url on server requests. */
     const url = new URL(req.url ?? '/', 'http://dsh.invalid')
     const tokens = url.searchParams.getAll(TOKEN_QUERY)
     if (tokens.length > 0) {
       const authority = requestAudience(req.headers, secure)
       if (req.method === 'GET' && url.pathname === '/' && tokens.length === 1
-        && authority !== undefined && tokenMatches(tokens.join(''), this.launchToken)) {
+        && authority !== undefined && this.acceptsToken(tokens.join(''), req, loopbackListener)) {
         const issuedAt = Date.now()
         const expiresAt = issuedAt + this.maxAgeMilliseconds
         const value = encodeCookie({
@@ -351,17 +380,19 @@ export class BrowserAuth {
   }
 
   /**
-   * Exchange the launch token for an independent API operator; omitted interactions default to none.
+   * Exchange an accepted token for an independent API operator; omitted interactions default to none.
    * @param req - trusted GET request on /connect with at most one interactions declaration.
    * @param res - response owned to completion, redirecting to the API mux on success.
    * @param secure - whether the receiving listener serves TLS.
    * @param publish - synchronously create the operator before exposing its signed credential.
+   * @param loopbackListener - whether the receiving listener is bound to a loopback address.
    */
   authorizeConnect(
     req: ConnectionIndexRequest,
     res: ConnectionIndexResponse,
     secure: boolean,
     publish: (interactions: ConnectionInteractions) => PeerId,
+    loopbackListener = false,
   ): void {
     const url = new URL(req.url ?? '/', 'http://dsh.invalid')
     const declarations = url.searchParams.getAll('interactions')
@@ -374,7 +405,7 @@ export class BrowserAuth {
     const tokens = url.searchParams.getAll(TOKEN_QUERY)
     const authority = requestAudience(req.headers, secure)
     if (req.method !== 'GET' || url.pathname !== CONNECT_PATH || tokens.length !== 1
-      || authority === undefined || !tokenMatches(tokens.join(''), this.launchToken)) {
+      || authority === undefined || !this.acceptsToken(tokens.join(''), req, loopbackListener)) {
       res.writeHead(401, { 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8' })
       res.end(req.method === 'HEAD' ? undefined : 'dsh web authentication required; reopen the URL printed by dsh web.\n')
       return
@@ -439,6 +470,6 @@ export class BrowserAuth {
       'content-type': 'text/html; charset=utf-8',
       'referrer-policy': 'no-referrer',
     })
-    res.end(req.method === 'HEAD' ? undefined : unauthorizedPage(tokenRejected))
+    res.end(req.method === 'HEAD' ? undefined : unauthorizedPage(tokenRejected, this.signInToken !== undefined))
   }
 }

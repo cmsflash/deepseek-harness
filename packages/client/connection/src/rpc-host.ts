@@ -14,6 +14,7 @@ import { bridge } from './http-bridge.ts'
 import { isRemoteAuthority, isTrustedApiRequest } from './api-request-trust.ts'
 import { API_PATH } from './api-path.ts'
 import type { BrowserAuth } from './browser-auth.ts'
+import { isLoopbackBind } from './sign-in-token.ts'
 import { Peer } from './peer.ts'
 import type {
   PeerAdmission,
@@ -227,15 +228,17 @@ export class HostConnectionService extends Service implements HostConnectionHand
       response.end(this.disposed ? 'unauthorized' : 'forbidden')
       return
     }
-    this.browserAuth.authorizeConnect(request, response,
-      this.owner.get('webServer')?.protocol === 'https:', interactions => this.publishPeer(interactions))
+    const webServer = this.owner.get('webServer')
+    this.browserAuth.authorizeConnect(request, response, webServer?.protocol === 'https:',
+      interactions => this.publishPeer(interactions), isLoopbackBind(webServer?.host))
   }
 
   /**
    * Authenticate an index request; native TLS listeners mint Secure cookies.
    */
   authorizeIndex(request: ConnectionIndexRequest, response: ConnectionIndexResponse): boolean {
-    return this.browserAuth.authorizeIndex(request, response, this.ctx.get('webServer')?.protocol === 'https:')
+    const webServer = this.ctx.get('webServer')
+    return this.browserAuth.authorizeIndex(request, response, webServer?.protocol === 'https:', isLoopbackBind(webServer?.host))
   }
 
   /** Add this process's launch token to the clean application URL. */

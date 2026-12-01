@@ -470,7 +470,7 @@ export type Config = LocalConfig
 ## `@deepseek-ai/dsh-client-connection`
 
 - `inject`: `credentials`
-- `source`: [`packages/client/connection/src/index.ts:96`](../packages/client/connection/src/index.ts)
+- `source`: [`packages/client/connection/src/index.ts:97`](../packages/client/connection/src/index.ts)
 
 ```ts config-catalog
 /** Browser authentication, request limits, and connection recovery configuration. */
@@ -484,6 +484,15 @@ export interface ConnectionConfig {
    * an entry here. A non-canonical or non-bare authority fails plugin load.
    */
   trustedHosts?: string[]
+  /**
+   * Hash of a sign-in token the operator chose, as `scrypt$<N>$<salt>$<key>`
+   * with base64url salt and key. The token then signs in from every trusted
+   * authority across restarts, and the per-process launch token is accepted
+   * only from a direct loopback request to a loopback-bound listener. Unset
+   * keeps the launch token as the one accepted token. A malformed value fails
+   * plugin load.
+   */
+  signInTokenHash?: string
   /** Absolute browser and API cookie lifetime in days. Default: 30. */
   cookieMaxAgeDays?: number
   /** Maximum buffered JSON body for every `/api` request. Default: 300 MiB. */

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import type { PeerId } from '@deepseek-ai/dsh-typert-protocol'
 import { BrowserAuth } from '../src/browser-auth.ts'
+import { formatSignInTokenHash, parseSignInTokenHash } from '../src/sign-in-token.ts'
 import type { ConnectionIndexRequest, ConnectionIndexResponse } from '../src/rpc.ts'
 import { RecordCredentials } from './browser-credentials.ts'
 
@@ -379,5 +380,69 @@ describe('BrowserAuth', () => {
 
     await expect(createAuth(new RecordCredentials(), Number.MAX_SAFE_INTEGER))
       .rejects.toThrow(/safe timestamp range/u)
+  })
+
+  describe('with a configured sign-in token', () => {
+    const TOKEN = 'a-token-kept-in-a-password-manager'
+    const hash = parseSignInTokenHash(formatSignInTokenHash(TOKEN, Buffer.alloc(16, 3)))
+    const REMOTE = 'host.example:8316'
+
+    function signIn(auth: BrowserAuth, token: string, authority: string, loopbackListener: boolean, headers = {}): ResponseState {
+      const res = response()
+      const req: ConnectionIndexRequest = {
+        method: 'GET', url: `/?token=${encodeURIComponent(token)}`, headers: { host: authority, ...headers },
+      }
+      expect(auth.authorizeIndex(req, res.value, false, loopbackListener)).toBe(false)
+      return res.state
+    }
+
+    it('signs in with that token from every authority and across restarts', async () => {
+      const store = new RecordCredentials()
+      for (const auth of [
+        await BrowserAuth.create({}, credentials(store), 30, hash),
+        await BrowserAuth.create({}, credentials(store), 30, hash),
+      ]) {
+        const remote = signIn(auth, TOKEN, REMOTE, true, { 'x-forwarded-for': '100.64.0.1' })
+        expect(remote.status).toBe(303)
+        expect(remote.headers?.['set-cookie']).toBeDefined()
+        expect(signIn(auth, TOKEN, '127.0.0.1:3080', false).status).toBe(303)
+        const wrong = signIn(auth, `${TOKEN}x`, REMOTE, true)
+        expect(wrong.status).toBe(401)
+        expect(wrong.body).toContain('That token was not accepted.')
+      }
+    })
+
+    it('accepts the launch token only from a direct loopback request to a loopback listener', async () => {
+      const auth = await BrowserAuth.create({}, credentials(new RecordCredentials()), 30, hash)
+      const launch = new URL(auth.authenticatedUrl('http://127.0.0.1:3080')).searchParams.get('token')!
+      expect(signIn(auth, launch, '127.0.0.1:3080', true).status).toBe(303)
+      expect(signIn(auth, launch, '127.0.0.1:3080', false).status).toBe(401)
+      expect(signIn(auth, launch, REMOTE, true).status).toBe(401)
+      expect(signIn(auth, launch, '127.0.0.1:3080', true, { 'x-forwarded-for': '100.64.0.1' }).status).toBe(401)
+    })
+
+    it('applies the same rule to API connections', async () => {
+      const auth = await BrowserAuth.create({}, credentials(new RecordCredentials()), 30, hash)
+      const launch = new URL(auth.authenticatedUrl('http://127.0.0.1:3080')).searchParams.get('token')!
+      const connect = (token: string, authority: string, loopbackListener: boolean): number | undefined => {
+        const res = response()
+        auth.authorizeConnect(request(`/connect?token=${token}`, authority), res.value, false, () => 'peer' as PeerId, loopbackListener)
+        return res.state.status
+      }
+      expect(connect(TOKEN, REMOTE, false)).toBe(302)
+      expect(connect(launch, '127.0.0.1:3080', true)).toBe(302)
+      expect(connect(launch, '127.0.0.1:3080', false)).toBe(401)
+      expect(connect(launch, REMOTE, true)).toBe(401)
+    })
+
+    it('asks for the server token on the sign-in page and lets a password manager fill it', async () => {
+      const auth = await BrowserAuth.create({}, credentials(new RecordCredentials()), 30, hash)
+      const res = response()
+      expect(auth.authorizeIndex(request('/', REMOTE), res.value)).toBe(false)
+      expect(res.state.status).toBe(401)
+      expect(res.state.body).toContain('Enter this server\'s sign-in token')
+      expect(res.state.body).toContain('autocomplete="current-password"')
+      expect(res.state.body).not.toContain('printed by')
+    })
   })
 })

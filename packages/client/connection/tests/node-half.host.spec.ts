@@ -20,6 +20,7 @@ import {
   type PeerScope,
 } from '../src/index.ts'
 import { DEFAULT_MAX_REQUEST_BODY_BYTES } from '../src/http-bridge.ts'
+import { formatSignInTokenHash } from '../src/sign-in-token.ts'
 import { provideBrowserCredentials } from './browser-credentials.ts'
 
 /** The Peer an index render speaks for; this listener reads no field of it. */
@@ -102,6 +103,7 @@ async function mounted(
   config?: ConnectionConfig,
   protocol: WebServer['protocol'] = 'http:',
   credentials?: CredentialProvider,
+  bindHost = '127.0.0.1',
 ): Promise<{
   ctx: Context
   routes: WebRoute[]
@@ -114,7 +116,7 @@ async function mounted(
   const upgrades: WebUpgradeRoute[] = []
   if (credentials === undefined) provideBrowserCredentials(ctx)
   else ctx.provide('credentials', credentials)
-  ctx.provide('webServer', fakeHttpServer(routes, upgrades, '127.0.0.1', protocol) as WebServer)
+  ctx.provide('webServer', fakeHttpServer(routes, upgrades, bindHost, protocol) as WebServer)
   const fiber = ctx.plugin({ inject: [...inject], apply }, config)
   await fiber.await()
   return {
@@ -797,6 +799,35 @@ describe('operator-scoped connect', () => {
       const rootCookie = browserCookie(host.connection, 'localhost')
       expect(admitted(host.connection, rootCookie).interactions).toBe('answer')
     } finally { await host.dispose() }
+  })
+
+  it('keeps the launch token for this machine once a sign-in token is configured', async () => {
+    const signInTokenHash = formatSignInTokenHash('operator-token', Buffer.alloc(16, 5))
+    type Mounted = Awaited<ReturnType<typeof mounted>>
+    const exchangeStatus = (host: Mounted, path: string, authority: string, token: string): number | undefined => {
+      const result = fakeResponse()
+      const request = fakeRequest({ host: authority }, `${path}?token=${token}`)
+      if (path === '/') host.connection.authorizeIndex(request, result.response)
+      else void host.routes.find(route => route.path === '/connect')!.handler(request, result.response)
+      return result.state.status
+    }
+    const config = { signInTokenHash, trustedHosts: ['host.example'] }
+    const loopback = await mounted(config)
+    const exposed = await mounted(config, 'http:', undefined, '100.64.0.9')
+    try {
+      for (const [host, launchStatus] of [[loopback, [303, 302]], [exposed, [401, 401]]] as const) {
+        const launch = new URL(host.connection.authenticatedUrl('http://127.0.0.1')).searchParams.get('token')!
+        expect(exchangeStatus(host, '/', '127.0.0.1', launch)).toBe(launchStatus[0])
+        expect(exchangeStatus(host, '/connect', '127.0.0.1', launch)).toBe(launchStatus[1])
+        expect(exchangeStatus(host, '/', 'host.example', launch)).toBe(401)
+        expect(exchangeStatus(host, '/', 'host.example', 'operator-token')).toBe(303)
+        expect(exchangeStatus(host, '/connect', 'host.example', 'operator-token')).toBe(302)
+      }
+    } finally {
+      await loopback.dispose()
+      await exposed.dispose()
+    }
+    await expect(mounted({ signInTokenHash: 'operator-token' })).rejects.toThrow('signInTokenHash is not a supported')
   })
 
   it('keeps all browser cookies on the shared operator and creates independent API operators', async () => {
