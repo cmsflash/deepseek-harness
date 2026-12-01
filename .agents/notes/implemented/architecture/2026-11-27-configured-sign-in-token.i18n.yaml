@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-11-27-configured-sign-in-token.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-27-configured-sign-in-token.md
+/agent-note-configured-sign-in-token:
+  en: 55fb6576f73477ce
+  zh: aaa68bb24c77eb15
+/agent-note-configured-sign-in-token/problem:
+  en: 3aabec505cf0dea3
+  zh: a93ce1e7612d16bd
+/agent-note-configured-sign-in-token/decision:
+  en: 03f4cab3178bcd0a
+  zh: bd1ce16312a1affd
+/agent-note-configured-sign-in-token/alternatives-considered:
+  en: 53b8fdbec7292410
+  zh: ed63ed4045693f0b
+/agent-note-configured-sign-in-token/verification:
+  en: de7c2f8d0624699d
+  zh: e6d8d935d2d54e28
+/agent-note-configured-sign-in-token/consequences:
+  en: 2370892f65755241
+  zh: 82d4767f9a433792

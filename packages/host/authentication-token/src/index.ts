@@ -2,7 +2,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-credentials'
-import { CONNECT_PATH } from '@deepseek-ai/dsh-client-connection'
+import { CONNECT_PATH, isLoopbackBind, parseSignInTokenHash } from '@deepseek-ai/dsh-client-connection'
 import type { ConnectionTrustRequest, PeerScope } from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { BrowserAuth } from './browser-auth.ts'
@@ -29,7 +29,10 @@ export const Config: z<Config> = z.object({
  * @param config - validated browser and API cookie lifetime.
  */
 export async function apply(ctx: Context, config: Config): Promise<void> {
-  const auth = await BrowserAuth.create(ctx[Context.root], ctx.credentials, config.cookieMaxAgeDays)
+  const signInToken = ctx.connection.signInTokenHash === undefined
+    ? undefined
+    : parseSignInTokenHash(ctx.connection.signInTokenHash)
+  const auth = await BrowserAuth.create(ctx[Context.root], ctx.credentials, config.cookieMaxAgeDays, signInToken)
   const peer = ctx.connection.createPeer({ principal: { kind: 'owner' } })
   const apiPeers = new Map<PeerScope['id'], PeerScope>()
   ctx.connection.authentication.register({
@@ -57,7 +60,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         await next()
         return
       }
-      auth.authorizeIndex(request, response, webCtx.webServer.protocol === 'https:')
+      auth.authorizeIndex(request, response, webCtx.webServer.protocol === 'https:', isLoopbackBind(webCtx.webServer.host))
     })
     webCtx.effect(() => webCtx.webServer.register({
       kind: 'exact', path: CONNECT_PATH, auth: 'anonymous',
@@ -74,7 +77,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           apiPeers.set(apiPeer.id, apiPeer)
           apiPeer.ctx.effect(() => () => { apiPeers.delete(apiPeer.id) }, 'authentication-token: API credential')
           return apiPeer.id
-        })
+        }, isLoopbackBind(webCtx.webServer.host))
       },
     }), 'host-authentication-token: API connect')
     webCtx.on('webserver/upgrade', async (request, socket, _head, admittedPeer, next) => {

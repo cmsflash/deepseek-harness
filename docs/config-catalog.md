@@ -557,6 +557,15 @@ export interface ConnectionConfig {
    * an entry here. A non-canonical or non-bare authority fails plugin load.
    */
   trustedHosts?: string[]
+  /**
+   * Hash of a sign-in token the operator chose, as `scrypt$<N>$<salt>$<key>`
+   * with base64url salt and key. The token then signs in from every trusted
+   * authority across restarts, and the per-process launch token is accepted
+   * only from a direct loopback request to a loopback-bound listener. Unset
+   * keeps the launch token as the one accepted token. A malformed value fails
+   * plugin load.
+   */
+  signInTokenHash?: string
   /** Maximum buffered JSON body for every `/api` request. Default: 300 MiB. */
   maxRequestBodyBytes?: number
 }

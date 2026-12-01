@@ -6,6 +6,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { once } from 'node:events'
 import { PassThrough } from 'node:stream'
 import type { WebEntryUrl, WebRoute, WebServer } from '@deepseek-ai/dsh-host-webserver'
+import { formatSignInTokenHash } from '@deepseek-ai/dsh-client-connection'
 import * as Token from '../src/index.ts'
 import { RecordCredentials } from './browser-credentials.ts'
 import { BrowserAuth } from '../src/browser-auth.ts'
@@ -13,7 +14,7 @@ import { BrowserAuth } from '../src/browser-auth.ts'
 const roots: Context[] = []
 afterEach(async () => { for (const ctx of roots.splice(0)) await ctx.fiber.dispose() })
 
-async function mounted(secure = false, before?: (ctx: Context) => void) {
+async function mounted(secure = false, before?: (ctx: Context) => void, webServerHost = '127.0.0.1', signInTokenHash?: string) {
   const ctx = new Context(); roots.push(ctx)
   const providers: AuthenticationProvider[] = []
   const routes: WebRoute[] = []
@@ -40,11 +41,13 @@ async function mounted(secure = false, before?: (ctx: Context) => void) {
     createSharedFetchHandler() { throw new Error('Fetch dispatch is outside this fixture') },
     admit() { throw new Error('Combined admission is outside this fixture') },
     createPeer,
+    signInTokenHash,
   }
   ctx.provide('credentials', new RecordCredentials())
   ctx.provide('connection', connection)
   ctx.provide('webServer', {
     protocol: secure ? 'https:' : 'http:',
+    host: webServerHost,
     register(route: WebRoute) { routes.push(route); return () => { routes.splice(routes.indexOf(route), 1) } },
   } as WebServer)
   before?.(ctx)
@@ -74,6 +77,63 @@ function response() {
 function request(url: string, method = 'GET'): IncomingMessage {
   return { url, method, headers: { host: 'localhost:3080' }, socket: { destroyed: false } } as IncomingMessage
 }
+
+it('reads the hash from the connection row and keeps the launch token on this machine', async () => {
+  const hashText = formatSignInTokenHash('operator-token', Buffer.alloc(16, 5))
+  type Exchange = { readonly path: string; readonly authority: string; readonly token: string; readonly headers?: Record<string, string> }
+  const bind = async (webServerHost: string): Promise<{
+    readonly host: Awaited<ReturnType<typeof mounted>>
+    readonly launch: string
+    readonly status: (exchange: Exchange) => Promise<number | undefined>
+  }> => {
+    const host = await mounted(false, undefined, webServerHost, hashText)
+    const launch = new URL(host.auth.authenticatedUrl(`http://${webServerHost}:3080`)).searchParams.get('token')!
+    return {
+      host,
+      launch,
+      status: async ({ path, authority, token, headers }): Promise<number | undefined> => {
+        const req = {
+          url: `${path}?token=${encodeURIComponent(token)}`,
+          method: 'GET',
+          headers: { host: authority, ...headers },
+          socket: { destroyed: false },
+        } as IncomingMessage
+        if (path === '/') {
+          const reply = response()
+          await host.ctx.waterfall('webserver/request', req, reply.res, vi.fn(async () => {}))
+          return reply.state.status
+        }
+        const route = host.routes.find(route => route.path === path)
+        if (route === undefined) throw new Error(`route ${path} missing`)
+        const reply = response()
+        await route.handler(req, reply.res, undefined)
+        return reply.state.status
+      },
+    }
+  }
+  const CONNECT = '/connect'
+  const exposed = await bind('100.64.0.9')
+  const loopback = await bind('127.0.0.1')
+  try {
+    // The configured token signs in from any listener, even through a proxy's forwarding header.
+    expect(await exposed.status({ path: '/', authority: 'host.example:8316', token: 'operator-token' })).toBe(303)
+    expect(await exposed.status({
+      path: '/', authority: 'host.example:8316', token: 'operator-token', headers: { 'x-forwarded-for': '100.64.0.9' },
+    })).toBe(303)
+    expect(await exposed.status({ path: CONNECT, authority: 'host.example:8316', token: 'operator-token' })).toBe(302)
+    // The launch token needs a direct loopback request to a loopback-bound listener.
+    expect(await exposed.status({ path: '/', authority: '127.0.0.1:3080', token: exposed.launch })).toBe(401)
+    expect(await exposed.status({ path: CONNECT, authority: '127.0.0.1:3080', token: exposed.launch })).toBe(401)
+    expect(await loopback.status({ path: '/', authority: '127.0.0.1:3080', token: loopback.launch })).toBe(303)
+    expect(await loopback.status({ path: CONNECT, authority: '127.0.0.1:3080', token: loopback.launch })).toBe(302)
+    expect(await loopback.status({
+      path: '/', authority: '127.0.0.1:3080', token: loopback.launch, headers: { 'x-forwarded-for': '100.64.0.9' },
+    })).toBe(401)
+  } finally {
+    await exposed.host.ctx.fiber.dispose()
+    await loopback.host.ctx.fiber.dispose()
+  }
+})
 
 it('keeps login URL construction internal and registers only the standard plugin exports', async () => {
   expect(Object.keys(Token).sort()).toEqual(['Config', 'apply', 'inject', 'name'])

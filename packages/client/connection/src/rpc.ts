@@ -214,6 +214,13 @@ export interface HostConnectionHandle {
   readonly allowsRemoteAuthorities: boolean
 
   /**
+   * The `signInTokenHash` connection config as written, or undefined when the
+   * deployment configures none. The default token provider parses and enforces
+   * it, so the bytes it accepts never cross this service.
+   */
+  readonly signInTokenHash: string | undefined
+
+  /**
    * Compose exact Fetch routes and the shared-channel RPC interceptor.
    * @param channel - shared channel mounted by Connection.
    * @returns Fetch handler for trusted, authenticated requests.

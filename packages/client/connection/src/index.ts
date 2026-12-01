@@ -40,6 +40,15 @@ export { Peer } from './peer.ts'
 export type { PeerOptions } from './peer.ts'
 export { CONNECT_PATH, type ConnectionInteractions } from './connect-protocol.ts'
 export {
+  formatSignInTokenHash,
+  isDirectLoopbackRequest,
+  isLoopbackBind,
+  matchesSignInToken,
+  parseSignInTokenHash,
+  type SignInTokenHash,
+} from './sign-in-token.ts'
+export type { ConnectionConfig } from './types.ts'
+export {
   clientRequestSchema,
   rpcErrorSchema,
   rpcIdSchema,
@@ -89,12 +98,12 @@ function assertImageBodyCapacity(ctx: Context, maxRequestBodyBytes: number): voi
 /** Services required before providing Connection. */
 export const inject: string[] = []
 
-export type { ConnectionConfig } from './types.ts'
 
 /** Host request limits and trusted authorities; `recovery` is synced to the browser. */
 export const Config: z<Omit<ConnectionConfig, 'recovery'> & { recovery?: ConnectionRecoveryConfig }, ConnectionConfig> = z.object({
   recovery: ConnectionRecoveryConfigSchema.default({}).volatile(),
   trustedHosts: z.array(String).default([]),
+  signInTokenHash: z.string(),
   maxRequestBodyBytes: z.natural().min(1).default(DEFAULT_MAX_REQUEST_BODY_BYTES),
 })
 
@@ -121,7 +130,7 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
   assertImageBodyCapacity(ctx, maxRequestBodyBytes)
   new ConnectionAuthentication(ctx)
   ctx.inject(['connection.authentication'], (connectionCtx) => {
-    const connection = new HostConnectionService(connectionCtx, trustedHosts)
+    const connection = new HostConnectionService(connectionCtx, trustedHosts, config?.signInTokenHash)
     connectionCtx.inject(['webServer'], (webCtx) => {
       assertImageBodyCapacity(webCtx, maxRequestBodyBytes)
       const fetchHandler = connection.createSharedFetchHandler(API_PATH)

@@ -44,6 +44,10 @@ Host Connection 插件将同包的 `ConnectionAuthentication` 挂载为独立嵌
 
 Token 插件拥有既有 `client-connection/browser-session` 凭据记录、Cookie 签名、authority 绑定、有效期与 TLS 属性。它的 `cookieMaxAgeDays` 配置默认为30，在激活时加载签名密钥。Provider 注册表归 ConnectionAuthentication，Token 与 Cookie 算法保留在各自 Provider 内部。凭据协议与撤销规则由各注册实现负责，参见[默认 Token 实现](../../host/authentication-token/README.zh.md)。
 
+
+部署可以用 `signInTokenHash` 配置自己的登录令牌，其值为 `scrypt$<N>$<salt>$<key>` 哈希（base64url 的 salt 至少 16 字节，key 为 32 字节，块大小 8，并行度 1，`N` 为 2^14 到 2^17 之间的 2 的幂）。Host 只保存哈希，因此令牌本身不存在于 Host 磁盘的任何位置，也不会随重启改变；运维人员可将其保存在密码管理器中。Connection 把该配置值原样暴露在 `ctx.connection` 上，供 [`host-authentication-token`](../../host/authentication-token/README.zh.md) 在加载时解析：其登录交换从每个受信任的 authority 接受该令牌。进程级 launch token 仍然保留给在本机读取启动行的进程：在配置了登录令牌的情况下，只有当监听器绑定的地址是 loopback、请求的 `Host` 是 loopback、且请求不携带 `Forwarded`、`X-Forwarded-For`、`X-Forwarded-Host` 或 `X-Real-IP` 头时才被接受。本机上的反向代理（如 `tailscale serve`）同样从 loopback 连接，也可能转发客户端选定的 `Host`，但它自己会设置 `X-Forwarded-For`，因此从日志里抄来的 launch token 无法穿过它登录。格式不符的哈希在插件加载时报错。每次提交的值在 Host 事件循环上做一次 scrypt 推导，令牌只出现在一次 `GET` 的查询串中，交换完成后即被重定向去掉。
+
+
 HTTPS cookie 名称与签名 audience 包含 `https:` scheme，因此即使 hostname 和 port 相同，HTTP cookie 也无法通过 TLS 监听器的认证。默认端口按监听器的 scheme 归一化。既有 HTTP cookie audience 保持不变。
 
 对匹配到的 `anonymous` 与 `required` WebServer 路由，Connection 在凭据验证前执行 `src/api-request-trust.ts`。`Host` 必须为回环、等于监听器绑定 IP 字面量（端口不限），或匹配 `trustedHosts`：`host:port` 精确匹配，无端口条目接受任意端口。Host 与配置条目按监听器 scheme 做 WHATWG 默认端口归一化，不采信转发头或 `Origin`。附带 HTTP(S) `Origin` 必须指向同一 authority；按该 Origin 的 scheme 解析 Host，以支持 HTTPS 代理转发到 HTTP 上游；拒绝 `sec-fetch-site: cross-site`。畸形配置 authority 使插件加载失败。`allowsRemoteAuthorities` 表示 `trustedHosts` 是否允许非回环 authority；接受绑定 IP 不改变该列表。这些检查防御 DNS rebinding 与跨站请求，不建立身份。来源拒绝即使在匿名资源或登录路由也返回403；来源可信但未认证访问受保护路由返回401。不支持 `dsh web --host 0.0.0.0`。决策记录：[浏览器请求信任](../../../.agents/notes/implemented/architecture/2026-07-28-api-browser-trust-boundary.zh.md)与[浏览器令牌认证](../../../.agents/notes/implemented/architecture/2026-08-24-browser-token-authentication.zh.md)。

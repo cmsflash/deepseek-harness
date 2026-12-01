@@ -67,6 +67,7 @@ export class HostConnectionService extends Service implements HostConnectionHand
   /** Connection-owned Peer for trusted in-process callers, not network authentication. */
   readonly browserPeer: PeerScope
   readonly authentication: ConnectionAuthentication
+  private readonly trustedHosts: readonly string[]
   private readonly owner: Context
   private disposed = false
   private readonly interceptors = new Map<string, ConnectionRpcInterceptor>()
@@ -78,16 +79,27 @@ export class HostConnectionService extends Service implements HostConnectionHand
   readonly allowsRemoteAuthorities: boolean
 
   /**
+   * The connection row's `signInTokenHash` as written, for the default token
+   * provider to parse; the token it hashes never exists on the Host outside
+   * the one request that submits it.
+   */
+  readonly signInTokenHash: string | undefined
+
+  /**
    * Provide the Host half over the active HTTP server.
    * @param ctx - owning Connection plugin context.
    * @param trustedHosts - deployment authorities accepted by the Host/Origin fence.
+   * @param signInTokenHash - `signInTokenHash` connection config, if set.
    */
   constructor(
     ctx: Context,
-    private readonly trustedHosts: readonly string[],
+    trustedHosts: readonly string[],
+    signInTokenHash?: string,
   ) {
     super(ctx, 'connection')
     this.owner = ctx
+    this.trustedHosts = trustedHosts
+    this.signInTokenHash = signInTokenHash
     this.authentication = ctx['connection.authentication']
     this.browserPeer = new Peer(ctx, { principal: { kind: 'owner' } })
     ctx.effect(() => async () => {
