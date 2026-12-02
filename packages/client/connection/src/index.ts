@@ -12,6 +12,7 @@ import { HostConnectionService } from './rpc-host.ts'
 import { ConnectionAuthentication } from './authentication.ts'
 import { ConnectionRecoveryConfigSchema, resolveConnectionConfig, type ConnectionRecoveryConfig } from './recovery-config.ts'
 import type { ConnectionConfig } from './types.ts'
+import { isCrossSiteIndexNavigation, writeCrossSiteIndexReentry } from './cross-site-index.ts'
 
 export type {
   AuthenticationProvider,
@@ -133,6 +134,13 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
     const connection = new HostConnectionService(connectionCtx, trustedHosts, config?.signInTokenHash)
     connectionCtx.inject(['webServer'], (webCtx) => {
       assertImageBodyCapacity(webCtx, maxRequestBodyBytes)
+      webCtx.on('webserver/request', async (req, res, next) => {
+        if (!isCrossSiteIndexNavigation(req, trustedHosts, webCtx.webServer.host, webCtx.webServer.protocol)) {
+          await next()
+          return
+        }
+        writeCrossSiteIndexReentry(res)
+      })
       const fetchHandler = connection.createSharedFetchHandler(API_PATH)
       const route: WebRoute = {
         kind: 'prefix',

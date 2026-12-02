@@ -36,7 +36,7 @@ async function respond(event, request, key) {
   const network = fetch(request)
   // The page reads the response while the copy is written, not after.
   event.waitUntil(network.then(async (response) => {
-    if (response.ok && response.type === 'basic') await cache.put(key, response.clone())
+    if (response.ok && response.type === 'basic' && !/\bno-store\b/i.test(response.headers.get('cache-control') ?? '')) await cache.put(key, response.clone())
   }).catch(() => {}))
   const cached = await cache.match(key)
   if (cached === undefined) return network

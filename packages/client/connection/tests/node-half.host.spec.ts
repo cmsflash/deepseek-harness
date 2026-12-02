@@ -179,6 +179,26 @@ async function browserCookie(ctx: Context, authority: string): Promise<string> {
 }
 
 describe('connection node half', () => {
+  it('answers a cross-site index navigation with a page that reloads itself and passes other requests on', async () => {
+    const { ctx, dispose } = await mounted()
+    try {
+      const navigation = { host: '127.0.0.1:8216', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' }
+      const bounced = fakeResponse()
+      let passed = 0
+      await ctx.waterfall('webserver/request', fakeRequest(navigation, '/'), bounced.response, async () => { passed++ })
+      expect(passed).toBe(0)
+      expect(bounced.state.status).toBe(200)
+      expect(bounced.state.headers).toMatchObject({ 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' })
+      expect(String(bounced.state.body)).toContain('location.replace(location.href)')
+      const other = fakeResponse()
+      await ctx.waterfall('webserver/request', fakeRequest(navigation, '/api/session.list'), other.response, async () => { passed++ })
+      expect(passed).toBe(1)
+      expect(other.state).toEqual({})
+    } finally {
+      await dispose()
+    }
+  })
+
   it('reports provider failures on custom RPC routes without writing to a destroyed response', async () => {
     const { ctx, connection, routes, dispose } = await mounted()
     const handler = vi.fn(async () => ({ ok: true as const, value: null }))
