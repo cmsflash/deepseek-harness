@@ -22,8 +22,8 @@ function NoConversationWidthControls() {
 export function ConversationContent(props: ConversationContentProps) {
   const {
     sessionId, phase, hero, useSession, useSessions, useSessionStatus,
-    useWorkspaces, useInput, useComposerBlock, renderSlot, renderSlotChain,
-    moveDraft, t, useFactorySlot,
+    useWorkspaces, useInput, useComposerBlock, useEmbeddedComposerShown, renderSlot, renderSlotChain,
+    moveDraft, reportEmbeddedComposer, t, useFactorySlot,
   } = props
   const session = useSession(snapshot => snapshot)
   const Views = useFactorySlot('views', ConversationSessionView)
@@ -54,13 +54,20 @@ export function ConversationContent(props: ConversationContentProps) {
   // while the first blank session fills the resident body outlet. The main
   // occurrence's docked seat also publishes its height on the document root as
   // --dsh-main-composer-height: a fullscreen right panel is outside this
-  // subtree and ends above the seat that docks beneath it.
-  const docked = props.variant !== 'embedded' && phase === 'active'
+  // subtree and ends above the seat that docks beneath it. An embedded seat
+  // reports whether it has a layout box instead: while one does, the panel
+  // shows a conversation with its own composer, and the main seat stays put.
+  const embedded = props.variant === 'embedded'
+  const embeddedComposerShown = useEmbeddedComposerShown(shown => shown)
+  const docked = !embedded && phase === 'active' && !embeddedComposerShown
   const seatObserver = useRef<ResizeObserver | null>(null)
+  const reportedSeat = useRef<HTMLDivElement | null>(null)
   const seatResizeRef = useCallback((seat: HTMLDivElement | null): void => {
     seatObserver.current?.disconnect()
     seatObserver.current = null
     if (docked) document.documentElement.style.removeProperty('--dsh-main-composer-height')
+    if (reportedSeat.current !== null) reportEmbeddedComposer(reportedSeat.current, false)
+    reportedSeat.current = embedded ? seat : null
     const scroller = seat?.parentElement ?? null
     if (seat === null || scroller === null) return
     const content = scroller.closest<HTMLElement>('[data-conversation-content]')
@@ -69,6 +76,8 @@ export function ConversationContent(props: ConversationContentProps) {
     let width: number | undefined
     seatObserver.current = new ResizeObserver(() => {
       scroller.style.setProperty('--dsh-composer-height', `${seat.offsetHeight}px`)
+      // A hidden tab or Session subtree is display: none, which leaves the seat no box.
+      if (embedded) reportEmbeddedComposer(seat, seat.offsetHeight > 0)
       if (docked) {
         // Unrounded: the panel's edge meets the seat's hairline rule.
         document.documentElement.style.setProperty('--dsh-main-composer-height', `${seat.getBoundingClientRect().height}px`)
@@ -86,7 +95,7 @@ export function ConversationContent(props: ConversationContentProps) {
     seatObserver.current.observe(seat)
     // The scrollport's border box: its end inset changes only the content box, and no published length depends on that.
     seatObserver.current.observe(scroller, { box: 'border-box' })
-  }, [docked])
+  }, [docked, embedded, reportEmbeddedComposer])
 
   const sessionWorkspace = sessionId === undefined
     ? undefined
@@ -217,6 +226,7 @@ export function ConversationContent(props: ConversationContentProps) {
       data-conversation-session={sessionId}
       data-conversation-region="chat"
       data-content-phase={phase}
+      data-composer-docks={docked || undefined}
     >
       {/* The frame wraps the scroll body in every phase, so leaving the home keeps the composer mounted. */}
       {renderSlot('conversation.hero.frame', { hero: hero && props.variant !== 'embedded' }, {

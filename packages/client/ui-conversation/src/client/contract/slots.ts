@@ -504,8 +504,19 @@ export interface ConversationInjected {
    * with a submission in flight stays where it is.
    */
   moveDraft: WorkspaceSessionAdopter
-  /** Session-addressed composer block source, or the stable absent source. */
-  hooks: { composerBlock: ObservableSnapshot<ComposerBlock | undefined> }
+  /**
+   * Record whether an embedded occurrence's composer seat is laid out; the main occurrence does not dock its composer
+   * beneath a fullscreen right panel while any is.
+   * @param seat - the embedded occurrence's composer seat element.
+   * @param shown - whether the seat has a layout box; false when it unmounts.
+   */
+  reportEmbeddedComposer: (seat: Element, shown: boolean) => void
+  hooks: {
+    /** Session-addressed composer block source, or the stable absent source. */
+    composerBlock: ObservableSnapshot<ComposerBlock | undefined>
+    /** Whether any embedded occurrence's composer seat is laid out. */
+    embeddedComposerShown: ObservableSnapshot<boolean>
+  }
 }
 
 /** Business callbacks injected into the strict Session body. */

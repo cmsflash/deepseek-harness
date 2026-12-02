@@ -47,6 +47,7 @@ import { EnterKeyRow } from './settings/EnterKeyRow.tsx'
 import type { EnterKeyRowInjected } from './settings/EnterKeyRow.tsx'
 import { ConversationRoot } from './skeleton/ConversationRoot.tsx'
 import { ConversationContent } from './skeleton/ConversationContent.tsx'
+import { EmbeddedComposerSeats } from './skeleton/embedded-composers.ts'
 import { ConversationPanel } from './skeleton/ConversationPanel.tsx'
 import { ConversationHeader } from './skeleton/ConversationHeader.tsx'
 import { ConversationSession, ConversationSessionHeader } from './skeleton/ConversationSession.tsx'
@@ -320,6 +321,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
 
   const inputHub = new InputHub(ctx, t)
   const composerBlocks = new ComposerBlockRegistry()
+  const embeddedComposers = new EmbeddedComposerSeats()
 
   ctx.inject(['commandUi'], (scope) => {
     const commands = scope.get('commandUi') as FileCommandRegistry
@@ -392,7 +394,9 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     inject: (sessionId: SessionId | undefined): ConversationInjected => ({
       hooks: {
         composerBlock: sessionId === undefined ? ABSENT_BLOCK : composerBlocks.storeFor(sessionId),
+        embeddedComposerShown: embeddedComposers.anyShown,
       },
+      reportEmbeddedComposer: embeddedComposers.report,
       moveDraft: (nextId) => {
         if (sessionId !== undefined && nextId !== sessionId) {
           const from = inputHub.shell(sessionId)

@@ -4,9 +4,17 @@ import { describe, expect, it } from 'vitest'
 
 const css = readFileSync(new URL('../src/client/skeleton/ConversationRoot.module.css', import.meta.url), 'utf8')
   .replace(/\/\*[\s\S]*?\*\//g, ' ')
-const docked = String.raw`:global\(\[data-rightbar-fullscreen\]\) \.root\[data-phase='active'\] \.scrollBody`
+const docked = String.raw`:global\(\[data-rightbar-fullscreen\]\) \.body\[data-composer-docks\] \.scrollBody`
 
 describe('docked composer seat', () => {
+  it('applies only to a seat its content marks as docking', () => {
+    const rules = [...css.matchAll(/([^{}]*\.composerSeat[^{}]*|[^{}]*\.scrollBody[^{}]*::after[^{}]*)\{/g)]
+      .map(([, selector]) => selector!.trim())
+      .filter(selector => selector.includes('[data-rightbar-fullscreen]'))
+    expect(rules).toHaveLength(4)
+    for (const selector of rules) expect(selector).toContain('.body[data-composer-docks]')
+  })
+
   it('spans the area the fullscreen panel covers, above the panel dock and below its floats', () => {
     const seat = css.match(new RegExp(String.raw`${docked} > \.composerSeat\s*\{([^}]*)\}`))?.[1]
     expect(seat).toContain('position: fixed')

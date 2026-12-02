@@ -22,6 +22,7 @@ import { createConversationStore } from '../src/client/stores.ts'
 import { SessionInputShell } from '../src/client/input/facade.ts'
 import { en, zh } from '../src/client/locales.ts'
 import { ConversationContent } from '../src/client/skeleton/ConversationContent.tsx'
+import { EmbeddedComposerSeats } from '../src/client/skeleton/embedded-composers.ts'
 import { ConversationHeader } from '../src/client/skeleton/ConversationHeader.tsx'
 import { ConversationMainPanel } from '../src/client/skeleton/ConversationMainPanel.tsx'
 import { ConversationSession, ConversationSessionHeader } from '../src/client/skeleton/ConversationSession.tsx'
@@ -154,6 +155,10 @@ function mount(
     entryActions?: boolean
     /** Isolate header capability checks from the composer's required layout observers. */
     headerOnly?: boolean
+    /** Render the content as this occurrence instead of the main one. */
+    variant?: ConversationContentInputProps['variant']
+    /** Embedded composer record shared with other mounts; each mount otherwise has its own. */
+    embeddedComposers?: EmbeddedComposerSeats
   } = {},
 ) {
   const sessionId = 'sessionId' in options ? options.sessionId : SID
@@ -361,6 +366,7 @@ function mount(
   )) as ConversationContentProps['renderSlotChain']
   const SessionProvider: ConversationContentProps['SessionProvider'] = ({ children }) => children
   const moveDraft = vi.fn<WorkspaceSessionAdopter>()
+  const embeddedComposers = options.embeddedComposers ?? new EmbeddedComposerSeats()
   const renderFactorySlot = ((_name: string, input: ConversationContentInputProps, factoryOptions?: {
     slots?: Record<string, (props: never) => ReactNode>
   }) => {
@@ -383,6 +389,8 @@ function mount(
       ...allowAllAccess,
       useProjection: (() => undefined),
       useComposerBlock: select => select(options.composerBlock),
+      useEmbeddedComposerShown: bindSnapshotSelector(embeddedComposers.anyShown),
+      reportEmbeddedComposer: (seat, shown) => { embeddedComposers.report(seat, shown) },
       useInput,
       inputActions,
       renderSlot,
@@ -396,7 +404,7 @@ function mount(
     )) as ConversationContentProps['useFactorySlot']
     return (
       <FactoryViewsTestContext.Provider value={common}>
-        <ConversationContent {...({ ...common, ...runtimeProps, ...input, useFactorySlot })} />
+        <ConversationContent {...({ ...common, ...runtimeProps, ...input, variant: options.variant ?? input.variant, useFactorySlot })} />
       </FactoryViewsTestContext.Provider>
     )
   }) as ConversationSlotProps['renderFactorySlot']
@@ -606,6 +614,43 @@ describe('ConversationRoot resident composer', () => {
     const hero = mount(sessionSnapshotOf({ blank: true }))
     act(() => { fireResize(hero.view.container.querySelector('[data-composer-seat]')!) })
     expect(root.getPropertyValue('--dsh-main-composer-height')).toBe('')
+  })
+
+  it('docks the main composer only while no embedded composer is laid out', () => {
+    const root = document.documentElement.style
+    const embeddedComposers = new EmbeddedComposerSeats()
+    const main = mount(sessionSnapshotOf(), undefined, undefined, { embeddedComposers })
+    const mainBody = main.view.container.querySelector('[data-conversation-content]')!
+    const mainSeat = () => main.view.container.querySelector('[data-composer-seat]')!
+    expect(mainBody.hasAttribute('data-composer-docks')).toBe(true)
+
+    const side = mount(sessionSnapshotOf(), undefined, undefined, { embeddedComposers, variant: 'embedded' })
+    const sideSeat = side.view.container.querySelector('[data-composer-seat]')!
+    expect(side.view.container.querySelector('[data-conversation-content]')!.hasAttribute('data-composer-docks')).toBe(false)
+    // Not laid out yet, as in a hidden tab: the main composer still docks.
+    act(() => { fireResize(sideSeat) })
+    expect(mainBody.hasAttribute('data-composer-docks')).toBe(true)
+
+    Object.defineProperty(sideSeat, 'offsetHeight', { value: 120, configurable: true })
+    act(() => { fireResize(sideSeat) })
+    expect(mainBody.hasAttribute('data-composer-docks')).toBe(false)
+    vi.spyOn(mainSeat(), 'getBoundingClientRect').mockReturnValue({ height: 140.5 } as DOMRect)
+    act(() => { fireResize(mainSeat()) })
+    expect(root.getPropertyValue('--dsh-main-composer-height')).toBe('')
+
+    Object.defineProperty(sideSeat, 'offsetHeight', { value: 0, configurable: true })
+    act(() => { fireResize(sideSeat) })
+    expect(mainBody.hasAttribute('data-composer-docks')).toBe(true)
+    act(() => { fireResize(mainSeat()) })
+    expect(root.getPropertyValue('--dsh-main-composer-height')).toBe('140.5px')
+
+    Object.defineProperty(sideSeat, 'offsetHeight', { value: 120, configurable: true })
+    act(() => { fireResize(sideSeat) })
+    expect(mainBody.hasAttribute('data-composer-docks')).toBe(false)
+    expect(root.getPropertyValue('--dsh-main-composer-height')).toBe('')
+    side.view.unmount()
+    expect(mainBody.hasAttribute('data-composer-docks')).toBe(true)
+    main.view.unmount()
   })
 
   it('sticky composer seat wraps the whole overlay chain, not only the fallback stack', () => {
