@@ -10,7 +10,7 @@ Status: implemented
 
 ## Decision
 
-在不超过 `MOBILE_MAX`（640px）的浏览器标签页或已安装的 Web 应用中，框架叠放三个全屏视图：会话列表、会话与全屏右侧面板。列表与会话页共用单一网格轨道，会话页滑入并覆盖列表。现有 `narrowExpanded` 标志选择列表，新打开手机页面时从列表开始。上游普通的 `computeColumns` 求解器与模态抽屉保持完整，抽屉负责 641～767px 区间。桌面应用在所有宽度下都保留自己的窗口布局：其 Electron 预加载脚本在根元素上设置 `data-platform`，浏览器标签页与已安装的 Web 应用不会带有该标记，较窄的 macOS 或 Linux 窗口继续使用抽屉及其窗口控件留白和拖动区域。
+在不超过 `MOBILE_MAX`（640px）的浏览器标签页或已安装的 Web 应用中，框架叠放三个全屏视图：会话列表、会话与全屏右侧面板。列表与会话页共用单一网格轨道，会话页滑入并覆盖列表。现有 `narrowExpanded` 标志选择列表，新打开手机页面时从列表开始。上游普通的 `computeColumns` 求解器与模态抽屉保持完整，抽屉断点为 641px，而非上游的 768px：从 641px 起，浏览器把侧边栏显示为带 56px 控制栏的列，只有桌面应用在低于 641px 时使用抽屉。桌面应用在所有宽度下都保留自己的窗口布局：其 Electron 预加载脚本在根元素上设置 `data-platform`，浏览器标签页与已安装的 Web 应用不会带有该标记，较窄的 macOS 或 Linux 窗口继续使用抽屉及其窗口控件留白和拖动区域。
 
 列表之上的每层视图各占一个浏览器历史记录项，并在 `history.state` 中标记其深度。`phone-history.ts` 只在变化时协调记录项与视图：屏幕深度上升时压入记录项，下降时回退其上方的记录项。popstate 落到屏幕深度以下时请求视图关闭，并在视图跟上之前不动记录项，因为右侧面板晚一次渲染才报告关闭。Android 返回操作、Safari 边缘滑动和浏览器前进操作都走这条路径。
 
@@ -28,7 +28,7 @@ iOS 不需要手势代码：Safari 与主屏幕应用都会把从左边缘开始
 
 ## Testing
 
-`phone-history.client.spec.ts` 用带异步遍历的内存历史驱动：压入与回退、从每一层的平台返回、晚报告关闭的面板、两层跳转、前进、恢复视图的重新加载，以及栏式布局。`app-frame.client.spec.tsx` 覆盖不可交互的视图与返回控件，`apply.client.spec.ts` 覆盖遍历标记；`apps/web/tests/mobile-viewport.e2e.ts` 覆盖全宽视图、返回控件，以及从会话和右侧面板执行的浏览器返回。桌面应用与 641～767px 抽屉继续使用各自的规格测试。
+`phone-history.client.spec.ts` 用带异步遍历的内存历史驱动：压入与回退、从每一层的平台返回、晚报告关闭的面板、两层跳转、前进、恢复视图的重新加载，以及栏式布局。`app-frame.client.spec.tsx` 覆盖不可交互的视图与返回控件，`apply.client.spec.ts` 覆盖遍历标记；`apps/web/tests/mobile-viewport.e2e.ts` 覆盖全宽视图、返回控件，以及从会话和右侧面板执行的浏览器返回。桌面应用低于 641px 时的抽屉继续使用原有规格测试，`app-frame.client.spec.tsx` 覆盖 673px 时带控制栏的列。
 
 ## Consequences
 

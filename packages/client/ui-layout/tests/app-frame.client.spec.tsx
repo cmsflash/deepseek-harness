@@ -312,6 +312,7 @@ describe('AppFrame', () => {
 
 describe('AppFrame normal width concessions', () => {
   it('centers the sidebar while folded in landscape and restores its width without remounting', () => {
+    document.documentElement.dataset.platform = 'linux'
     frameWidth = 951
     const { frame, instance, sidebarOwner, getByTestId, unmount } = mountFrame()
     act(() => { instance.actions.setSidebar(360); instance.actions.toggleSidebar() })
@@ -326,7 +327,7 @@ describe('AppFrame normal width concessions', () => {
     expect(getByTestId('sidebar-content')).toBe(sidebar)
     act(() => { instance.actions.toggleSidebar() })
     expect(tracks(frame)[0]).toBe(56)
-    resize(767)
+    resize(640)
     expect(frame.dataset.animating).toBeUndefined()
     act(() => { instance.actions.toggleSidebar() })
     expect(sidebarOwner()).toEqual({ collapsed: false, width: 360, drawer: true, animating: true })
@@ -506,25 +507,27 @@ describe('AppFrame right panel presentation', () => {
   })
 
   it('skips drawer entry motion from a collapsed rail while retaining explicit toggle motion', () => {
+    document.documentElement.dataset.platform = 'linux'
     const { frame, instance } = mountFrame()
-    resize(768)
+    resize(641)
     expect(frame.dataset.sidebarInstant).toBeUndefined()
-    resize(767)
+    resize(640)
     expect(frame.dataset.sidebarInstant).toBe('true')
-    resize(766)
+    resize(639)
     expect(frame.dataset.sidebarInstant).toBe('true')
     act(() => { instance.actions.toggleSidebar() })
     expect(frame.dataset.sidebarInstant).toBeUndefined()
     act(() => { instance.actions.toggleSidebar() })
     expect(frame.dataset.sidebarInstant).toBeUndefined()
-    resize(768)
-    resize(767)
+    resize(641)
+    resize(640)
     expect(frame.dataset.sidebarInstant).toBe('true')
   })
 
   it('retains drawer entry motion when resizing an expanded sidebar', () => {
+    document.documentElement.dataset.platform = 'linux'
     const { frame } = mountFrame()
-    resize(767)
+    resize(640)
     expect(frame.dataset.sidebarCollapsed).toBe('true')
     expect(frame.dataset.sidebarInstant).toBeUndefined()
   })
@@ -772,17 +775,35 @@ describe('AppFrame frame measurement lifecycle', () => {
 })
 
 describe('sidebar drawer', () => {
+  it('keeps the browser sidebar a column with its rail at 673px', () => {
+    frameWidth = 673
+    const { frame, instance, sidebarOwner, getByTestId, queryByTestId } = mountFrame()
+    expect(frame.dataset.sidebarDrawer).toBeUndefined()
+    expect(frame.dataset.phoneView).toBeUndefined()
+    expect(tracks(frame)).toEqual([56, 0])
+    expect(sidebarOwner()).toMatchObject({ collapsed: true, width: 56, drawer: false })
+    expect(queryByTestId('shell.leading-content')).toBeNull()
+    act(() => { instance.actions.toggleSidebar() })
+    act(() => { instance.actions.selectPanel('plugins' as MainPanelId) })
+    expect(tracks(frame)).toEqual([280, 0])
+    expect(sidebarOwner()).toMatchObject({ collapsed: false, width: 280, drawer: false })
+    expect(frame.querySelector('[data-sidebar-mask]')).toBeNull()
+    expect(getByTestId('main-content').closest('[inert]')).toBeNull()
+  })
+
   it('cancels an unfinished drawer toggle animation at the rail breakpoint', () => {
-    frameWidth = 700
+    document.documentElement.dataset.platform = 'linux'
+    frameWidth = 600
     const { frame, instance } = mountFrame()
     act(() => { instance.actions.toggleSidebar() })
     expect(frame.hasAttribute('data-animating')).toBe(true)
-    resize(768)
+    resize(641)
     expect(frame.hasAttribute('data-animating')).toBe(false)
   })
 
   it('keeps the main content at full width while opening and closing the retained drawer', () => {
-    frameWidth = 700
+    document.documentElement.dataset.platform = 'linux'
+    frameWidth = 600
     const { frame, instance, sidebarOwner, getByTestId } = mountFrame()
     const sidebar = getByTestId('sidebar-content')
     const main = getByTestId('main-content')
@@ -810,17 +831,18 @@ describe('sidebar drawer', () => {
     expect(frame.querySelector('[data-sidebar-mask]')).toBe(mask)
   })
 
-  it('closes the drawer on navigation and restores the rail at 768px', () => {
-    frameWidth = 767
+  it('closes the drawer on navigation and restores the rail at 641px', () => {
+    document.documentElement.dataset.platform = 'linux'
+    frameWidth = 640
     const { frame, instance, sidebarOwner } = mountFrame()
     act(() => { instance.actions.toggleSidebar() })
     act(() => { instance.actions.selectPanel('plugins' as MainPanelId) })
     expect(sidebarOwner().collapsed).toBe(true)
     act(() => { instance.actions.toggleSidebar() })
-    resize(768)
+    resize(641)
     expect(sidebarOwner()).toEqual({ collapsed: true, width: 56, drawer: false, animating: false })
     expect(tracks(frame)).toEqual([56, 0])
-    resize(767)
+    resize(640)
     expect(sidebarOwner().collapsed).toBe(true)
     expect(tracks(frame)).toEqual([0, 0])
   })

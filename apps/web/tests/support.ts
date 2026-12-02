@@ -345,7 +345,7 @@ export async function revealNavigationDrawer(page: Page, locale: 'en' | 'zh' | '
     const windowsTitlebar = document.documentElement.hasAttribute('data-windows-titlebar')
     const desktopApp = windowsTitlebar || document.documentElement.hasAttribute('data-platform')
     if (window.innerWidth <= 640 && !desktopApp) return 'phone'
-    return window.innerWidth < 768 && !windowsTitlebar ? 'drawer' : 'column'
+    return window.innerWidth < 641 && !windowsTitlebar ? 'drawer' : 'column'
   })
   await page.waitForFunction((expected) => {
     const phone = document.querySelector('[data-phone-view]') !== null

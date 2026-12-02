@@ -121,7 +121,7 @@ export function createLayoutStore(): EngineStoreHandle<LayoutState, LayoutAction
         d.layoutInfo.narrowExpanded = shown
       },
       // Breakpoint crossings drop the override except between phone and
-      // column layouts; the desktop app and 641–767px drawer keep the reset.
+      // column layouts; the desktop app keeps the reset.
       setViewportWidth: (d, width: number) => {
         if (d.layoutInfo.viewportWidth === width) return
         d.layoutInfo.rightbarInstant = false

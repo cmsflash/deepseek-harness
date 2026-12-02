@@ -42,10 +42,8 @@ it('reserves bottom content height without remounting it on main-panel navigatio
         const viewportHeight = page.viewportSize()!.height
         expect(result.bottom).toEqual({ top: viewportHeight - height, height, bottom: viewportHeight })
         expect(result.main).toEqual({ top: caption, height: viewportHeight - caption - height, bottom: viewportHeight - height })
-        const width = page.viewportSize()!.width
-        // Only the drawer covers the bottom row; the phone thread list shares the main row.
-        expect(result.sidebar).toEqual(width > 640 && width < 768
-          ? { top: 0, height: viewportHeight, bottom: viewportHeight } : result.main)
+        // Browsers have no sidebar drawer: the column and the phone thread list share the main row.
+        expect(result.sidebar).toEqual(result.main)
         expect(result.rightbar).toEqual(result.main)
         expect(result.overlay).toEqual({ top: 0, height: viewportHeight, bottom: viewportHeight })
         for (const handle of result.handles) expect(handle).toEqual(result.main)

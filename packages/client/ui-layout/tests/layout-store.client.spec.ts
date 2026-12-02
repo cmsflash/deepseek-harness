@@ -50,7 +50,8 @@ describe('createLayoutStore', () => {
     actions.setViewportWidth(700)
     actions.toggleSidebar()
     actions.selectPanel(null, 'list')
-    expect(listShown()).toBe(false)
+    expect(listShown()).toBe(true)
+    actions.toggleSidebar()
     actions.setViewportWidth(390)
     actions.selectPanel(null, 'list')
     expect(listShown()).toBe(true)
@@ -139,15 +140,28 @@ describe('createLayoutStore', () => {
     expect(store.getSnapshot().layoutInfo.narrowExpanded).toBe(false)
   })
 
-  it('still drops the drawer override on both sides of a wide-layout round trip', () => {
+  it('still drops the desktop drawer override on both sides of a wide-layout round trip', () => {
+    document.documentElement.setAttribute('data-platform', 'linux')
+    try {
+      const { store, actions } = createLayoutStore().create()
+      actions.setViewportWidth(600)
+      actions.showNarrowSidebar(true)
+      actions.setViewportWidth(844)
+      expect(store.getSnapshot().layoutInfo.narrowExpanded).toBe(false)
+      actions.showNarrowSidebar(true)
+      actions.setViewportWidth(600)
+      expect(store.getSnapshot().layoutInfo.narrowExpanded).toBe(false)
+    } finally {
+      document.documentElement.removeAttribute('data-platform')
+    }
+  })
+
+  it('keeps the column override between 641px and the wide layout', () => {
     const { store, actions } = createLayoutStore().create()
-    actions.setViewportWidth(700)
+    actions.setViewportWidth(673)
     actions.showNarrowSidebar(true)
     actions.setViewportWidth(844)
-    expect(store.getSnapshot().layoutInfo.narrowExpanded).toBe(false)
-    actions.showNarrowSidebar(true)
-    actions.setViewportWidth(700)
-    expect(store.getSnapshot().layoutInfo.narrowExpanded).toBe(false)
+    expect(store.getSnapshot().layoutInfo.narrowExpanded).toBe(true)
   })
 
   it('clears the manual override only when crossing 1024px', () => {
@@ -397,7 +411,7 @@ describe('drawer navigation', () => {
 
   it('keeps a tablet sidebar open when navigating', () => {
     const { store, actions } = createLayoutStore().create()
-    actions.setViewportWidth(768)
+    actions.setViewportWidth(641)
     actions.toggleSidebar()
     actions.selectPanel(null)
     expect(store.getSnapshot().layoutInfo.narrowExpanded).toBe(true)

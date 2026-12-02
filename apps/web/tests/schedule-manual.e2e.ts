@@ -108,8 +108,8 @@ it.each([
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
   try {
     browser = await chromium.launch()
-    // 680px puts the list just above the 600px column breakpoint, where each column is narrowest.
-    for (const { width, columns } of [{ width: 390, columns: 1 }, { width: 680, columns: 2 }, { width: 1440, columns: 2 }]) {
+    // 736px leaves the page 680px beside the 56px rail, just above the 600px column breakpoint, where each column is narrowest.
+    for (const { width, columns } of [{ width: 390, columns: 1 }, { width: 736, columns: 2 }, { width: 1440, columns: 2 }]) {
       const phone = width < 600
       const page = await browser.newPage({ viewport: { width, height: 900 }, isMobile: phone, hasTouch: phone, locale: copy.locale })
       await page.addInitScript((locale) => { localStorage.setItem('dsh.locale', locale) }, copy.locale)

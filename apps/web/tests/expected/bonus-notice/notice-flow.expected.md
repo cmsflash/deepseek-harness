@@ -47,7 +47,7 @@ stack.dismissed cards=0 acks=stack-first,stack-second,stack-third
 refresh.retained cards=3 acks=refresh-first same-node=true
 refresh.localized locale=en_US content-reads=3 list-reads=0 acks=1 same-node=true
 refresh.business-action event=cta_clicked cards=3 account-open=true
-refresh.drawer width=700 notice-above-sidebar=true
+refresh.drawer width=600 notice-above-sidebar=true
 refresh.action event=dismissed got-it=true
 refresh.promoted cards=2 acks=refresh-first,refresh-second
 refresh.dismissed cards=0 acks=refresh-first,refresh-second,refresh-third
