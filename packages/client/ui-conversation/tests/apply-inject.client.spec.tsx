@@ -18,13 +18,15 @@ import {
 } from '@deepseek-ai/dsh-client-test-runtime'
 import type { SessionBehaviorOverrides } from '@deepseek-ai/dsh-client-test-runtime'
 import {
-  apply, inject, type ComposerBarInjected, type ConversationInjected, type ConversationShellInjected,
+  apply, inject, type ComposerBarInjected, type ComposerChainProps, type ComposerMode, type ConversationInjected,
+  type ConversationShellInjected,
   type ConversationSessionHeaderInjected, type ConversationSessionInjected, type ViewTab,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import { createConversationStore } from '../src/client/stores.ts'
-import type { SessionInputShell } from '../src/client/input/facade.ts'
+import { ModeComposer, type ModeComposerInjected } from '../src/client/skeleton/ModeComposer.tsx'
+import { SessionInputShell } from '../src/client/input/facade.ts'
 import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
 import { SessionSeq } from '@deepseek-ai/dsh-session/types'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -38,6 +40,18 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 }
 
 usePinnedBrowserLanguages('zh-CN')
+
+type ModeInject = (sessionId: SessionId) => ModeComposerInjected
+
+/** The mode composer's chain entry injects per Session; the registry stores every inject under one erased signature. */
+function isModeInject(inject: unknown): inject is ModeInject {
+  return typeof inject === 'function'
+}
+
+function modeInject(entry: { readonly inject?: unknown }): ModeInject {
+  if (!isModeInject(entry.inject)) throw new Error('the mode composer entry has no inject')
+  return entry.inject
+}
 
 const ROOT = 'root-1' as SessionId
 
@@ -527,6 +541,39 @@ describe('Conversation inject API', () => {
     await b.runtime.dispose()
   })
 
+  it('publishes every View activation as the selection the composer chain reads', async () => {
+    const b = await bench()
+    const selected = b.residentApi(ROOT).hooks.selectedView
+    const absent = b.residentApi(undefined).hooks.selectedView
+    expect(absent).toBe(b.residentApi(undefined).hooks.selectedView)
+    expect(absent.getSnapshot()).toBeUndefined()
+    absent.subscribe(() => {})()
+    expect(selected.getSnapshot()).toBeUndefined()
+
+    const removeChat = b.slots.register({ name: 'conversation.view', id: 'chat', order: 0 }, (() => null) as never)
+    const removeCustom = b.slots.register({ name: 'conversation.view', id: 'custom', order: 10 }, (() => null) as never)
+    const removeChatDefinition = b.runtime.ctx.uiConversation.views.register({
+      target: 'chat',
+      accepts: ['request'],
+      create: () => ({ empty: null, replace: () => null, apply: () => null }),
+    })
+    await b.runtime.flush()
+    expect(selected.getSnapshot()).toBeUndefined()
+    b.runtime.ctx.uiSession.adapter.bindingSource(b.rootReference).getSnapshot()
+    expect(selected.getSnapshot()).toBe('chat')
+
+    b.headerApi(ROOT).injected.selectView('custom')
+    expect(selected.getSnapshot()).toBe('custom')
+    b.conversationApi(ROOT).injected.openView('chat', { kind: 'request', turn: 1, step: 1 })
+    expect(selected.getSnapshot()).toBe('chat')
+    await b.runtime.sessions.binding(ROOT)!.ctx.fiber.dispose()
+    expect(selected.getSnapshot()).toBeUndefined()
+    removeChatDefinition()
+    removeCustom()
+    removeChat()
+    await b.runtime.dispose()
+  })
+
   it('restores the selected View when a cached Session becomes Provider-bound', async () => {
     const b = await bench()
     const binding = b.runtime.ctx.uiConversation.binding(ROOT)
@@ -719,6 +766,116 @@ describe('Conversation inject API', () => {
       expect(state.getSnapshot().attachmentIds).toEqual([])
       expect(b.rootUpload).not.toHaveBeenCalled()
     }
+  })
+
+  it('runs the resident composer in a registered mode: its own draft per Session, the mode\'s send, and no attachment or command face', async () => {
+    const b = await bench()
+    const send = vi.fn<ComposerMode['send']>(async () => ({ kind: 'success' }))
+    const mode: ComposerMode = { id: 'probe', view: 'probe-view', priority: 10, placeholder: () => 'Ask the probe…', send }
+    const before = b.slots.entries('conversation.composer').length
+    const unregister = b.runtime.ctx.conversation.composerModes.register(mode)
+    const entry = b.slots.entries('conversation.composer').find(candidate => candidate.component === ModeComposer)!
+    expect(b.slots.entries('conversation.composer')).toHaveLength(before + 1)
+    expect(entry.options.priority).toBe(10)
+    const select = entry.select as (owner: ComposerChainProps) => unknown
+    const owner: ComposerChainProps = { sessionId: ROOT, session: undefined, pendingInteraction: undefined, view: 'probe-view' }
+    expect(select(owner)).toEqual({ sessionId: ROOT })
+    expect(select({ ...owner, view: 'chat' })).toBeNull()
+    expect(select({ ...owner, view: undefined })).toBeNull()
+    expect(select({ ...owner, sessionId: undefined })).toBeNull()
+    const face = modeInject(entry)(ROOT)
+    expect([face.modeId, face.placeholder()]).toEqual(['probe', 'Ask the probe…'])
+    expect([face.addFiles, face.removeAttachment, face.resolveDraftAttachments, face.retryFileUpload, face.toggleCommandMenu])
+      .toEqual([undefined, undefined, undefined, undefined, undefined])
+    expect(face.hooks.lexicon.getSnapshot().size).toBe(0)
+    expect(face.hooks.menuLauncher.getSnapshot()).toBeNull()
+    expect(modeInject(entry)(ROOT).keyboard, 'one input per mode and Session').toBe(face.keyboard)
+    const chat = b.inputApi(ROOT)
+    chat.actions.setDraft('the chat draft')
+    face.modeActions.setDraft('/not a command @nobody')
+    expect(face.hooks.modeInput.getSnapshot()).toMatchObject({ phase: 'plain', draft: '/not a command @nobody' })
+    expect(chat.state.getSnapshot().draft).toBe('the chat draft')
+    expect(localStorage.getItem(`dsh.conversation.mode-draft.v1.probe.${ROOT}`)).toBe('/not a command @nobody')
+    face.modeActions.submit()
+    await vi.waitFor(() => { expect(send).toHaveBeenCalledExactlyOnceWith(ROOT, '/not a command @nobody', expect.any(AbortSignal)) })
+    await vi.waitFor(() => { expect(face.hooks.modeInput.getSnapshot().draft).toBe('') })
+    expect(localStorage.getItem(`dsh.conversation.mode-draft.v1.probe.${ROOT}`)).toBeNull()
+    expect(b.sessionFake.prompt, 'a mode send is not a chat prompt').not.toHaveBeenCalled()
+    expect(chat.state.getSnapshot().draft).toBe('the chat draft')
+    send.mockResolvedValueOnce({ kind: 'error', text: 'Could not send the question. Try again.' })
+    face.modeActions.setDraft('kept on failure')
+    face.modeActions.submit()
+    await vi.waitFor(() => { expect(face.hooks.notices.getSnapshot()).toMatchObject({ level: 'error', text: 'Could not send the question. Try again.' }) })
+    expect(face.hooks.modeInput.getSnapshot().draft).toBe('kept on failure')
+    face.stop!()
+    await vi.waitFor(() => { expect(b.sessionFake.cancel).toHaveBeenCalledOnce() })
+    expect(() => b.runtime.ctx.conversation.composerModes.register(mode)).not.toThrow()
+    unregister()
+    localStorage.clear()
+    await b.runtime.dispose()
+  })
+
+  it('disposes a mode and its persistence subscription, then uses the new sender after re-registering', async () => {
+    const b = await bench()
+    const attached = vi.fn()
+    const detached = vi.fn()
+    // oxlint-disable-next-line typescript/unbound-method -- the spy delegates through call with an explicit receiver.
+    const original = SessionInputShell.prototype.bindDraftPersistence
+    const binding = vi.spyOn(SessionInputShell.prototype, 'bindDraftPersistence').mockImplementation(function (this: SessionInputShell, write) {
+      attached()
+      const detach = original.call(this, write)
+      return () => { detached(); detach() }
+    })
+    const before = b.slots.entries('conversation.composer').length
+    try {
+      const firstSend = vi.fn<ComposerMode['send']>(async () => ({ kind: 'success' }))
+      const first: ComposerMode = { id: 'replaceable', view: 'fixture-view', priority: 10, placeholder: () => 'Fixture', send: firstSend }
+      const unregister = b.runtime.ctx.conversation.composerModes.register(first)
+      const attachedBefore = attached.mock.calls.length
+      const detachedBefore = detached.mock.calls.length
+      const firstEntry = b.slots.entries('conversation.composer').find(candidate => candidate.component === ModeComposer)!
+      const firstFace = modeInject(firstEntry)(ROOT)
+      firstFace.modeActions.setDraft('kept across registration')
+      expect(localStorage.getItem(`dsh.conversation.mode-draft.v1.replaceable.${ROOT}`)).toBe('kept across registration')
+      const beforeDetach = attached.mock.calls.length
+      unregister()
+      expect(b.slots.entries('conversation.composer')).toHaveLength(before)
+      expect(detached.mock.calls.length).toBe(beforeDetach)
+      expect(attached.mock.calls.length - attachedBefore).toBe(1)
+      expect(detached.mock.calls.length - detachedBefore).toBe(1)
+
+      const secondSend = vi.fn<ComposerMode['send']>(async () => ({ kind: 'success' }))
+      const unregisterSecond = b.runtime.ctx.conversation.composerModes.register({ ...first, send: secondSend })
+      const secondEntry = b.slots.entries('conversation.composer').find(candidate => candidate.component === ModeComposer)!
+      const secondFace = modeInject(secondEntry)(ROOT)
+      expect(secondFace.hooks.modeInput.getSnapshot().draft).toBe('kept across registration')
+      expect(attached.mock.calls.length - attachedBefore).toBe(2)
+      secondFace.modeActions.submit()
+      await vi.waitFor(() => { expect(secondSend).toHaveBeenCalledExactlyOnceWith(ROOT, 'kept across registration', expect.any(AbortSignal)) })
+      expect(firstSend).not.toHaveBeenCalled()
+      unregisterSecond()
+      expect(b.slots.entries('conversation.composer')).toHaveLength(before)
+      expect(detached.mock.calls.length - detachedBefore).toBe(2)
+    } finally {
+      binding.mockRestore()
+      localStorage.clear()
+      await b.runtime.dispose()
+    }
+  })
+
+  it('restores a mode\'s saved draft, keeps modes apart, and refuses a Session without a binding', async () => {
+    localStorage.setItem(`dsh.conversation.mode-draft.v1.probe.${ROOT}`, 'saved earlier')
+    const b = await bench()
+    const mode = (id: string): ComposerMode => ({ id, view: id, priority: 10, placeholder: () => id, send: async () => ({ kind: 'success' }) })
+    b.runtime.ctx.conversation.composerModes.register(mode('probe'))
+    b.runtime.ctx.conversation.composerModes.register(mode('other'))
+    const [probe, other] = b.slots.entries('conversation.composer').filter(candidate => candidate.component === ModeComposer)
+      .map(modeInject)
+    expect(probe!(ROOT).hooks.modeInput.getSnapshot().draft).toBe('saved earlier')
+    expect(other!(ROOT).hooks.modeInput.getSnapshot().draft).toBe('')
+    expect(() => probe!('ghost' as SessionId)).toThrow(/resolved no binding/)
+    localStorage.clear()
+    await b.runtime.dispose()
   })
 
   it('fails loud for an unknown binding or an unloaded scoped service', async () => {

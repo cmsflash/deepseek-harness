@@ -66,7 +66,7 @@ async function bench(maxConcurrentFileUploads: number | 'absent' = 2) {
   const uploadLimit = createSnapshotStore<number | undefined>(maxConcurrentFileUploads === 'absent' ? undefined : maxConcurrentFileUploads)
   const fiber = runtime.ctx.plugin(ConversationController, {
     input: hub,
-    blocks: new ComposerBlockRegistry(),
+    blocks: new ComposerBlockRegistry(), composerModes: { register: () => () => {} },
     maxConcurrentFileUploads: uploadLimit,
   })
   await fiber.await()
@@ -623,7 +623,7 @@ describe('ConversationController', () => {
     const bare = new Context()
     await bare.plugin(ConversationController, {
       input: new InputHub(bare, makeTranslate(zh, {})),
-      blocks: new ComposerBlockRegistry(),
+      blocks: new ComposerBlockRegistry(), composerModes: { register: () => () => {} },
       maxConcurrentFileUploads: createSnapshotStore(2),
     }).await()
     const orphan = bare.get('conversation') as ConversationController

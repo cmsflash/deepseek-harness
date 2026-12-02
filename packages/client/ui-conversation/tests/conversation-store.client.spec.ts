@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { DraftSnapshot } from '../src/client/contract/draft-editor.ts'
 import {
-  createConversationStore, readConversationDraft, readConversationViewPreference, restoredViewRequest,
+  createConversationStore, readConversationDraft, readConversationViewPreference, readModeDraft, restoredViewRequest,
+  writeModeDraft,
 } from '../src/client/stores.ts'
 
 const KEY = 'dsh.conversation'
@@ -175,5 +176,35 @@ describe('createConversationStore', () => {
       expect(readConversationViewPreference(sessionId)).toBeNull()
       expect(read.mock.calls).toEqual([[`${KEY}.${sessionId}`], [`${KEY}.${sessionId}`]])
     } finally { read.mockRestore() }
+  })
+
+  it('keeps mode drafts apart by mode and Session and removes an empty draft', () => {
+    const sessionId = 'draft-session' as SessionId
+    expect(readModeDraft('qa', sessionId)).toBe('')
+    writeModeDraft('qa', sessionId, 'question')
+    writeModeDraft('other', sessionId, 'other mode')
+    expect(readModeDraft('qa', sessionId)).toBe('question')
+    expect(readModeDraft('other', sessionId)).toBe('other mode')
+    expect(readModeDraft('qa', 'another-session' as SessionId)).toBe('')
+    writeModeDraft('qa', sessionId, '')
+    expect(readModeDraft('qa', sessionId)).toBe('')
+    expect(readModeDraft('other', sessionId)).toBe('other mode')
+  })
+
+  it('does nothing with a mode draft when browser storage is absent', () => {
+    vi.stubGlobal('localStorage', undefined)
+    const sessionId = 'unavailable-mode' as SessionId
+    expect(readModeDraft('qa', sessionId)).toBe('')
+    expect(() => { writeModeDraft('qa', sessionId, 'question') }).not.toThrow()
+  })
+
+  it('keeps an open mode draft when browser storage refuses reads and writes', () => {
+    const sessionId = 'denied-mode' as SessionId
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new DOMException('Denied', 'SecurityError') })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('Denied', 'SecurityError') })
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => { throw new DOMException('Denied', 'SecurityError') })
+    expect(readModeDraft('qa', sessionId)).toBe('')
+    expect(() => { writeModeDraft('qa', sessionId, 'question') }).not.toThrow()
+    expect(() => { writeModeDraft('qa', sessionId, '') }).not.toThrow()
   })
 })

@@ -71,6 +71,42 @@ export function readConversationDraft(sessionId: SessionId): DraftSnapshot {
   }
 }
 
+/** Browser storage key prefix of a composer mode's draft; the mode id and the Session id follow. */
+const MODE_DRAFT_KEY = 'dsh.conversation.mode-draft.v1'
+
+/**
+ * Read a composer mode's draft for one Session.
+ * @param modeId - the registered mode.
+ * @param sessionId - the Session.
+ * @returns the saved text, or an empty string when storage is absent or holds no text.
+ */
+export function readModeDraft(modeId: string, sessionId: SessionId): string {
+  if (typeof localStorage === 'undefined') return ''
+  try {
+    return localStorage.getItem(`${MODE_DRAFT_KEY}.${modeId}.${sessionId}`) ?? ''
+  } catch (_error: unknown) {
+    // Unavailable browser storage has no usable saved draft.
+    return ''
+  }
+}
+
+/**
+ * Save a composer mode's draft for one Session; an empty draft removes the entry.
+ * @param modeId - the registered mode.
+ * @param sessionId - the Session.
+ * @param text - the draft text.
+ */
+export function writeModeDraft(modeId: string, sessionId: SessionId, text: string): void {
+  if (typeof localStorage === 'undefined') return
+  const key = `${MODE_DRAFT_KEY}.${modeId}.${sessionId}`
+  try {
+    if (text === '') localStorage.removeItem(key)
+    else localStorage.setItem(key, text)
+  } catch (_error: unknown) {
+    // A refused write loses only the saved copy; the open editor keeps the text.
+  }
+}
+
 /**
  * Read the persisted View preference before the Slot store is materialized.
  * @param sessionId - Session-scoped persistence suffix.

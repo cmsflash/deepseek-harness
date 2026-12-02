@@ -61,7 +61,7 @@ export const InputBar = memo(function InputBar({
   useStopShortcut, useAccess, useMobile, useDocumentPortal,
   useProjection, sessionId, variant, occurrence, disabled: inert = false, blocked,
   workspacePickerOpen = false, onRequestWorkspace,
-  placeholder, accessory,
+  placeholder, accessory, plain = false,
 }: InputBarProps) {
   const input = useInput(s => s)
   const notice = useNotices(s => s)
@@ -142,7 +142,8 @@ export const InputBar = memo(function InputBar({
   // refused them. Writer contention has localized recovery guidance; other
   // failures retain the diagnostic message and code.
   useEffect(() => {
-    if (promptError === null) return
+    // A chat prompt failure belongs to the chat composer; a mode's own failures arrive as notices.
+    if (promptError === null || plain) return
     const { error } = promptError
     if (error.code === 'session/writer-held') {
       showToast(t('error.sessionInUse'))
@@ -151,7 +152,7 @@ export const InputBar = memo(function InputBar({
     showToast(error.code === 'session/attachment-invalid' || error.code === 'subagent/attachment-invalid'
       ? attachmentErrorText(t, error.details.reason, imageLimits)
       : `${error.message} (${error.code})`)
-  }, [promptError, showToast, t, imageLimits])
+  }, [promptError, plain, showToast, t, imageLimits])
   useEffect(() => {
     if (notice?.level === 'error') showToast(notice.text)
   }, [notice, showToast])
@@ -401,7 +402,7 @@ export const InputBar = memo(function InputBar({
   // nor a `/` line headed for adjudication — so it never describes a delivery
   // the click cannot or does not perform; every other state keeps plain Send.
   const primaryStops = running && steeringAvailable && !sending && (empty || blocked !== undefined)
-  const primaryRetries = !running && subagent === null && empty && retryableFailure !== undefined
+  const primaryRetries = !plain && !running && subagent === null && empty && retryableFailure !== undefined
     && !pendingHumanInput && historyOpen && !submissionPending && !disabled && input.queue.length === 0
     && input.phase === 'plain' && retry !== undefined
   // Disabled native buttons may omit mouseleave; their tooltip must close from state.
@@ -416,7 +417,7 @@ export const InputBar = memo(function InputBar({
       ? t('input.sending')
       : primaryRetries
         ? t('input.continue')
-        : running && steeringAvailable && !disabled && !uploadsPending && plainMessageDraft
+        : !plain && running && steeringAvailable && !disabled && !uploadsPending && plainMessageDraft
           ? t(primarySubmitMode === 'steer' ? 'input.send.steer' : 'input.send.queue')
           : t('input.send')
   const onPrimary = (): void => {
@@ -491,11 +492,11 @@ export const InputBar = memo(function InputBar({
         onPointerDown={workspaceTrigger ? (e) => { e.stopPropagation() } : undefined}
         onMouseDown={onCardMouseDown}
       >
-        {sessionId !== undefined && (
+        {!plain && sessionId !== undefined && (
           <div className={css.overlayAnchor} data-composer-overlay>{renderSlot('conversation.input.overlay', {})}</div>
         )}
         {accessory !== undefined && <div className={css.accessory}>{accessory}</div>}
-        {renderSlot('conversation.input.attachments', {
+        {plain ? null : renderSlot('conversation.input.attachments', {
           attachments,
           canAcceptDrop,
           onAddFiles: intakeFiles,
@@ -532,7 +533,7 @@ export const InputBar = memo(function InputBar({
           showPlaceholder={draft === '' && attachments.length === 0 && !claimActive}
         />
         <div ref={rowRef} className={css.row}>
-          <div className={css.tools} hidden={activity}>
+          {plain ? null : <div className={css.tools} hidden={activity}>
             <Tooltip label={t('input.commands')} side="top" delayMs={500} portal>
               <button
                 type="button"
@@ -573,17 +574,19 @@ export const InputBar = memo(function InputBar({
             {input === undefined || sessionId === undefined
               ? null
               : renderSlot('conversation.input.left', {})}
-          </div>
+          </div>}
           <div className={clsx(css.trailing, activity && css.trailingActive)}>
-            <div className={css.standardControls} hidden={activity}>
+            {plain ? null : <div className={css.standardControls} hidden={activity}>
               {input === undefined || sessionId === undefined
                 ? null
                 : renderSlot('conversation.input.right', {})}
               {sessionId === undefined ? null : renderSlot('conversation.input.model', { locked: modelSeatLocked })}
-            </div>
-            {input === undefined || sessionId === undefined ? null : <div className={activity ? css.activityExpanded : css.activity}>
-              {renderSlot('conversation.input.activity', { locked, onActiveChange: setActivity })}
             </div>}
+            {plain || input === undefined || sessionId === undefined
+              ? null
+              : <div className={activity ? css.activityExpanded : css.activity}>
+                {renderSlot('conversation.input.activity', { locked, onActiveChange: setActivity })}
+              </div>}
             {interruptible && !cancelDenied && (
               <Tooltip label={t('input.stop')} shortcutKeys={stopKeys} side="top" delayMs={500} disabled={stopAction === undefined} portal>
                 <button

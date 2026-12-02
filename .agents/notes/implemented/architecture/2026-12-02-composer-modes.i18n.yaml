@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-12-02-composer-modes.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-02-composer-modes.md
+/agent-note-view-owned-composer-modes:
+  en: f16b889116f8024c
+  zh: 875ae2012702ac8f
+/agent-note-view-owned-composer-modes/problem:
+  en: efa97e02b9b8ad23
+  zh: 4e2f10a71a001ecc
+/agent-note-view-owned-composer-modes/decision:
+  en: 87a327af47e2312d
+  zh: ba706e85f92ea932
+/agent-note-view-owned-composer-modes/alternatives-considered:
+  en: 326f1edece245ec0
+  zh: 87a9e98a2aa60326
+/agent-note-view-owned-composer-modes/consequences:
+  en: 06b85125aace4401
+  zh: bea537baa738c9ed

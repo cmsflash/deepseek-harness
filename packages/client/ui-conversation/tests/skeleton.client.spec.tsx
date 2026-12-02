@@ -32,12 +32,12 @@ import './control-row-dom.ts'
 import { InputBar } from '../src/client/skeleton/InputBar.tsx'
 import type { InputBarProps } from '../src/client/skeleton/InputBar.tsx'
 import type {
-  ComposerBarOwnerProps, ConversationContentInputProps, ConversationContentProps,
+  ComposerBarOwnerProps, ComposerChainProps, ConversationContentInputProps, ConversationContentProps,
   WorkspaceSelectedHandler, WorkspaceSessionAdopter,
   ConversationHeaderLineageOwnerProps, ConversationSessionHeaderSlotProps, ConversationSessionSlotProps, ConversationSlotProps,
   ConversationViewActionsOwnerProps, ConversationViewsProps, HeroFrameOwnerProps,
 } from '../src/client/contract/slots.ts'
-import type { ViewTab } from '../src/client/contract/views.ts'
+import type { ConversationFocus, ViewTab } from '../src/client/contract/views.ts'
 import { createComposerFileIntake } from '../src/client/input/file-intake.ts'
 
 // Every session-scope fixture carries the resource hook the resources plugin merges into GlobalStandardProps.
@@ -159,6 +159,8 @@ function mount(
     variant?: ConversationContentInputProps['variant']
     /** Embedded composer record shared with other mounts; each mount otherwise has its own. */
     embeddedComposers?: EmbeddedComposerSeats
+    /** View the navigation registry reports as selected for this Session. */
+    selectedView?: string
   } = {},
 ) {
   const sessionId = 'sessionId' in options ? options.sessionId : SID
@@ -216,6 +218,8 @@ function mount(
   const frameOwners: HeroFrameOwnerProps[] = []
   let actionsOwner: ConversationViewActionsOwnerProps | undefined
   const setPinned = vi.fn<(id: string, pinned: boolean) => void>()
+  const openView = vi.fn((view: string, focus: ConversationFocus) => { store.actions.openView(view, focus) })
+  const chainOwners: ComposerChainProps[] = []
   const renderSlot = ((key: string, owner: object, opts?: { only?: string; fallback?: ReactNode; children?: ReactNode }) => {
     slotCalls.push(key)
     if (key === 'conversation.input.model' || key === 'conversation.input.plan') {
@@ -298,7 +302,7 @@ function mount(
           actions={store.actions}
           renderSlot={renderSlot as never}
           bindDraftPersistence={write => wiring.bindDraftPersistence(write)}
-          openView={(view, focus) => { store.actions.openView(view, focus) }}
+          openView={openView}
         />
       )
     }
@@ -352,8 +356,9 @@ function mount(
     }
     return <div data-testid={`view-${opts?.only ?? key}`} />
   }) as ConversationContentProps['renderSlot']
-  const renderSlotChain = ((_key, _owner, opts) => (
-    options.overlayTakeover === true
+  const renderSlotChain = ((_key, owner, opts) => {
+    chainOwners.push(owner as ComposerChainProps)
+    return options.overlayTakeover === true
       ? (
         <>
           <div data-chain-overlay-fallback="conversation.composer" style={{ display: 'none' }}>
@@ -363,7 +368,7 @@ function mount(
         </>
       )
       : (opts?.fallback ?? null)
-  )) as ConversationContentProps['renderSlotChain']
+  }) as ConversationContentProps['renderSlotChain']
   const SessionProvider: ConversationContentProps['SessionProvider'] = ({ children }) => children
   const moveDraft = vi.fn<WorkspaceSessionAdopter>()
   const embeddedComposers = options.embeddedComposers ?? new EmbeddedComposerSeats()
@@ -391,6 +396,7 @@ function mount(
       useComposerBlock: select => select(options.composerBlock),
       useEmbeddedComposerShown: bindSnapshotSelector(embeddedComposers.anyShown),
       reportEmbeddedComposer: (seat, shown) => { embeddedComposers.report(seat, shown) },
+      useSelectedView: select => select(options.selectedView),
       useInput,
       inputActions,
       renderSlot,
@@ -434,7 +440,7 @@ function mount(
     open,
     pickerOwner: () => pickerOwner,
     frameOwner: () => frameOwners.at(-1),
-    setPinned,
+    setPinned, openView, chainOwners,
     actionsOwner: () => {
       if (actionsOwner === undefined) throw new Error('View actions not rendered')
       return actionsOwner
@@ -660,6 +666,42 @@ describe('ConversationRoot resident composer', () => {
     const fallback = b.view.container.querySelector('[data-chain-overlay-fallback="conversation.composer"]')
     expect(seat?.contains(takeover)).toBe(true)
     expect(seat?.contains(fallback)).toBe(true)
+  })
+
+  it('hands the composer chain the selected View of the main Conversation only', () => {
+    const main = mount(sessionSnapshotOf(), undefined, undefined, { selectedView: 'custom' })
+    expect(main.chainOwners.at(-1)).toMatchObject({ sessionId: SID, view: 'custom' })
+    main.view.unmount()
+
+    const embedded = mount(sessionSnapshotOf(), undefined, undefined, { selectedView: 'custom', variant: 'embedded' })
+    expect(embedded.chainOwners.at(-1)).toMatchObject({ sessionId: SID })
+    expect(embedded.chainOwners.at(-1)?.view).toBeUndefined()
+    embedded.view.unmount()
+
+    const unselected = mount(sessionSnapshotOf(), undefined, undefined, { sessionId: undefined })
+    expect(unselected.chainOwners.at(-1)?.view).toBeUndefined()
+  })
+
+  it('leaves the selected mode composer in the main column beside a laid-out embedded composer', () => {
+    const root = document.documentElement.style
+    const embeddedComposers = new EmbeddedComposerSeats()
+    const main = mount(sessionSnapshotOf(), undefined, undefined, {
+      embeddedComposers, selectedView: 'custom', overlayTakeover: true,
+    })
+    const mainBody = main.view.container.querySelector('[data-conversation-content]')!
+    expect(main.view.getByTestId('composer-takeover')).toBeTruthy()
+    const side = mount(sessionSnapshotOf(), undefined, undefined, { embeddedComposers, variant: 'embedded' })
+    const sideSeat = side.view.container.querySelector('[data-composer-seat]')!
+    Object.defineProperty(sideSeat, 'offsetHeight', { value: 120, configurable: true })
+    act(() => { fireResize(sideSeat) })
+    expect(mainBody.hasAttribute('data-composer-docks')).toBe(false)
+    expect(main.view.getByTestId('composer-takeover')).toBeTruthy()
+    const mainSeat = main.view.container.querySelector('[data-composer-seat]')!
+    vi.spyOn(mainSeat, 'getBoundingClientRect').mockReturnValue({ height: 140.5 } as DOMRect)
+    act(() => { fireResize(mainSeat) })
+    expect(root.getPropertyValue('--dsh-main-composer-height')).toBe('')
+    side.view.unmount()
+    main.view.unmount()
   })
 
   it('hero phase: keeps sidebar controls accessible while hiding conversation chrome', () => {

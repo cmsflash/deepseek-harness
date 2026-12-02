@@ -516,6 +516,8 @@ export interface ConversationInjected {
     composerBlock: ObservableSnapshot<ComposerBlock | undefined>
     /** Whether any embedded occurrence's composer seat is laid out. */
     embeddedComposerShown: ObservableSnapshot<boolean>
+    /** Selected View id of this Session, or the stable absent source. */
+    selectedView: ObservableSnapshot<string | undefined>
   }
 }
 
@@ -604,6 +606,12 @@ export interface ComposerBarOwnerProps {
   placeholder?: string
   /** Optional content rendered above the composer surface. */
   accessory?: ReactNode
+  /**
+   * Text only: leave out the command menu, attachment intake and tool-row controls, and never label the action Steer,
+   * Queue or Continue. The context meter stays, so the card stands where the chat card stands. Used by composer modes,
+   * whose send is not a chat turn.
+   */
+  plain?: boolean
 }
 
 /** One composer's entry in the document-level paste route. */
@@ -723,6 +731,8 @@ export interface ComposerChainProps {
   session: SessionSnapshot | undefined
   /** Effective business-owned interaction awaiting the user in this Session. */
   pendingInteraction: SessionPendingInteraction | undefined
+  /** Selected `conversation.view` id in the main Conversation; absent without a Session and in embedded occurrences. */
+  view: string | undefined
 }
 
 /** Conversation state exposed to scroll-body frame layers. */

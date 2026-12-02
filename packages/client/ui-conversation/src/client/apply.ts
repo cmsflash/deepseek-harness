@@ -25,9 +25,10 @@ import { collapseWhitespaceRule, trimWhitespaceRule } from './user-text/whitespa
 import type { ConversationFocus, ConversationFocusKind, ViewTab } from './contract/views.ts'
 import { inputBarChildren } from './contract/slots.ts'
 import type {
-  ComposerBarInjected, ConversationInjected, ConversationSessionHeaderInjected, ConversationShellInjected,
+  ComposerBarInjected, ComposerChainProps, ConversationInjected, ConversationSessionHeaderInjected, ConversationShellInjected,
   ConversationSessionInjected, DraftFileUploads, UserTextInjected,
 } from './contract/slots.ts'
+import type { ComposerModes } from './contract/composer-modes.ts'
 import type { InputNotice } from './contract/input.ts'
 import type { ReferenceInsert } from './contract/draft-editor.ts'
 import { createConversationStore, readConversationViewPreference } from './stores.ts'
@@ -52,9 +53,11 @@ import { ConversationPanel } from './skeleton/ConversationPanel.tsx'
 import { ConversationHeader } from './skeleton/ConversationHeader.tsx'
 import { ConversationSession, ConversationSessionHeader } from './skeleton/ConversationSession.tsx'
 import { InputBar } from './skeleton/InputBar.tsx'
+import { ModeComposer, type ModeComposerInjected } from './skeleton/ModeComposer.tsx'
 import { todoDockEntry } from './skeleton/TodoPanel.tsx'
 import { installStopShortcut } from './stop-shortcut.ts'
 import { TRAJECTORY_VIEW_ID, resolveActiveView } from './view-selection.ts'
+import { ConversationViewSelection } from './selected-view-store.ts'
 import { createViewPins } from './view-pins.ts'
 import { en, ja, es, fr, de, ru, pt, NS, zh, type ConversationKey } from './locales.ts'
 import { CONVERSATION_SETTINGS_NAMESPACE, type ConversationSettings } from '../submission-settings.ts'
@@ -85,6 +88,10 @@ const ABSENT_NOTICES = {
 }
 const ABSENT_BLOCK = {
   getSnapshot: (): ComposerBlock | undefined => undefined,
+  subscribe: () => () => {},
+}
+const ABSENT_VIEW = {
+  getSnapshot: (): string | undefined => undefined,
   subscribe: () => () => {},
 }
 const EMPTY_LEXICON: ReadonlyMap<'/' | '@', readonly string[]> = new Map()
@@ -239,9 +246,12 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     }
     return tabs
   }
+  const viewSelection = new ConversationViewSelection()
   const activateView = (sessionId: SessionId, preferred: string | null): void => {
     const active = resolveActiveView(viewTabs(), preferred)
-    if (active !== undefined) uiConversation.binding(sessionId).activate(active.id)
+    if (active === undefined) return
+    uiConversation.binding(sessionId).activate(active.id)
+    viewSelection.setSelected(sessionId, active.id)
   }
   const restoreView = (sessionId: SessionId): void => {
     activateView(sessionId, readConversationViewPreference(sessionId))
@@ -258,7 +268,10 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     if (trackedBindings.has(binding)) return
     trackedBindings.add(binding)
     bindings.add(binding)
-    binding.ctx.effect(() => () => { bindings.delete(binding) }, 'ui-conversation: active Provider binding')
+    binding.ctx.effect(() => () => {
+      bindings.delete(binding)
+      viewSelection.forget(binding.sessionId)
+    }, 'ui-conversation: active Provider binding')
   }
   const refreshViews = (): void => {
     const current = conversationViews.getSnapshot()
@@ -395,6 +408,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
       hooks: {
         composerBlock: sessionId === undefined ? ABSENT_BLOCK : composerBlocks.storeFor(sessionId),
         embeddedComposerShown: embeddedComposers.anyShown,
+        selectedView: sessionId === undefined ? ABSENT_VIEW : viewSelection.selected(sessionId),
       },
       reportEmbeddedComposer: embeddedComposers.report,
       moveDraft: (nextId) => {
@@ -628,9 +642,49 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     yield registerComposerBar()
   })
 
+  const composerModes: ComposerModes = {
+    register(mode) {
+      const unregister = slots.inject('conversation.composer', () => slots.register({
+        name: 'conversation.composer',
+        priority: mode.priority,
+        locale: NS,
+        select: ({ view, sessionId }: ComposerChainProps) => view === mode.view && sessionId !== undefined ? { sessionId } : null,
+        inject: (sessionId: SessionId): ModeComposerInjected => {
+          const shell = inputHub.modeShell(sessionId, mode)
+          return {
+            registerFileIntake: fileIntake,
+            modeId: mode.id,
+            placeholder: () => mode.placeholder(),
+            modeActions: shell.actions,
+            keyboard: shell,
+            addFiles: undefined,
+            removeAttachment: undefined,
+            resolveDraftAttachments: undefined,
+            retryFileUpload: undefined,
+            toggleCommandMenu: undefined,
+            stop: () => { stop(sessionId) },
+            retry: undefined,
+            hooks: {
+              modeInput: shell.state,
+              stopShortcut,
+              busyEnter: submissionPolicy.busyEnter,
+              enterKey: submissionPolicy.enterKey,
+              fileUploads: ABSENT_FILE_UPLOADS,
+              notices: shell.notices,
+              lexicon: ABSENT_LEXICON,
+              menuLauncher: ABSENT_MENU_LAUNCHER,
+            },
+          }
+        },
+      }, ModeComposer))
+      return () => { unregister(); inputHub.dropModeShells(mode.id) }
+    },
+  }
+
   ctx.plugin(ConversationController, {
     input: inputHub,
     blocks: composerBlocks,
+    composerModes,
     maxConcurrentFileUploads: fileUploadLimit,
   })
   ctx.plugin(todoDockEntry)

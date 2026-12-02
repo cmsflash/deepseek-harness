@@ -209,6 +209,7 @@ describe('apply', () => {
         ? undefined
         : ({ subagent, running } as SessionSnapshot),
       pendingInteraction: undefined,
+      view: undefined,
     })
     expect(select(owner(undefined))).toBeNull()
     expect(select(owner(null))).toBeNull()

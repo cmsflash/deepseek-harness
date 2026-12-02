@@ -100,6 +100,7 @@ composer 在挂载、切换 Session 和解除锁定时使用共享的[文字输�
 
 root 作用域的 `conversation.session.header.views.actions` list 有注册项时，标签行中的 View 标签之后显示带提示框的**更多会话视图**按钮。它打开的菜单以该 list 的注册项为菜单行。每个注册项接收 `entries`（按注册顺序的头部之外的 View，含 `id`、`label`、`pinned` 与 `active`；不含 Chat）、在本 Session 选择 View 的 `onOpen(id)`、`onPinnedChange(id, pinned)`，以及关闭菜单的 `onDismiss()`。头部在内存中保存所有 Session 共用的已收起 View id 列表；标签栏不显示已收起的 View，并将已注册的 Chat 放在首位，确保它始终留在更多菜单外。插件重新加载时 Pin 选择重置，不读取旧 localStorage 值。标签栏是否显示按可用 View 计算，不按已固定的 View 计算，因此其他 View 全部收起时，标签栏和“更多”仍然显示。收起当前激活的 View 会立即隐藏其标签，但不会切走其内容。更多菜单仅包含头部之外的 View，通过 `active` 标识当前 View。头部根据 ResizeObserver 送达的标签行宽度分组，为更多按钮与内边距预留 48px，每个标签估算 120px，其余 View 按注册顺序进入更多。首次送达前所有优先展示的 View 都留在外部，因此窄标签行可能有一帧显示未折叠的标签；头部从不同步读取布局。之后的送达跟随窗口或侧栏缩放更新分组；当前选中项变化不改变顺序。标签行移除时断开观察。如果环境没有 ResizeObserver，所有优先展示的 View 都留在外部。当前 View 收起时，更多按钮高亮。每个标签按字符宽度估算文本宽度；只有估算结果超过 88px 单元格时，才通过提示框提供全名。至少保留一个优先展示的外部标签。未注册 View 的 id 保留在内存 Pin 列表中，直到插件重新加载。
 
+
 输入框注册「文件」命令动作，负责其标题、可用性和原生文件选择器回调。菜单可用性与实际调用都读取已挂载输入框当前的附件接收策略。输入框卸载或锁定后该动作不可用，插件 dispose（资源释放）时移除注册。回调绑定留在输入模块内部。加号菜单 Add 组中「文件」行下一行的「图片」命令动作打开原生文件选择器，只允许部署接受的图片类型（来自图片限制投影，缺省为 PNG、JPEG、WebP 和 GIF），所选图片与粘贴、拖放走同一接收路径，因此限制和拒绝提示一致；含非图片文件的一批会被整批拒绝。其可用性跟随拖放目标而非通用文件输入，因此没有「文件」行的可续写子代理仍有「图片」行。
 
 输入框通过会话作用域的 `useAccess` 钩子读取所在 Session 的访问答案：访问快照不含 `session/prompt` 时隐藏发送，不含 `session/cancel` 时隐藏停止，附件接收跟随 `fileUploads/upload`。没有 Session 的输入框尚无答案，保留普通控件。发送与停止都只对按钮生效——键盘提交或 Esc-Esc 序列仍会到达 Host，由 Host 拒绝并上报失败。这些界面判断不替代 Host 授权。
@@ -186,6 +187,8 @@ interface ComposerChainProps {
   session: SessionSnapshot | undefined
   /** Effective business-owned interaction awaiting the user in this Session. */
   pendingInteraction: SessionPendingInteraction | undefined
+  /** Selected `conversation.view` id in the main Conversation; absent without a Session and in embedded occurrences. */
+  view: string | undefined
 }
 ```
 
@@ -218,7 +221,9 @@ try {
 }
 ```
 
-selector 必须是 owner currency 的纯函数。非 null 返回值作为 `matched` 传给组件；`PropsRuntime<'conversation.composer'>` 提供标准 Session 与 global props。Chain 顺序仍按 `priority` 升序，再按注册顺序；首个返回非 null 的 selector 获选。Shell 会在 takeover 下保持默认 composer 挂载。Request 状态、listener、response encoding 和任何 request-specific child slot 都属于业务 package，不进入 `SessionSnapshot`，也不由 core 包声明。
+selector 必须是 owner currency 的纯函数。非 null 返回值作为 `matched` 传给组件；`PropsRuntime<'conversation.composer'>` 提供标准 Session 与 global props。Chain 顺序仍按 `priority` 升序，再按注册顺序；首个返回非 null 的 selector 获选。Shell 会在 takeover 下保持默认 composer 挂载，因此其草稿不受 takeover 影响。由 `view` 选中的 entry 仅在主 occurrence 选中该 View 时替换 composer。Request 状态、listener、response encoding 和任何 request-specific child slot 都属于业务 package，不进入 `SessionSnapshot`，也不由 core 包声明。
+
+需要常驻输入框本身、只是发送方式不同的视图，应注册输入框模式而不是接管：`ctx.conversation.composerModes.register({ id, view, priority, placeholder, send })`。`view` 被选中期间，外壳在该 Session 的第二个输入之上选用它自己的输入栏 —— 纯文本草稿按 Session 和模式保存在 `dsh.conversation.mode-draft.v1` 下，与聊天草稿分开 —— 并调用 `send(sessionId, text, signal)` 而不是向 Session 发送提示；`success` 清空草稿，`error` 保留草稿并把结果的文本显示为输入框的错误。dispose 一个模式会移除其 entry，并释放缓存的输入和持久化订阅；之后重新注册会恢复草稿并使用新的 `send`。模式的输入栏只接受文本：没有附件、命令、引用和工具行控件，其动作不会标为 Steer、Queue 或 Continue。它保留卡片下方的上下文计量，发送期间显示 Sending，并在 Session 运行且输入框为空时停止 Session。
 
 `InputActions.captureInsertion()` 捕获草稿选区与版本；`insertText(text, span)` 仅在版本未变且编辑器允许编辑时，插入一次可撤销的纯文本编辑。异步消费者在插入被拒绝后负责保留结果，等待用户操作。
 

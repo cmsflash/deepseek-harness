@@ -36,6 +36,7 @@ import type {
 } from '../src/client/contract/slots.ts'
 import type { DraftAttachmentId } from '../src/client/contract/input.ts'
 import { InputBar } from '../src/client/skeleton/InputBar.tsx'
+import { ModeComposer, type ModeComposerProps } from '../src/client/skeleton/ModeComposer.tsx'
 import type { InputBarProps } from '../src/client/skeleton/InputBar.tsx'
 import { en, zh } from '../src/client/locales.ts'
 import { createComposerFileIntake } from '../src/client/input/file-intake.ts'
@@ -116,6 +117,8 @@ interface BenchOptions {
   deniedEndpoints?: readonly string[]
   addFiles?: (files: readonly File[], directories?: ReadonlySet<File>) => string | null
   commandMenuOpen?: boolean
+  /** Text-only bar, as a composer mode renders it. */
+  plain?: boolean
   busyEnter?: 'queue' | 'steer'
   enterKey?: 'send' | 'newline'
   toggleCommandMenu?: (selection: { start: number; end: number }) => void
@@ -249,6 +252,7 @@ function bench(over?: BenchOptions) {
     ...(over?.workspacePickerOpen !== undefined ? { workspacePickerOpen: over.workspacePickerOpen } : {}),
     ...(over?.onRequestWorkspace !== undefined ? { onRequestWorkspace: over.onRequestWorkspace } : {}),
     ...(over?.placeholder !== undefined ? { placeholder: over.placeholder } : {}),
+    ...(over?.plain === true ? { plain: true } : {}),
     ...(over?.accessory !== undefined ? { accessory: over.accessory } : {}),
   }
   const view = render(<InputBar {...props} />)
@@ -272,10 +276,11 @@ function bench(over?: BenchOptions) {
   const plainMessageDraft = sendableDraft && !uploadsPending && !(over?.draft?.trimStart().startsWith('/') ?? false)
   const primaryLabel = primaryStops
     ? '停止生成'
-    : over?.retryableFailure !== undefined && !sendableDraft && over.running !== true && over.subagent === undefined && !composerLocked
+    : over?.plain !== true && over?.retryableFailure !== undefined && !sendableDraft
+      && over.running !== true && over.subagent === undefined && !composerLocked
       && !(over.nextStep ?? []).some(message => message.source.kind === 'user')
       ? '继续生成'
-      : over?.running === true && steeringAvailable && !composerLocked && plainMessageDraft
+      : over?.plain !== true && over?.running === true && steeringAvailable && !composerLocked && plainMessageDraft
         ? (over.busyEnter === 'steer' ? '插话发送' : '排队发送')
         : '发送消息'
   const button = view.container.querySelector<HTMLButtonElement>(`button[aria-label="${primaryLabel}"]`)!
@@ -2459,4 +2464,62 @@ it('places context usage below the composer and hides it until the activity clos
   fireEvent.click(view.getByRole('button', { name: '上下文已用 25%' }))
   expect(view.getByRole('dialog', { name: '上下文已用' })).toBeTruthy()
   expect(view.getByRole('button', { name: '发送消息' })).toBeTruthy()
+})
+
+describe('the text-only bar of a composer mode', () => {
+  it('keeps the card, the editor and the send button, and leaves out every control of a chat turn', () => {
+    const chat = bench({ draft: 'hello', contextPressure: { pressureTokens: 10, contextWindow: 100 }, planEntry: <i data-plan="" />, modelEntry: <i data-model="" /> })
+    const chatButtons = [...chat.view.container.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))
+    expect(chat.view.container.querySelector('[data-plan]')).not.toBeNull()
+    const chatDock = chat.view.container.querySelector('[data-composer-dock]')!.childElementCount
+    cleanup()
+    const b = bench({ plain: true, draft: 'hello', placeholder: 'Ask a question…', contextPressure: { pressureTokens: 10, contextWindow: 100 },
+      planEntry: <i data-plan="" />, modelEntry: <i data-model="" />, permissionEntry: <i data-permission="" />, leftItems: <i data-left="" />, rightItems: <i data-right="" /> })
+    const card = b.view.container.querySelector('[data-composer-card]')!
+    expect(card.querySelector('[data-composer-input]')).toBe(b.textarea)
+    expect([...b.view.container.querySelectorAll('button')].map(button => button.getAttribute('aria-label')))
+      .toEqual(['发送消息', '上下文已用 10%'])
+    expect(chatButtons.length).toBeGreaterThan(1)
+    expect(b.view.container.querySelector('[data-composer-file-input], [data-composer-image-input], [data-plan], [data-model], [data-permission], [data-left], [data-right]')).toBeNull()
+    expect(b.view.container.querySelector('[data-composer-dock]')!.childElementCount, 'the context meter stays under the card, as in chat')
+      .toBe(chatDock)
+    fireEvent.click(b.button)
+    expect(b.sink).toHaveBeenCalledExactlyOnceWith('hello', [], 'queue', expect.any(AbortSignal), expect.any(Function))
+  })
+
+  it('always labels the action Send while the Session runs, stops from the empty box, and ignores a chat prompt failure', () => {
+    const running = bench({ plain: true, running: true, draft: 'a question', busyEnter: 'steer' })
+    expect(running.button.getAttribute('aria-label')).toBe('发送消息')
+    cleanup()
+    const empty = bench({ plain: true, running: true })
+    expect(empty.button.getAttribute('aria-label')).toBe('停止生成')
+    fireEvent.click(empty.button)
+    expect(empty.stop).toHaveBeenCalledOnce()
+    cleanup()
+    const retry = bench({ plain: true, retryableFailure: 2 as SessionSeq })
+    expect(retry.button.getAttribute('aria-label')).toBe('发送消息')
+    expect(retry.retry).not.toHaveBeenCalled()
+    cleanup()
+    const failed = bench({ plain: true, promptError: { error: new RemoteError('session/agent-busy', 'busy', { reason: 'busy' }) } as never })
+    expect(failed.view.container.ownerDocument.querySelector('[role="alert"], [data-toast]')).toBeNull()
+    act(() => { failed.shell.notify('error', 'Could not send the question. Try again.') })
+    expect(document.body.textContent).toContain('Could not send the question. Try again.')
+  })
+
+  it('renders through ModeComposer with the mode\'s input, placeholder and marker', () => {
+    const b = bench({ draft: 'chat draft' })
+    cleanup()
+    const mode = bench()
+    cleanup()
+    const view = render(<ModeComposer {...{
+      ...b.props, useModeInput: mode.props.useInput, modeActions: mode.props.inputActions, keyboard: mode.props.keyboard,
+      modeId: 'fixture-mode', placeholder: () => 'Fixture composer', matched: { sessionId: SID },
+    } as never as ModeComposerProps} />)
+    const root = view.container.querySelector('[data-composer-mode="fixture-mode"]')!
+    expect(root.querySelector('[data-composer-input]')!.textContent).toBe('')
+    expect(root.querySelector('[data-composer-input]')!.getAttribute('aria-label')).toBe('Fixture composer')
+    expect(root.querySelector('[data-composer-placeholder]')!.textContent).toBe('Fixture composer')
+    expect([...root.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual(['发送消息'])
+    expect(root.querySelector('[data-composer-file-input]')).toBeNull()
+  })
 })

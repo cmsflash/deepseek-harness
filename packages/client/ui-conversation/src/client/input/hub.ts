@@ -26,7 +26,8 @@ import type { InputSubmitMode } from '../contract/composer-submission.ts'
 import type { PopupDismissFace } from './facade.ts'
 import { SessionInputShell } from './facade.ts'
 import { reportMessageSubmission } from './submission-analytics.ts'
-import { readConversationDraft } from '../stores.ts'
+import type { ComposerMode } from '../contract/composer-modes.ts'
+import { readConversationDraft, readModeDraft, writeModeDraft } from '../stores.ts'
 
 /** Structural command face for per-session popup resolution. */
 interface CommandFace {
@@ -94,6 +95,8 @@ function takeUnloadMark(sessionId: SessionId): boolean {
 /** Session-addressed input facade registry (SessionInputResolver face + composer-layer extras). */
 export class InputHub implements SessionInputResolver {
   private readonly shells = new WeakMap<SessionBinding, SessionInputShell>()
+  private readonly modeShells = new Map<SessionBinding, Map<string, SessionInputShell>>()
+  private readonly modeDraftUnbind = new WeakMap<SessionInputShell, () => void>()
 
   /**
    * @param ctx - client root context (services resolved lazily per call — boot order stays free).
@@ -275,6 +278,55 @@ export class InputHub implements SessionInputResolver {
     // byId also lists retained subagent Sessions outside the Host list.
     return (Object.keys(sessions.list.getSnapshot().byId) as SessionId[])
       .filter(id => (sessions.retainInfo(id).getSnapshot().retainedBy.draft ?? 0) > 0)
+  }
+
+  /**
+   * Resolve the input of one composer mode for a Session: a second input model with its own draft, no command or
+   * reference pipeline and no attachments, whose send is the mode's.
+   * @param id - session id.
+   * @param mode - the registered mode.
+   * @returns the mode's shell, created on first use and disposed with the Session scope or mode unregistration.
+   */
+  modeShell(id: SessionId, mode: ComposerMode): SessionInputShell {
+    const binding = this.sessions().binding(id)
+    if (binding === undefined) throw new Error(`conversation.input: session "${id}" resolved no binding`)
+    const existing = this.modeShells.get(binding)?.get(mode.id)
+    if (existing !== undefined) return existing
+    const shell = new SessionInputShell({
+      actx: binding.ctx,
+      defaultSink: (text, _attachmentIds, _mode, signal) => mode.send(id, text, signal),
+      commandAttachments: { serialize: () => Promise.resolve([]), release: () => {}, unsupportedNotice: () => '' },
+    })
+    const shells = this.modeShells.get(binding) ?? new Map<string, SessionInputShell>()
+    shells.set(mode.id, shell)
+    this.modeShells.set(binding, shells)
+    binding.ctx.effect(() => () => {
+      this.disposeModeShell(shell)
+      shells.delete(mode.id)
+      if (shells.size === 0) this.modeShells.delete(binding)
+    }, `conversation.input: mode shell ${mode.id}`)
+    shell.setDraft(readModeDraft(mode.id, id))
+    this.modeDraftUnbind.set(shell, shell.bindDraftPersistence((draft) => { writeModeDraft(mode.id, id, draft.text) }))
+    return shell
+  }
+
+  /**
+   * Drop cached shells of an unregistered mode while leaving its persisted drafts available to the next registration.
+   * @param modeId - the disposed registration's id.
+   */
+  dropModeShells(modeId: string): void {
+    for (const shells of this.modeShells.values()) {
+      const shell = shells.get(modeId)
+      if (shell === undefined) continue
+      this.disposeModeShell(shell)
+      shells.delete(modeId)
+    }
+  }
+
+  private disposeModeShell(shell: SessionInputShell): void {
+    this.modeDraftUnbind.get(shell)?.()
+    this.modeDraftUnbind.delete(shell)
+    shell.dispose()
   }
 
   /**

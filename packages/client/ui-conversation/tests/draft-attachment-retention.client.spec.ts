@@ -60,6 +60,7 @@ async function bench(prepare?: () => void) {
   await runtime.ctx.plugin(ConversationController, {
     input: hub,
     blocks: new ComposerBlockRegistry(),
+    composerModes: { register: () => () => {} },
     maxConcurrentFileUploads: createSnapshotStore(2),
   }).await()
   const root = runtime.ctx.get('conversation') as ConversationController

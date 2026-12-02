@@ -22,7 +22,7 @@ function NoConversationWidthControls() {
 export function ConversationContent(props: ConversationContentProps) {
   const {
     sessionId, phase, hero, useSession, useSessions, useSessionStatus,
-    useWorkspaces, useInput, useComposerBlock, useEmbeddedComposerShown, renderSlot, renderSlotChain,
+    useWorkspaces, useInput, useComposerBlock, useEmbeddedComposerShown, useSelectedView, renderSlot, renderSlotChain,
     moveDraft, reportEmbeddedComposer, t, useFactorySlot,
   } = props
   const session = useSession(snapshot => snapshot)
@@ -37,6 +37,7 @@ export function ConversationContent(props: ConversationContentProps) {
   // A plugin this package cannot import (ui-model-selection) says this session cannot
   // send; its reason is already localized by whoever raised it.
   const composerBlock = useComposerBlock(block => block)
+  const selectedView = useSelectedView(selected => selected)
 
   const [pickerOpen, setPickerOpen] = useState(false)
   const [pendingWorkspaceId, setPendingWorkspaceId] = useState<WorkspaceId | undefined>()
@@ -206,7 +207,7 @@ export function ConversationContent(props: ConversationContentProps) {
 
   const composer = renderSlotChain(
     'conversation.composer',
-    { sessionId, session, pendingInteraction },
+    { sessionId, session, pendingInteraction, view: props.variant === 'embedded' ? undefined : selectedView },
     { fallback: composerBar, fallbackOnly: sessionId === undefined, overlay: true },
   )
 
