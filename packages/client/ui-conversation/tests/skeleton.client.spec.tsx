@@ -1145,6 +1145,18 @@ describe('ConversationRoot resident composer', () => {
     expect(write.mock.calls).toEqual([['--dsh-conversation-viewport-width', '993px']])
   })
 
+  it('publishes scrollport and composer measurements synchronously on mount when laid out', () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1153)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(480)
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(131)
+    const b = mount(sessionSnapshotOf())
+    const body = b.view.container.querySelector('[data-conversation-content]') as HTMLElement
+    const scrollport = b.view.container.querySelector('[data-conversation-scroll]') as HTMLElement
+    expect(scrollport.style.getPropertyValue('--dsh-composer-height')).toBe('131px')
+    expect(scrollport.style.getPropertyValue('--dsh-conversation-viewport-height')).toBe('480px')
+    expect(body.style.getPropertyValue('--dsh-conversation-viewport-width')).toBe('1153px')
+  })
+
   it('forwards wheel scrolling from a width handle to the transcript', () => {
     const b = mount(sessionSnapshotOf())
     const scrollport = b.view.container.querySelector('[data-conversation-scroll]') as HTMLElement

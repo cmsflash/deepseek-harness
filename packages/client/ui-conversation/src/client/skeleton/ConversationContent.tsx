@@ -74,7 +74,7 @@ export function ConversationContent(props: ConversationContentProps) {
     /* v8 ignore next -- the scroll body renders only inside the Conversation body. */
     if (content === null) return
     let width: number | undefined
-    seatObserver.current = new ResizeObserver(() => {
+    const publish = (): void => {
       scroller.style.setProperty('--dsh-composer-height', `${seat.offsetHeight}px`)
       // A hidden tab or Session subtree is display: none, which leaves the seat no box.
       if (embedded) reportEmbeddedComposer(seat, seat.offsetHeight > 0)
@@ -91,10 +91,12 @@ export function ConversationContent(props: ConversationContentProps) {
       if (scroller.clientWidth === width) return
       width = scroller.clientWidth
       content.style.setProperty('--dsh-conversation-viewport-width', `${width}px`)
-    })
+    }
+    seatObserver.current = new ResizeObserver(publish)
     seatObserver.current.observe(seat)
     // The scrollport's border box: its end inset changes only the content box, and no published length depends on that.
     seatObserver.current.observe(scroller, { box: 'border-box' })
+    if (scroller.clientWidth > 0) publish()
   }, [docked, embedded, reportEmbeddedComposer])
 
   const sessionWorkspace = sessionId === undefined

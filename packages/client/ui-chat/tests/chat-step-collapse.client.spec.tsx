@@ -190,9 +190,34 @@ describe('ChatFlow step collapse', () => {
       const reasoning = chatNode({ key: 'reasoning', data: {
         ...settledAssistant(), blocks: [{ kind: 'reasoning', text: 'Details' }],
       } })
-      const view = mount([stepNode('older', 1, 1, 'Older reply'), stepNode('newest', 1, 2, 'Newest reply'), reasoning], 'verbose')
+      const tallReply = 'x'.repeat(6_000)
+      const view = mount([stepNode('older', 1, 1, 'Older reply'), stepNode('newest', 1, 2, tallReply), reasoning], 'verbose')
       expect(flow(view)).toEqual(['newest', 'reasoning'])
       expect(view.container.querySelectorAll('[data-chat-window-placeholder]')).toHaveLength(1)
+    } finally {
+      cleanup()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('mounts trailing rows covering the initial viewport eagerly while deferring older history', () => {
+    class IntersectionObserverStub {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+    vi.stubGlobal('IntersectionObserver', IntersectionObserverStub)
+    try {
+      const longBody = 'x'.repeat(1_800)
+      const nodes = [
+        stepNode('s0', 1, 1, longBody),
+        stepNode('s1', 1, 2, longBody),
+        stepNode('s2', 1, 3, longBody),
+        stepNode('s3', 1, 4, longBody),
+      ]
+      const view = mount(nodes, 'verbose')
+      expect(flow(view)).toEqual(['s2', 's3'])
+      expect(view.container.querySelectorAll('[data-chat-window-placeholder]')).toHaveLength(2)
     } finally {
       cleanup()
       vi.unstubAllGlobals()

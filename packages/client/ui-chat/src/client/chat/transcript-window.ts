@@ -2,7 +2,10 @@
 import { useEffect, useState, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import type { ChatNode } from '../contract/chat-nodes.ts'
+import type { ChatNodeStore } from '../contract/snapshot.ts'
 import { updateFlowRowState } from './flow-row-state.ts'
+
+const COLLAPSED_ROW_ESTIMATE = 32
 
 /**
  * Reserve initial space until the renderer supplies its natural height.
@@ -22,6 +25,39 @@ export function estimateChatBody(node: ChatNode | undefined, groupPart: string |
     else if (block.kind !== 'tool-call' && !(block.kind === 'reasoning' && groupPart === 'response')) return null
   }
   return length === 0 ? null : 24 * Math.ceil(length / 96)
+}
+
+/**
+ * Resolve the first inclusive flow index whose bodies mount eagerly from the tail.
+ * Covers at least one viewport height when opening at the tail, and falls back to
+ * only the newest eligible body when restoring a saved anchor.
+ * @param flow - ordered Chat flow entries.
+ * @param nodeStore - projected node lookup for the current snapshot.
+ * @param viewportHeight - available viewport height in CSS pixels; zero keeps only the newest eligible body eager.
+ * @returns first inclusive flow index to keep eager, or `flow.length` when no eligible row exists.
+ */
+export function tailEagerStart(
+  flow: readonly { readonly kind: string; readonly key: string; readonly groupPart?: string | undefined }[],
+  nodeStore: ChatNodeStore,
+  viewportHeight: number,
+): number {
+  const lastEligible = flow.findLastIndex(entry => entry.kind === 'node'
+    && estimateChatBody(nodeStore.get(entry.key) as ChatNode | undefined, entry.groupPart) !== null)
+  if (lastEligible < 0) return flow.length
+  const budget = viewportHeight > 0 ? viewportHeight : 0
+  let covered = 0
+  let start = lastEligible
+  for (let index = flow.length - 1; index >= 0; index--) {
+    const entry = flow[index] as (typeof flow)[number]
+    covered += entry.kind === 'node'
+      ? estimateChatBody(nodeStore.get(entry.key) as ChatNode | undefined, entry.groupPart) ?? 0
+      : entry.kind === 'collapsed' ? COLLAPSED_ROW_ESTIMATE : 0
+    if (index <= lastEligible) {
+      start = index
+      if (covered >= budget) break
+    }
+  }
+  return start
 }
 
 /** Owns deferred mounts for one flow; scrolling remains owned by ChatViewport. */

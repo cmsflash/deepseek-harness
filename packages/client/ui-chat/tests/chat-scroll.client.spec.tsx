@@ -381,6 +381,22 @@ describe('Chat scroll: deferred rendering preserves fold room and reader intent'
     act(() => { vi.advanceTimersByTime(500) })
     expect(h.top()).toBe(800)
   })
+
+  it('anchors deferred history commits to the tail while following without adding bottom room', () => {
+    const h = mountRows([400, 300, 300])
+    expect(h.top()).toBe(600)
+    expect(h.room()).toBe(0)
+    h.commitHistory(() => { h.grow(h.row(1), -40) })
+    expect(h.top()).toBe(560)
+    expect(h.room()).toBe(0)
+    expect(h.screenTop(h.row(2))).toBe(100)
+    h.commitHistory(() => { h.grow(h.row(1), 80) })
+    expect(h.top()).toBe(640)
+    expect(h.room()).toBe(0)
+    expect(h.screenTop(h.row(2))).toBe(100)
+    h.commitHistory(() => {})
+    expect(h.top()).toBe(640)
+  })
 })
 
 describe('Chat scroll: a closing shrink keeps the content above still', () => {

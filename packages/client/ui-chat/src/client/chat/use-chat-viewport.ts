@@ -129,15 +129,21 @@ export class ChatViewport {
     const elements = this.elements
     if (elements === null) { commit(); return }
     const { scroller, column } = elements
-    const reference = this.readingReference(true)
-    const referenceTop = reference === null ? 0 : reference.getBoundingClientRect().top - scroller.getBoundingClientRect().top
     const beforeTop = scroller.scrollTop
     const beforeHeight = column.offsetHeight
     const room = this.spacerHeight()
+    const tail = this.reader?.follow.active === true && !this.reader.follow.animating
+      && !this.reader.pending() && this.paging === null && !this.motion.active() && room === 0
+    const bottomGap = tail ? Math.max(0, scroller.scrollHeight - scroller.clientHeight - beforeTop) : 0
+    const reference = tail ? null : this.readingReference(true)
+    const referenceTop = reference === null ? 0 : reference.getBoundingClientRect().top - scroller.getBoundingClientRect().top
     commit()
     if (this.elements !== elements || !scroller.isConnected) return
     this.rowState?.flush()
-    if (reference !== null && column.contains(reference) && !reference.hasAttribute('data-chat-row-empty')
+    if (tail) {
+      const target = Math.max(0, scroller.scrollHeight - scroller.clientHeight - bottomGap)
+      if (target !== scroller.scrollTop) scroller.scrollTop = target
+    } else if (reference !== null && column.contains(reference) && !reference.hasAttribute('data-chat-row-empty')
       && reference.closest('[hidden]') === null) {
       const top = reference.getBoundingClientRect().top - scroller.getBoundingClientRect().top
       const target = Math.max(0, scroller.scrollTop + top - referenceTop)

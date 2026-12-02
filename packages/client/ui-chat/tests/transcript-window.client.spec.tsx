@@ -8,7 +8,7 @@ import { en as common } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import type { ChatConversationViewNode } from '../src/client/contract/chat-nodes.ts'
 import { en } from '../src/client/locale.ts'
 import { ChatNodeSeat } from '../src/client/chat/ChatNodeSeat.tsx'
-import { TranscriptWindow, useChatBodyHeight } from '../src/client/chat/transcript-window.ts'
+import { tailEagerStart, TranscriptWindow, useChatBodyHeight } from '../src/client/chat/transcript-window.ts'
 import { createChatStore } from '../src/client/stores.ts'
 import { presentationPolicyFor } from '../src/client/presentation-policy.ts'
 import { bindKeyedSnapshotSelector, chatNode, chatNodeStore, settledAssistant } from './step-collapse-fixtures.client.ts'
@@ -562,5 +562,25 @@ describe('progressive transcript bodies', () => {
     expect(third.row.textContent).toBe('')
     expect(vi.getTimerCount()).toBe(0)
     expect(frames.size).toBe(0)
+  })
+
+  it('computes the eager tail window across node, collapsed, and group entries', () => {
+    const reasoning = chatNode({ key: 'reason', data: { ...settledAssistant(), blocks: [{ kind: 'reasoning', text: 'thought' }] } })
+    const short = chatNode({ key: 'short', data: settledAssistant({ text: 'short' }) })
+    const medium = chatNode({ key: 'medium', data: settledAssistant({ text: 'a'.repeat(1_600) }) })
+    const old = chatNode({ key: 'old', data: settledAssistant({ text: 'b'.repeat(1_600) }) })
+    const store = chatNodeStore([old, medium, short, reasoning])
+    expect(tailEagerStart([{ kind: 'node', key: 'reason' }], store, 600)).toBe(1)
+    const entries = [
+      { kind: 'node', key: 'old' },
+      { kind: 'group', key: 'g1' },
+      { kind: 'collapsed', key: '1:1' },
+      { kind: 'node', key: 'medium' },
+      { kind: 'node', key: 'short' },
+      { kind: 'node', key: 'reason' },
+    ]
+    expect(tailEagerStart(entries, store, 0)).toBe(4)
+    expect(tailEagerStart(entries, store, 200)).toBe(3)
+    expect(tailEagerStart(entries, store, 1_000)).toBe(0)
   })
 })
