@@ -1,0 +1,248 @@
+/** Notification text the Host writes in each supported interface language. */
+
+const en = {
+  'title.finished': 'Finished · {thread}',
+  'title.failed': 'Failed · {thread}',
+  'title.question': 'Question · {thread}',
+  'title.approval': 'Approval needed · {thread}',
+  'title.progress': 'Working · {thread}',
+  'title.decision': 'Decision · {thread}',
+  'title.decisions': '{count} decisions · {thread}',
+  'title.answer': 'Answer · {thread}',
+  'title.answers': '{count} answers · {thread}',
+  'title.decisionsAndAnswers': 'Decisions and answers · {thread}',
+  'title.test': 'Notifications are on',
+  'body.test': 'Notifications about this Host’s threads will appear on this device.',
+  'body.finished': 'The turn ended.',
+  'body.failed': 'The turn failed.',
+  'body.maxTokens': 'Stopped at the output limit.',
+  'body.progress': 'Step {step}',
+  'body.progressActivity': 'Step {step} · {activity}',
+  'body.approval': 'Allow {tool}?',
+  'body.options': 'Options: {options}',
+  'body.recommended': 'Recommended: {option}',
+  'action.allow': 'Allow',
+  'action.reject': 'Reject',
+  'answerFailure.title': 'Your answer was not sent',
+  'answerFailure.body': 'Open the thread to answer.',
+  'thread.untitled': 'Untitled thread',
+} as const
+
+/** Notification text keys. */
+export type CopyKey = keyof typeof en
+
+type Dictionary = Readonly<Record<CopyKey, string>>
+
+const zh: Dictionary = {
+  'title.finished': '已完成 · {thread}',
+  'title.failed': '失败 · {thread}',
+  'title.question': '提问 · {thread}',
+  'title.approval': '需要审批 · {thread}',
+  'title.progress': '进行中 · {thread}',
+  'title.decision': '需要决策 · {thread}',
+  'title.decisions': '{count} 项决策 · {thread}',
+  'title.answer': '回答 · {thread}',
+  'title.answers': '{count} 条回答 · {thread}',
+  'title.decisionsAndAnswers': '决策与回答 · {thread}',
+  'title.test': '通知已开启',
+  'body.test': '此主机的会话通知将显示在这台设备上。',
+  'body.finished': '本轮已结束。',
+  'body.failed': '本轮执行失败。',
+  'body.maxTokens': '已达到输出上限而停止。',
+  'body.progress': '第 {step} 步',
+  'body.progressActivity': '第 {step} 步 · {activity}',
+  'body.approval': '允许 {tool}？',
+  'body.options': '选项：{options}',
+  'body.recommended': '建议：{option}',
+  'action.allow': '允许',
+  'action.reject': '拒绝',
+  'answerFailure.title': '回答未发送',
+  'answerFailure.body': '请打开会话作答。',
+  'thread.untitled': '未命名会话',
+}
+
+const ja: Dictionary = {
+  'title.finished': '完了 · {thread}',
+  'title.failed': '失敗 · {thread}',
+  'title.question': '質問 · {thread}',
+  'title.approval': '承認が必要 · {thread}',
+  'title.progress': '実行中 · {thread}',
+  'title.decision': '判断が必要 · {thread}',
+  'title.decisions': '判断が必要（{count} 件） · {thread}',
+  'title.answer': '回答 · {thread}',
+  'title.answers': '回答 {count} 件 · {thread}',
+  'title.decisionsAndAnswers': '判断と回答 · {thread}',
+  'title.test': '通知がオンになりました',
+  'body.test': 'このホストのスレッド通知がこのデバイスに表示されます。',
+  'body.finished': 'ターンが終了しました。',
+  'body.failed': 'ターンが失敗しました。',
+  'body.maxTokens': '出力上限に達して停止しました。',
+  'body.progress': 'ステップ {step}',
+  'body.progressActivity': 'ステップ {step} · {activity}',
+  'body.approval': '{tool} を許可しますか？',
+  'body.options': '選択肢：{options}',
+  'body.recommended': '推奨：{option}',
+  'action.allow': '許可',
+  'action.reject': '拒否',
+  'answerFailure.title': '回答を送信できませんでした',
+  'answerFailure.body': 'スレッドを開いて回答してください。',
+  'thread.untitled': '無題のスレッド',
+}
+
+const es: Dictionary = {
+  'title.finished': 'Terminado · {thread}',
+  'title.failed': 'Error · {thread}',
+  'title.question': 'Pregunta · {thread}',
+  'title.approval': 'Requiere aprobación · {thread}',
+  'title.progress': 'En curso · {thread}',
+  'title.decision': 'Decisión · {thread}',
+  'title.decisions': '{count} decisiones · {thread}',
+  'title.answer': 'Respuesta · {thread}',
+  'title.answers': '{count} respuestas · {thread}',
+  'title.decisionsAndAnswers': 'Decisiones y respuestas · {thread}',
+  'title.test': 'Las notificaciones están activadas',
+  'body.test': 'Las notificaciones de los hilos de este host aparecerán en este dispositivo.',
+  'body.finished': 'El turno terminó.',
+  'body.failed': 'El turno falló.',
+  'body.maxTokens': 'Se detuvo en el límite de salida.',
+  'body.progress': 'Paso {step}',
+  'body.progressActivity': 'Paso {step} · {activity}',
+  'body.approval': '¿Permitir {tool}?',
+  'body.options': 'Opciones: {options}',
+  'body.recommended': 'Recomendado: {option}',
+  'action.allow': 'Permitir',
+  'action.reject': 'Rechazar',
+  'answerFailure.title': 'Tu respuesta no se envió',
+  'answerFailure.body': 'Abre el hilo para responder.',
+  'thread.untitled': 'Hilo sin título',
+}
+
+const fr: Dictionary = {
+  'title.finished': 'Terminé · {thread}',
+  'title.failed': 'Échec · {thread}',
+  'title.question': 'Question · {thread}',
+  'title.approval': 'Approbation requise · {thread}',
+  'title.progress': 'En cours · {thread}',
+  'title.decision': 'Décision · {thread}',
+  'title.decisions': '{count} décisions · {thread}',
+  'title.answer': 'Réponse · {thread}',
+  'title.answers': '{count} réponses · {thread}',
+  'title.decisionsAndAnswers': 'Décisions et réponses · {thread}',
+  'title.test': 'Les notifications sont activées',
+  'body.test': 'Les notifications des fils de cet hôte s’afficheront sur cet appareil.',
+  'body.finished': 'Le tour est terminé.',
+  'body.failed': 'Le tour a échoué.',
+  'body.maxTokens': 'Arrêté à la limite de sortie.',
+  'body.progress': 'Étape {step}',
+  'body.progressActivity': 'Étape {step} · {activity}',
+  'body.approval': 'Autoriser {tool} ?',
+  'body.options': 'Options : {options}',
+  'body.recommended': 'Recommandé : {option}',
+  'action.allow': 'Autoriser',
+  'action.reject': 'Refuser',
+  'answerFailure.title': 'Votre réponse n’a pas été envoyée',
+  'answerFailure.body': 'Ouvrez le fil pour répondre.',
+  'thread.untitled': 'Fil sans titre',
+}
+
+const de: Dictionary = {
+  'title.finished': 'Fertig · {thread}',
+  'title.failed': 'Fehlgeschlagen · {thread}',
+  'title.question': 'Frage · {thread}',
+  'title.approval': 'Genehmigung nötig · {thread}',
+  'title.progress': 'Läuft · {thread}',
+  'title.decision': 'Entscheidung · {thread}',
+  'title.decisions': '{count} Entscheidungen · {thread}',
+  'title.answer': 'Antwort · {thread}',
+  'title.answers': '{count} Antworten · {thread}',
+  'title.decisionsAndAnswers': 'Entscheidungen und Antworten · {thread}',
+  'title.test': 'Benachrichtigungen sind aktiviert',
+  'body.test': 'Thread-Benachrichtigungen dieses Hosts erscheinen auf diesem Gerät.',
+  'body.finished': 'Die Runde ist beendet.',
+  'body.failed': 'Die Runde ist fehlgeschlagen.',
+  'body.maxTokens': 'Am Ausgabelimit angehalten.',
+  'body.progress': 'Schritt {step}',
+  'body.progressActivity': 'Schritt {step} · {activity}',
+  'body.approval': '{tool} erlauben?',
+  'body.options': 'Optionen: {options}',
+  'body.recommended': 'Empfohlen: {option}',
+  'action.allow': 'Erlauben',
+  'action.reject': 'Ablehnen',
+  'answerFailure.title': 'Deine Antwort wurde nicht gesendet',
+  'answerFailure.body': 'Öffne den Thread, um zu antworten.',
+  'thread.untitled': 'Unbenannter Thread',
+}
+
+const ru: Dictionary = {
+  'title.finished': 'Готово · {thread}',
+  'title.failed': 'Ошибка · {thread}',
+  'title.question': 'Вопрос · {thread}',
+  'title.approval': 'Нужно одобрение · {thread}',
+  'title.progress': 'Выполняется · {thread}',
+  'title.decision': 'Решение · {thread}',
+  'title.decisions': 'Решений: {count} · {thread}',
+  'title.answer': 'Ответ · {thread}',
+  'title.answers': 'Ответов: {count} · {thread}',
+  'title.decisionsAndAnswers': 'Решения и ответы · {thread}',
+  'title.test': 'Уведомления включены',
+  'body.test': 'Уведомления о ветках с этого хоста будут появляться на этом устройстве.',
+  'body.finished': 'Ход завершён.',
+  'body.failed': 'Ход завершился ошибкой.',
+  'body.maxTokens': 'Остановлено на пределе вывода.',
+  'body.progress': 'Шаг {step}',
+  'body.progressActivity': 'Шаг {step} · {activity}',
+  'body.approval': 'Разрешить {tool}?',
+  'body.options': 'Варианты: {options}',
+  'body.recommended': 'Рекомендуется: {option}',
+  'action.allow': 'Разрешить',
+  'action.reject': 'Отклонить',
+  'answerFailure.title': 'Ответ не отправлен',
+  'answerFailure.body': 'Откройте ветку, чтобы ответить.',
+  'thread.untitled': 'Ветка без названия',
+}
+
+const pt: Dictionary = {
+  'title.finished': 'Concluído · {thread}',
+  'title.failed': 'Falhou · {thread}',
+  'title.question': 'Pergunta · {thread}',
+  'title.approval': 'Aprovação necessária · {thread}',
+  'title.progress': 'Em andamento · {thread}',
+  'title.decision': 'Decisão · {thread}',
+  'title.decisions': '{count} decisões · {thread}',
+  'title.answer': 'Resposta · {thread}',
+  'title.answers': '{count} respostas · {thread}',
+  'title.decisionsAndAnswers': 'Decisões e respostas · {thread}',
+  'title.test': 'As notificações estão ativadas',
+  'body.test': 'As notificações das conversas deste host aparecerão neste dispositivo.',
+  'body.finished': 'O turno terminou.',
+  'body.failed': 'O turno falhou.',
+  'body.maxTokens': 'Parou no limite de saída.',
+  'body.progress': 'Etapa {step}',
+  'body.progressActivity': 'Etapa {step} · {activity}',
+  'body.approval': 'Permitir {tool}?',
+  'body.options': 'Opções: {options}',
+  'body.recommended': 'Recomendado: {option}',
+  'action.allow': 'Permitir',
+  'action.reject': 'Rejeitar',
+  'answerFailure.title': 'Sua resposta não foi enviada',
+  'answerFailure.body': 'Abra a conversa para responder.',
+  'thread.untitled': 'Conversa sem título',
+}
+
+const dictionaries: Readonly<Record<string, Dictionary>> = { en, zh, ja, es, fr, de, ru, pt }
+
+/** Formats notification text in one language. */
+export type Copy = (key: CopyKey, values?: Readonly<Record<string, string | number>>) => string
+
+/**
+ * Bind the dictionary closest to a device's interface language; any other language reads English.
+ * @param locale - BCP 47 tag the device registered with.
+ * @returns a formatter that fills `{name}` placeholders.
+ */
+export function copyFor(locale: string): Copy {
+  const dictionary = dictionaries[locale.toLowerCase().replace(/[-_].*$/su, '')] ?? en
+  return (key, values = {}) => dictionary[key].replace(/\{(\w+)\}/g, (match, name: string) => {
+    const value = values[name]
+    return value === undefined ? match : String(value)
+  })
+}

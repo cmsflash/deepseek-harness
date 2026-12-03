@@ -2,6 +2,7 @@
   - text: 设置
   - navigation:
     - button "通用设置"
+    - button "通知"
     - button "模型"
     - button "插件管理"
     - button "Agent 预设"

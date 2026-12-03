@@ -115,6 +115,13 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Owns QR invitations, approved pairing requests, Remote browser credentials and the anonymous login document; its Client provides approval controls and an independent Token-link shortcut.',
   },
   {
+    key: 'webPush',
+    pkg: 'client-web-push',
+    title: 'Web Push thread alerts',
+    mode: 'service',
+    note: 'Owns the Host VAPID key pair and subscribed browsers, sends finished, failed, question, approval and progress notifications, and answers questions and approvals from notification buttons; its Client subscribes the browser and opens notified threads.',
+  },
+  {
     key: 'actionCards',
     pkg: 'action-cards',
     title: 'Optional action cards',

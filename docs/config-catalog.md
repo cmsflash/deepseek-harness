@@ -964,6 +964,62 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-ui-trajectory -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-client-web-push -->
+<a id="deepseek-aidsh-client-web-push"></a>
+
+## `@deepseek-ai/dsh-client-web-push`
+
+- `inject`: `storageDomain`
+- `source`: [`packages/client/web-push/src/index.ts:32`](../packages/client/web-push/src/index.ts)
+
+```ts config-catalog
+/** Web Push alert configuration. */
+export interface Config {
+  /**
+   * Contact the Host names to push services in each VAPID token, a `mailto:` address or an `https:` URL.
+   * Omitted, each device's messages name the origin of the app that registered it.
+   */
+  subject?: string
+  /**
+   * Milliseconds after a turn ends before notifications about it are sent; omission defaults to 60000. A finished or
+   * failed notification is dropped when the thread starts a new turn meanwhile; decisions raised and questions
+   * answered in the turn are sent all the same. Each is dropped when a visible page acknowledged reading the turn.
+   */
+  quietMs?: number
+  /**
+   * Milliseconds between a question or approval and its alert; omission defaults to 3000. Nothing is sent when it
+   * was answered meanwhile.
+   */
+  interactionDelayMs?: number
+  /** Milliseconds a turn runs before its first progress notification; omission defaults to 60000. */
+  progressDelayMs?: number
+  /** Milliseconds between progress checks of one running turn; omission defaults to 30000. An unchanged turn sends nothing. */
+  progressIntervalMs?: number
+  /** Seconds a push service keeps an undelivered alert for an unreachable device; omission defaults to 86400. */
+  alertTtlSeconds?: number
+  /**
+   * Threads whose turn ends and progress alert; omission defaults to `waiting`. `waiting`: top-level threads (not
+   * nested under another thread, or nested but reporting to the user directly) once no attached Report or subagent
+   * turn and no background job of theirs still runs; `top-level`: every turn end of a top-level thread; `all`: every
+   * thread. Archived threads never alert about turn ends; questions and approvals alert from every thread.
+   */
+  scope?: AlertScope
+  /** Milliseconds one push service request may take; omission defaults to 15000. */
+  sendTimeoutMs?: number
+}
+
+/**
+ * Threads whose turn ends and progress alert:
+ * - `waiting`: top-level threads (not nested under another thread, or nested but reporting to the user directly)
+ *   once nothing works for them any more: no attached Report or subagent turn and no background job of theirs runs;
+ * - `top-level`: every turn end of a top-level thread;
+ * - `all`: every thread, nested Reports included.
+ * Archived threads never alert about turn ends. Questions and approvals alert from every thread.
+ */
+export type AlertScope = 'waiting' | 'top-level' | 'all'
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-web-push -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-compaction-basic -->
 <a id="deepseek-aidsh-compaction-basic"></a>
 

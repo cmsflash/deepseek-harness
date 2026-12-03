@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/client/web-push/README.md
+/:
+  en: 782f7ecc67d61dfe
+  zh: 6e202d301cd0d973
+/deepseek-ai-dsh-client-web-push:
+  en: e905821d84f47279
+  zh: d92e52a6fbe201a7
+/deepseek-ai-dsh-client-web-push/summary:
+  en: 79bdc959926e33d8
+  zh: 21f74372dcefba67
+/deepseek-ai-dsh-client-web-push/table-of-contents:
+  en: c9393d476a2609b2
+  zh: 4e4d8a44e95a2196
+/deepseek-ai-dsh-client-web-push/use-this-package:
+  en: c0d7837927a54b2e
+  zh: f9c205c92b9f0ad0
+/deepseek-ai-dsh-client-web-push/which-events-notify:
+  en: c0c3f07b0a87cf78
+  zh: 45cabfbdd3243cde
+/deepseek-ai-dsh-client-web-push/notifications-on-each-device:
+  en: 98e900be0d1fce86
+  zh: d659a76376469f22
+/deepseek-ai-dsh-client-web-push/answering-from-a-notification:
+  en: 1a8335c0c983407a
+  zh: ab0aa194603315d8
+/deepseek-ai-dsh-client-web-push/storage-and-delivery:
+  en: 150fd950832157b8
+  zh: e95ca83bc0114d00
+/deepseek-ai-dsh-client-web-push/further-exploration:
+  en: 702f12249c776238
+  zh: 7b81e80e73a2ed63
+/deepseek-ai-dsh-client-web-push/model-experience:
+  en: 24b673819a753e78
+  zh: 18f9300b54309f7c
+/deepseek-ai-dsh-client-web-push/model-experience/kv-cache-effect:
+  en: 4f912e6f343086de
+  zh: a61f053154723ab3
+/deepseek-ai-dsh-client-web-push/known-limitations-and-deferred-work:
+  en: 6fd4647d23b832a3
+  zh: 491541ede96c60c1
+/deepseek-ai-dsh-client-web-push/known-limitations-and-deferred-work/dev-note:
+  en: b836f01bd0bceb4a
+  zh: 25e979141fbe5501

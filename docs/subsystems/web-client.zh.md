@@ -135,6 +135,13 @@ Shared owner reading records; no reading operation changes model history.
 
 ```ts cordis-catalog
 /**
+ * Read one Session's reading record on the Host.
+ * @param sessionId - Session identity.
+ * @returns the record, or `undefined` when no turn of the Session ended and no page marked it since this service started.
+ */
+readState(sessionId: SessionId): SessionReadState | undefined
+
+/**
  * Update one Session; read positions advance only through Client-observed completions.
  * @param sessionId - Session identity.
  * @param action - Explicit reminder change or automatic read-position acknowledgement.

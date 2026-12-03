@@ -4343,6 +4343,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Shared owner reading records; no reading operation changes model history.',
     methods: [
       {
+        signature: 'readState(sessionId: SessionId): SessionReadState | undefined',
+        description: 'Read one Session\'s reading record on the Host.',
+        parameters: [{ name: 'sessionId', description: 'Session identity.' }],
+        returns: 'the record, or `undefined` when no turn of the Session ended and no page marked it since this service started.',
+      },
+      {
         signature: '@Remote async mark(sessionId: SessionId, action: SessionReadAction): Promise<void>',
         description: 'Update one Session; read positions advance only through Client-observed completions.',
         parameters: [{ name: 'sessionId', description: 'Session identity.' }, { name: 'action', description: 'Explicit reminder change or automatic read-position acknowledgement.' }],
@@ -5615,6 +5621,52 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Start every currently matching rule and return before any callback settles.',
         parameters: [{ name: 'delivery', description: 'authenticated provider data; snapshotted before dispatch.' }],
         throws: ['synchronously when the runtime is closing or the delivery is malformed.'],
+      },
+    ],
+  },
+  {
+    key: 'webPush',
+    summary: 'Sends Web Push notifications about threads to subscribed browsers: decisions and answers from the decision store, turn ends, questions, approvals and progress, and answers questions and approvals from notification buttons.',
+    description: 'Sends Web Push notifications about threads to subscribed browsers: decisions and answers from the decision store, turn ends, questions, approvals and progress, and answers questions and approvals from notification buttons. Subscriptions and the VAPID key pair are stored in the `web_push` storage domain; delivery state is kept in memory.',
+    methods: [
+      {
+        signature: '@Remote async status(endpoint?: string): Promise<WebPushStatus>',
+        description: 'Read the application server key, creating the Host\'s VAPID key pair on first use, and one browser\'s registration.',
+        parameters: [{ name: 'endpoint', description: 'the caller\'s current push subscription endpoint, when it has one.' }],
+        returns: 'the key, the device registered for `endpoint`, and the number of registered devices.',
+      },
+      {
+        signature: '@Remote async register(request: WebPushRegisterRequest): Promise<WebPushDeviceView>',
+        description: 'Register one browser subscription, or replace the registration of the same endpoint.',
+        parameters: [{ name: 'request', description: 'subscription, capabilities, language, label, app scope and alert kinds.' }],
+        returns: 'the stored registration.',
+        throws: ['RemoteError `web-push/invalid-request` naming the malformed field; `scope` also when it is not an `https:` URL and no `subject` is configured, because the app\'s origin is then the VAPID contact.'],
+      },
+      {
+        signature: '@Remote async update(endpoint: string, events: WebPushEventPreferences): Promise<WebPushDeviceView>',
+        description: 'Change the alert kinds one registered browser receives.',
+        parameters: [{ name: 'endpoint', description: 'the browser\'s subscription endpoint.' }, { name: 'events', description: 'the alert kinds to send it.' }],
+        returns: 'the updated registration.',
+        throws: ['RemoteError `web-push/not-registered` when no device has the endpoint.'],
+      },
+      {
+        signature: '@Remote async unregister(endpoint: string): Promise<void>',
+        description: 'Stop sending alerts to one browser; unknown endpoints are already unregistered.',
+        parameters: [{ name: 'endpoint', description: 'the browser\'s subscription endpoint.' }],
+      },
+      {
+        signature: '@Remote async test(endpoint: string): Promise<WebPushTestResult>',
+        description: 'Send one test notification to a registered browser and wait for its push service\'s answer.',
+        parameters: [{ name: 'endpoint', description: 'the browser\'s subscription endpoint.' }],
+        returns: 'whether the push service accepted the message, with its explanation when it did not.',
+        throws: ['RemoteError `web-push/not-registered` when no device has the endpoint.'],
+      },
+      {
+        signature: '@Remote answer(interaction: WebPushInteractionId, action: string, endpoint?: string): WebPushAnswerResult',
+        description: 'Answer a waiting question or approval with a notification button.',
+        parameters: [{ name: 'interaction', description: 'the interaction the notification carried.' }, { name: 'action', description: 'the pressed button\'s value.' }, { name: 'endpoint', description: 'the answering browser\'s subscription endpoint; that browser closes its own notification.' }],
+        returns: '`gone` when nothing waits for the answer any more.',
+        throws: ['RemoteError `web-push/invalid-request` for an action the notification never offered.'],
       },
     ],
   },
@@ -12932,6 +12984,46 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WebProviderList',
     declaration: 'export interface WebProviderList {\n    readonly search: readonly WebProviderInfo[];\n    readonly fetch: readonly WebProviderInfo[];\n}',
+  },
+  {
+    name: 'WebPushAnswerResult',
+    declaration: 'export type WebPushAnswerResult = {\n    readonly outcome: \'answered\';\n} | {\n    readonly outcome: \'gone\';\n};',
+  },
+  {
+    name: 'WebPushDeliveryFailure',
+    declaration: 'export interface WebPushDeliveryFailure {\n    readonly at: number;\n    readonly status?: number;\n    readonly reason: string;\n}',
+  },
+  {
+    name: 'WebPushDeviceId',
+    declaration: 'export type WebPushDeviceId = Branded<\'WebPushDeviceId\'>;',
+  },
+  {
+    name: 'WebPushDeviceView',
+    declaration: 'export interface WebPushDeviceView {\n    readonly deviceId: WebPushDeviceId;\n    readonly label: string;\n    readonly maxActions: number;\n    readonly events: WebPushEventPreferences;\n    readonly createdAt: number;\n    readonly deliveredAt?: number;\n    readonly failure?: WebPushDeliveryFailure;\n}',
+  },
+  {
+    name: 'WebPushEventPreferences',
+    declaration: 'export interface WebPushEventPreferences {\n    readonly decision: boolean;\n    readonly answer: boolean;\n    readonly finished: boolean;\n    readonly failed: boolean;\n    readonly question: boolean;\n    readonly approval: boolean;\n    readonly progress: boolean;\n}',
+  },
+  {
+    name: 'WebPushInteractionId',
+    declaration: 'export type WebPushInteractionId = Branded<\'WebPushInteractionId\'>;',
+  },
+  {
+    name: 'WebPushRegisterRequest',
+    declaration: 'export interface WebPushRegisterRequest {\n    readonly subscription: WebPushSubscriptionJson;\n    readonly maxActions: number;\n    readonly locale: string;\n    readonly label: string;\n    readonly scope: string;\n    readonly events: WebPushEventPreferences;\n}',
+  },
+  {
+    name: 'WebPushStatus',
+    declaration: 'export interface WebPushStatus {\n    readonly publicKey: string;\n    readonly device?: WebPushDeviceView;\n    readonly deviceCount: number;\n    readonly decisions: boolean;\n}',
+  },
+  {
+    name: 'WebPushSubscriptionJson',
+    declaration: 'export interface WebPushSubscriptionJson {\n    readonly endpoint: string;\n    readonly keys: {\n        readonly p256dh: string;\n        readonly auth: string;\n    };\n}',
+  },
+  {
+    name: 'WebPushTestResult',
+    declaration: 'export type WebPushTestResult = {\n    readonly outcome: \'delivered\';\n} | {\n    readonly outcome: \'failed\';\n    readonly failure: WebPushDeliveryFailure;\n};',
   },
   {
     name: 'WebResource',

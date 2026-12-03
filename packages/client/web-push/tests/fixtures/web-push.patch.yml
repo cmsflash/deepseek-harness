@@ -1,0 +1,39 @@
+# Test-only patch over the shipped headless profile: a mock model, Session logs in
+# the fixture directory, and the web-push row with alerts sent as soon as a turn ends.
+- id: headless-startup
+  disabled: true
+
+- id: headless-runner
+  disabled: true
+
+- id: agent-loop
+  config:
+    agents:
+      - id: main
+        provider: web-push-mock
+        model: web-push-mock
+        cwd: !!js process.cwd()
+
+- id: session-persistence-jsonl
+  config:
+    root: './.sessions'
+    compression: none
+
+- insert:
+    - id: web-push-mock-llm
+      name: './mock-llm.host.ts'
+
+    - id: web-push
+      name: '@deepseek-ai/dsh-client-web-push'
+      config:
+        quietMs: 0
+        interactionDelayMs: 0
+        progressDelayMs: 600000
+        scope: top-level
+        subject: 'mailto:alerts@example.test'
+
+- id: sandbox-policy
+  inject: []
+  config:
+    mode: !!js process.env.DSH_PERMISSION_MODE ?? 'workspace-write'
+    workspaceRoot: !!js process.cwd()

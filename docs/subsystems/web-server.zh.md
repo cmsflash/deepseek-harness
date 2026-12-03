@@ -256,6 +256,65 @@ getAdvertisedUrl(): string
 
 Source: [`packages/bundle/web-app/src/index.ts`](../../packages/bundle/web-app/src/index.ts)
 
+<a id="ctxwebpush--webpushservice"></a>
+
+### `ctx.webPush` — `WebPushService`
+
+Sends Web Push notifications about threads to subscribed browsers: decisions and answers from the decision store, turn ends, questions, approvals and progress, and answers questions and approvals from notification buttons. Subscriptions and the VAPID key pair are stored in the `web_push` storage domain; delivery state is kept in memory.
+
+```ts cordis-catalog
+/**
+ * Read the application server key, creating the Host's VAPID key pair on first use, and one browser's registration.
+ * @param endpoint - the caller's current push subscription endpoint, when it has one.
+ * @returns the key, the device registered for `endpoint`, and the number of registered devices.
+ */
+@Remote async status(endpoint?: string): Promise<WebPushStatus>
+
+/**
+ * Register one browser subscription, or replace the registration of the same endpoint.
+ * @param request - subscription, capabilities, language, label, app scope and alert kinds.
+ * @returns the stored registration.
+ * @throws RemoteError `web-push/invalid-request` naming the malformed field; `scope` also when it is not an
+ * `https:` URL and no `subject` is configured, because the app's origin is then the VAPID contact.
+ */
+@Remote async register(request: WebPushRegisterRequest): Promise<WebPushDeviceView>
+
+/**
+ * Change the alert kinds one registered browser receives.
+ * @param endpoint - the browser's subscription endpoint.
+ * @param events - the alert kinds to send it.
+ * @returns the updated registration.
+ * @throws RemoteError `web-push/not-registered` when no device has the endpoint.
+ */
+@Remote async update(endpoint: string, events: WebPushEventPreferences): Promise<WebPushDeviceView>
+
+/**
+ * Stop sending alerts to one browser; unknown endpoints are already unregistered.
+ * @param endpoint - the browser's subscription endpoint.
+ */
+@Remote async unregister(endpoint: string): Promise<void>
+
+/**
+ * Send one test notification to a registered browser and wait for its push service's answer.
+ * @param endpoint - the browser's subscription endpoint.
+ * @returns whether the push service accepted the message, with its explanation when it did not.
+ * @throws RemoteError `web-push/not-registered` when no device has the endpoint.
+ */
+@Remote async test(endpoint: string): Promise<WebPushTestResult>
+
+/**
+ * Answer a waiting question or approval with a notification button.
+ * @param interaction - the interaction the notification carried.
+ * @param action - the pressed button's value.
+ * @param endpoint - the answering browser's subscription endpoint; that browser closes its own notification.
+ * @returns `gone` when nothing waits for the answer any more.
+ * @throws RemoteError `web-push/invalid-request` for an action the notification never offered.
+ */
+@Remote answer(interaction: WebPushInteractionId, action: string, endpoint?: string): WebPushAnswerResult
+```
+
+Source: [`packages/client/web-push/src/index.ts`](../../packages/client/web-push/src/index.ts)
+
 <a id="ctxwebserver--webserver"></a>
 
 ### `ctx.webServer` — `WebServer`

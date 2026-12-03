@@ -87,6 +87,17 @@ it('records whether the completing turn failed', async () => {
   expect(await baseline(service)).toEqual([expect.objectContaining({ completedTurn: 2, failed: false })])
 })
 
+it('reads one Session record on the Host', async () => {
+  const { ctx, service } = await harness()
+  const session = ctx.sessions.create(SessionId('read-state'))
+  expect(service.readState(session.id)).toBeUndefined()
+  end(session, 1)
+  expect(service.readState(session.id))
+    .toEqual({ sessionId: session.id, completedTurn: 1, failed: false, readTurn: 0, manualUnread: false })
+  await service.mark(session.id, { type: 'acknowledge', throughTurn: 1 })
+  expect(service.readState(session.id)).toMatchObject({ readTurn: 1 })
+})
+
 it('broadcasts explicit marks to both frontends and keeps later completions unread', async () => {
   const { ctx, service } = await harness()
   const session = ctx.sessions.create(SessionId('shared'))

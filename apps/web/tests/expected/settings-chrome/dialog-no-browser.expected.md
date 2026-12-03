@@ -2,6 +2,7 @@
   - text: Settings
   - navigation:
     - button "General"
+    - button "Notifications"
     - button "Models"
     - button "Plugins"
     - button "Agent presets"

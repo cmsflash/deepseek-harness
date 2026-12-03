@@ -382,6 +382,11 @@
     - id: remote-connection
       name: '@deepseek-ai/dsh-client-remote-connection'
 
+    # Web Push alerts to installed Web apps: the Host sends thread alerts to
+    # subscribed browsers; Settings → Notifications subscribes this browser.
+    - id: web-push
+      name: '@deepseek-ai/dsh-client-web-push'
+
     - id: ui-settings-models
       name: '@deepseek-ai/dsh-client-ui-settings-models'
 
