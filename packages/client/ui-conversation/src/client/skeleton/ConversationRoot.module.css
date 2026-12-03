@@ -739,6 +739,20 @@
   }
 }
 
+/* While an on-screen keyboard is open for a text field outside the seat
+   (data-onscreen-keyboard, ui-web keyboard-fit), a seat riding above the
+   keyboard covers that field or takes its room. The active main seat leaves the
+   layout while the field is elsewhere in the main conversation, header and
+   Views included; docked beneath a fullscreen right panel, it leaves for a
+   field anywhere. Its heights then read zero (--dsh-composer-height,
+   --dsh-main-composer-height), so the Views and the panel reach the keyboard.
+   Hero seats stay because menus anchored in them hold fields, and embedded
+   seats stay because the main seat docks while none is laid out. */
+:global(html[data-onscreen-keyboard]) .root[data-phase='active']:focus-within :where(:scope, *) .composerSeat:not(:focus-within),
+:global(html[data-onscreen-keyboard]) :global([data-rightbar-fullscreen]) .body[data-composer-docks] .scrollBody > .composerSeat:not(:focus-within) {
+  display: none;
+}
+
 /* Hero phase: the composer stack (hero chrome + workspace row + card) is
    flex-centered in the column; composer phase docks it at the bottom. Flex,
    NOT absolute+transform: a transform would make this box the containing

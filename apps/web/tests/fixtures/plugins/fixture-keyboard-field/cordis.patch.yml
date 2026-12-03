@@ -1,0 +1,3 @@
+- insert:
+    - id: fixture-keyboard-field
+      name: '@fixture/keyboard-field'

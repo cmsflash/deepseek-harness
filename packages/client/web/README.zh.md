@@ -31,7 +31,7 @@ kind: "package-library"
 
 外壳基础样式会在移动浏览器旋转或展开屏幕时保持页面设定的字号，浏览器缩放和外观字号设置仍可使用。它还会在支持的浏览器中为普通内容自动添加中西文间距。语义化代码以及终端、diff、读取和搜索输出容器会保留源码中的原始间距和列对齐；不支持 `text-autospace` 的浏览器会忽略这两项声明。
 
-屏幕键盘弹出时，应用会缩小，而不是被整体推出屏幕顶部。[Web 页面](../../../apps/web/index.html)请求浏览器为键盘缩小布局视口（`interactive-widget=resizes-content`）。若浏览器像 iOS Safari 那样保持布局视口全高并平移页面，则在缩放为 1 且被遮住的区域达到键盘高度时，外壳将挂载点高度设为可见高度，并把平移滚回顶部；焦点位于挂载点之外的元素（例如对话框中的输入框）时保留平移。
+屏幕键盘弹出时，应用会缩小，而不是被整体推出屏幕顶部。[Web 页面](../../../apps/web/index.html)请求浏览器为键盘缩小布局视口（`interactive-widget=resizes-content`）。若浏览器像 iOS Safari 那样保持布局视口全高并平移页面，则在缩放为 1 且被遮住的区域达到键盘高度时，外壳将挂载点高度设为可见高度，并把平移滚回顶部；焦点位于挂载点之外的元素（例如对话框中的输入框）时保留平移。无论哪种浏览器，只要屏幕键盘正为获得焦点的文本框打开，外壳就在根元素上标记 `data-onscreen-keyboard`，供样式为该文本框腾出空间，并在每次键盘打开时将挂载点内获得焦点的表单控件滚动到可见区域一次。缩小布局视口的键盘只在主指针为粗指针时计入，其高度为文本框持有焦点期间、宽度不变时布局视口减少的高度。
 
 外壳打包 React、Cordis、Zod、TanStack Virtual、自身的启动代码，以及静态客户端库 `client-store`，后者的 ESM 为最终 Web 构建保留其 Zustand 和 Immer import。`ui-slots`、`ui-primitives`、`ui-dockkit`（包括 `ui-primitives` 中的 Markdown、KaTeX 和 Shiki）以 `immediately` 动态插件 row 加载，它们的字体和语言 chunk 是这些 row 的包资源与 chunk。
 
@@ -98,7 +98,7 @@ kind: "package-library"
 | [`src/window-drag/regions.ts`](src/window-drag/regions.ts) | darwin app-region 组合模型，以及 `base.css` 减除的交互元素选择器 |
 | [`src/base.css`](src/base.css) | 页面基础样式与原生窗口拖拽区域；inert 子树不参与拖拽区域计算 |
 | [`src/window-drag/recall.ts`](src/window-drag/recall.ts) | 外壳唯一的窗口拖拽矩形 watcher（electron/electron#32341）：逐帧测量被打标行，并在它们移动期间脉冲 recall 标记 |
-| [`src/keyboard-fit.ts`](src/keyboard-fit.ts) | 屏幕键盘适配：将可视视口高度发布为 `--dsh-keyboard-fit-height`，由 `base.css` 应用于挂载点，并重置页面平移 |
+| [`src/keyboard-fit.ts`](src/keyboard-fit.ts) | 屏幕键盘适配：将可视视口高度发布为 `--dsh-keyboard-fit-height`，由 `base.css` 应用于挂载点，并重置页面平移；键盘为获得焦点的文本框打开期间在根元素上标记 `data-onscreen-keyboard`，并将获得焦点的表单控件滚动到可见区域 |
 
 </details>
 

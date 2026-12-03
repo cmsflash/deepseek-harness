@@ -1,4 +1,4 @@
-/** The composer seat docks beneath a fullscreen right panel. */
+/** The composer seat docks beneath a fullscreen right panel and leaves the layout for an on-screen keyboard. */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
@@ -11,7 +11,7 @@ describe('docked composer seat', () => {
     const rules = [...css.matchAll(/([^{}]*\.composerSeat[^{}]*|[^{}]*\.scrollBody[^{}]*::after[^{}]*)\{/g)]
       .map(([, selector]) => selector!.trim())
       .filter(selector => selector.includes('[data-rightbar-fullscreen]'))
-    expect(rules).toHaveLength(4)
+    expect(rules).toHaveLength(5)
     for (const selector of rules) expect(selector).toContain('.body[data-composer-docks]')
   })
 
@@ -49,5 +49,20 @@ describe('docked composer seat', () => {
 
   it('docks without motion when reduced motion is requested', () => {
     expect(css).toMatch(new RegExp(String.raw`@media \(prefers-reduced-motion: reduce\)\s*\{\s*${docked} > \.composerSeat\s*\{\s*animation: none;`))
+  })
+})
+
+describe('composer seat under an on-screen keyboard', () => {
+  const rule = css.match(/([^{}]*\[data-onscreen-keyboard\][^{}]*)\{([^}]*)\}/)
+  const selectors = rule?.[1]!.split(/,\s*\n/).map(selector => selector.trim())
+
+  it('leaves the layout for a text field elsewhere in the active main conversation', () => {
+    expect(selectors?.[0]).toBe(String.raw`:global(html[data-onscreen-keyboard]) .root[data-phase='active']:focus-within :where(:scope, *) .composerSeat:not(:focus-within)`)
+    expect(rule?.[2]?.trim()).toBe('display: none;')
+  })
+
+  it('leaves the layout beneath a fullscreen right panel for a text field anywhere else', () => {
+    expect(selectors?.[1]).toBe(String.raw`:global(html[data-onscreen-keyboard]) :global([data-rightbar-fullscreen]) .body[data-composer-docks] .scrollBody > .composerSeat:not(:focus-within)`)
+    expect(selectors).toHaveLength(2)
   })
 })
