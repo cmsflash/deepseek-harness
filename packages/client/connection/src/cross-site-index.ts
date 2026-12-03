@@ -18,8 +18,13 @@ import type { ConnectionTrustRequest } from './rpc.ts'
 
 const INDEX_PATHS: ReadonlySet<string> = new Set(['/', '/index.html'])
 
+// When the URL carries a `#fragment`, `location.replace(location.href)` is a
+// same-document fragment scroll and sends no network request. Shifting the
+// current entry's pathname (`/` <-> `/index.html`) via `history.replaceState`
+// first forces a real same-origin navigation to the original URL with its
+// fragment preserved.
 const PAGE = '<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex">'
-  + '<script>location.replace(location.href)</script>'
+  + '<script>(()=>{const u=location.href;if(u.includes("#")){const p=location.pathname;history.replaceState(null,"",(p.endsWith("/index.html")?p.slice(0,-10):p.replace(/\\/?$/,"/")+"index.html")+location.search)}location.replace(u)})()</script>'
   + '<noscript><meta http-equiv="refresh" content="0"></noscript>'
 
 function single(value: string | string[] | undefined): string | undefined {
