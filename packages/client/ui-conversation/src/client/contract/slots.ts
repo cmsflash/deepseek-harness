@@ -17,6 +17,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import type { ComposerBlock } from './composer-blocks.ts'
+import type { ComposerMode } from './composer-modes.ts'
 import type { DraftAttachmentId, InputActions, InputNotice, InputState } from './input.ts'
 import type { ComposerKeyboard, DraftSnapshot, EditSelection } from './draft-editor.ts'
 import type { createConversationStore } from '../stores.ts'
@@ -609,7 +610,7 @@ export interface ComposerBarOwnerProps {
   /**
    * Text only: leave out the command menu, attachment intake and tool-row controls, and never label the action Steer,
    * Queue or Continue. The context meter stays, so the card stands where the chat card stands. Used by composer modes,
-   * whose send is not a chat turn.
+   * whose send is not a chat turn and that take the composer over; a resident mode keeps the session-level controls.
    */
   plain?: boolean
 }
@@ -641,6 +642,7 @@ export type ComposerFileIntake = (target: ComposerFileIntakeTarget) => () => voi
 export interface ComposerBarInjected {
   /** Document paste routing across mounted composers. */
   registerFileIntake: ComposerFileIntake
+  /** Chat keyboard/DOM command face; an embedded occurrence never elects a resident mode and keeps using it. */
   keyboard: ComposerKeyboard | undefined
   /**
    * Register one picked batch; resolves to the rejection copy or null. Where
@@ -662,6 +664,16 @@ export interface ComposerBarInjected {
    */
   retry: ((failureSeq: SessionSeq) => void) | undefined
   hooks: {
+    /** Active resident composer mode, absent for the ordinary chat composer. */
+    residentMode: ObservableSnapshot<ComposerMode | undefined>
+    /** Input state of the active resident mode, absent while no resident mode is active. */
+    residentInput: ObservableSnapshot<InputState | undefined>
+    /** Actions of the active resident mode, absent while no resident mode is active. */
+    residentActions: ObservableSnapshot<InputActions | undefined>
+    /** Keyboard face of the active resident mode, absent while no resident mode is active. */
+    residentKeyboard: ObservableSnapshot<ComposerKeyboard | undefined>
+    /** Notices of the active resident mode. */
+    residentNotices: ObservableSnapshot<InputNotice | null>
     /** Readable sequence while the fixed Stop command is registered. */
     stopShortcut: ObservableSnapshot<readonly string[]>
     /**

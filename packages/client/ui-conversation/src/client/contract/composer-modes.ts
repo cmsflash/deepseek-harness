@@ -8,8 +8,16 @@ export interface ComposerMode {
   readonly id: string
   /** The `conversation.view` id during which this mode takes the composer seat. */
   readonly view: string
-  /** Rank among composer takeovers (ascending; a pending question or approval at a lower rank still wins the seat). */
+  /**
+   * Rank among composer takeovers (ascending; a pending question or approval at a lower rank still wins the seat).
+   * Among `reuseInput` modes registered for one view, the lowest rank supplies the resident input.
+   */
   readonly priority: number
+  /**
+   * Reuse the Session's resident chat composer instead of taking it over. The mode keeps its own draft and send, while
+   * the bar keeps the session-level controls (model, permission, plan). Default false: a text-only takeover bar.
+   */
+  readonly reuseInput?: boolean
   /** @returns the localized placeholder, read at render. */
   placeholder(): string
   /**
@@ -25,8 +33,10 @@ export interface ComposerMode {
 /** The registry other plugins reach through `ctx.conversation.composerModes`. */
 export interface ComposerModes {
   /**
-   * Register one mode. Its draft is kept per Session, apart from the chat draft. Disposal removes the entry and cached
-   * input shell, including its persistence subscription; a later registration restores that draft and uses the new sender.
+   * Register one mode. Its draft is kept per Session, apart from the chat draft. A default mode takes the composer over
+   * through a chain entry; a `reuseInput` mode instead supplies the resident bar's input face while its view is selected.
+   * Disposal removes the entry or resident registration and the cached input shell, including its persistence
+   * subscription; a later registration restores that draft and uses the new sender.
    * @param mode - the mode.
    * @returns the disposer that unregisters the mode and drops its cached input.
    */

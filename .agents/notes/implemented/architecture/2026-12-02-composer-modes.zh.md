@@ -10,7 +10,7 @@ Status: implemented
 
 ## Decision
 
-`ctx.conversation.composerModes` 接受 `{ id, view, priority, placeholder, send }`。主 Conversation 选中注册的视图时，本包拥有的 chain entry 渲染 `ModeComposer`，以 `plain` 形态复用 `InputBar` 和第二个输入 shell。其草稿按模式与 Session 分开保存在 `dsh.conversation.mode-draft.v1` 下，而聊天草稿、prompt 管线、附件、引用和模型控件仍属于 Chat。模式提供占位文字和发送函数，接收原样输入的文本，并返回普通的提交结果。
+`ctx.conversation.composerModes` 接受 `{ id, view, priority, placeholder, send, reuseInput }`。默认情况下，主 Conversation 选中注册的视图时，本包拥有的 chain entry 渲染 `ModeComposer`，以 `plain` 形态复用 `InputBar` 和第二个输入 shell。其草稿按模式与 Session 分开保存在 `dsh.conversation.mode-draft.v1` 下，而聊天草稿、prompt 管线、附件、引用和模型控件仍属于 Chat。`reuseInput: true` 则保留常驻的 `conversation.composer.bar`：它的输入面委托给模式的 shell，因此模式自己的草稿、占位文字和发送函数生效，同时输入栏的 Session 级模型、权限和计划控件仍可用，聊天专属的附件、命令、引用和活动表面仍隐藏。模式提供占位文字和发送函数，接收原样输入的文本，并返回普通的提交结果。
 
 已选 View 的数据源仍然是 `ui-conversation` 私有实现：Factory 只向主 occurrence 的 `ComposerChainProps.view` 传值，向嵌入 occurrence 传 `undefined`。不存在公开的 `ctx.conversation.views` service。未选中模式时，`plain` 为 false，普通 Chat 输入框保持不变。
 
@@ -28,6 +28,6 @@ Status: implemented
 
 ## Consequences
 
-外部视图可以复用常驻输入框，无需拥有另一套可编辑实现。没有匹配的模式时，Chat 行为保持不变。各模式的草稿在切换视图和重新注册后仍会保留，但其 localStorage 中的生命周期有意独立于 chain entry 的生命周期。
+外部视图可以复用常驻输入框，无需拥有另一套可编辑实现。没有匹配的模式时，Chat 行为保持不变。各模式的草稿在切换视图和重新注册后仍会保留，但其 localStorage 中的生命周期有意独立于 chain entry 的生命周期。Decisions 的 Q&A 视图使用 `reuseInput`，因此它的提问输入框保留 Session 的模型、权限和计划控件。
 
 新 service 刻意保持窄小。公开导出只有类型，没有新增运行时值导出；生成的 slot catalog 将 `ModeComposer` 记录为 occupant。这一改动跨版本保持加法，无需 upgrade guide。

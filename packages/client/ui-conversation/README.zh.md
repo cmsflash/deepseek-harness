@@ -223,7 +223,7 @@ try {
 
 selector 必须是 owner currency 的纯函数。非 null 返回值作为 `matched` 传给组件；`PropsRuntime<'conversation.composer'>` 提供标准 Session 与 global props。Chain 顺序仍按 `priority` 升序，再按注册顺序；首个返回非 null 的 selector 获选。Shell 会在 takeover 下保持默认 composer 挂载，因此其草稿不受 takeover 影响。由 `view` 选中的 entry 仅在主 occurrence 选中该 View 时替换 composer。Request 状态、listener、response encoding 和任何 request-specific child slot 都属于业务 package，不进入 `SessionSnapshot`，也不由 core 包声明。
 
-需要常驻输入框本身、只是发送方式不同的视图，应注册输入框模式而不是接管：`ctx.conversation.composerModes.register({ id, view, priority, placeholder, send })`。`view` 被选中期间，外壳在该 Session 的第二个输入之上选用它自己的输入栏 —— 纯文本草稿按 Session 和模式保存在 `dsh.conversation.mode-draft.v1` 下，与聊天草稿分开 —— 并调用 `send(sessionId, text, signal)` 而不是向 Session 发送提示；`success` 清空草稿，`error` 保留草稿并把结果的文本显示为输入框的错误。dispose 一个模式会移除其 entry，并释放缓存的输入和持久化订阅；之后重新注册会恢复草稿并使用新的 `send`。模式的输入栏只接受文本：没有附件、命令、引用和工具行控件，其动作不会标为 Steer、Queue 或 Continue。它保留卡片下方的上下文计量，发送期间显示 Sending，并在 Session 运行且输入框为空时停止 Session。
+需要常驻输入框本身、只是发送方式不同的视图，应注册输入框模式而不是接管：`ctx.conversation.composerModes.register({ id, view, priority, placeholder, send })`。`view` 被选中期间，外壳为该 Session 使用第二个输入 —— 纯文本草稿按 Session 和模式保存在 `dsh.conversation.mode-draft.v1` 下，与聊天草稿分开 —— 并调用 `send(sessionId, text, signal)` 而不是向 Session 发送提示；`success` 清空草稿，`error` 保留草稿并把结果的文本显示为输入框的错误。dispose 一个模式会移除其 entry，并释放缓存的输入和持久化订阅；之后重新注册会恢复草稿并使用新的 `send`。默认情况下，模式以纯文本输入栏接管输入框：没有附件、命令、引用和工具行控件，其动作不会标为 Steer、Queue 或 Continue。`reuseInput: true` 则保留常驻聊天输入框：输入栏、其编辑器以及 Session 级的模型、权限和计划控件仍在，附件、命令、引用、活动和聊天 dock 仍隐藏，模式自己的草稿、占位符和发送生效。两种呈现都保留卡片下方的上下文计量，发送期间显示 Sending，并在 Session 运行且输入框为空时停止 Session。
 
 `InputActions.captureInsertion()` 捕获草稿选区与版本；`insertText(text, span)` 仅在版本未变且编辑器允许编辑时，插入一次可撤销的纯文本编辑。异步消费者在插入被拒绝后负责保留结果，等待用户操作。
 

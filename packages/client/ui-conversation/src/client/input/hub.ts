@@ -25,6 +25,7 @@ import type { ComposerBlocks } from '../contract/composer-blocks.ts'
 import type { InputSubmitMode } from '../contract/composer-submission.ts'
 import type { PopupDismissFace } from './facade.ts'
 import { SessionInputShell } from './facade.ts'
+import { ResidentInput } from './resident.ts'
 import { reportMessageSubmission } from './submission-analytics.ts'
 import type { ComposerMode } from '../contract/composer-modes.ts'
 import { readConversationDraft, readModeDraft, writeModeDraft } from '../stores.ts'
@@ -97,6 +98,8 @@ export class InputHub implements SessionInputResolver {
   private readonly shells = new WeakMap<SessionBinding, SessionInputShell>()
   private readonly modeShells = new Map<SessionBinding, Map<string, SessionInputShell>>()
   private readonly modeDraftUnbind = new WeakMap<SessionInputShell, () => void>()
+  private readonly residents = new Map<SessionBinding, ResidentInput>()
+  private readonly residentModes = new WeakMap<SessionBinding, ComposerMode>()
 
   /**
    * @param ctx - client root context (services resolved lazily per call — boot order stays free).
@@ -311,10 +314,45 @@ export class InputHub implements SessionInputResolver {
   }
 
   /**
+   * Set the resident composer mode of one Session binding. The mode is remembered until the binding ends, so a bar
+   * mounted later starts in the same mode.
+   * @param binding - session assembly handle.
+   * @param mode - the active resident mode, or undefined for chat.
+   */
+  setResidentMode(binding: SessionBinding, mode: ComposerMode | undefined): void {
+    if (mode === undefined) this.residentModes.delete(binding)
+    else this.residentModes.set(binding, mode)
+    this.residents.get(binding)?.setMode(mode)
+  }
+
+  /**
+   * Resolve the resident composer's mode face for one Session, creating it on first use.
+   * @param id - session id.
+   * @returns the stable resident mode face, disposed with the Session scope.
+   */
+  residentInput(id: SessionId): ResidentInput {
+    const binding = this.sessions().binding(id)
+    if (binding === undefined) throw new Error(`conversation.input: session "${id}" resolved no binding`)
+    const existing = this.residents.get(binding)
+    if (existing !== undefined) return existing
+    const resident = new ResidentInput(mode => this.modeShell(id, mode))
+    this.residents.set(binding, resident)
+    const mode = this.residentModes.get(binding)
+    if (mode !== undefined) resident.setMode(mode)
+    binding.ctx.effect(() => () => {
+      resident.dispose()
+      this.residents.delete(binding)
+    }, 'conversation.input: resident input')
+    return resident
+  }
+
+  /**
    * Drop cached shells of an unregistered mode while leaving its persisted drafts available to the next registration.
    * @param modeId - the disposed registration's id.
    */
   dropModeShells(modeId: string): void {
+    // Detach resident consumers before the shells they delegate to go away.
+    for (const resident of this.residents.values()) resident.detachMode(modeId)
     for (const shells of this.modeShells.values()) {
       const shell = shells.get(modeId)
       if (shell === undefined) continue
@@ -324,6 +362,7 @@ export class InputHub implements SessionInputResolver {
   }
 
   private disposeModeShell(shell: SessionInputShell): void {
+    for (const resident of this.residents.values()) resident.detachShell(shell)
     this.modeDraftUnbind.get(shell)?.()
     this.modeDraftUnbind.delete(shell)
     shell.dispose()

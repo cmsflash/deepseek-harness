@@ -103,6 +103,32 @@ describe('web e2e: composer modes fixture', () => {
     }))
   })
 
+  it('reuses the resident composer with session controls and a separate draft', async () => {
+    const errors = watchConsole(page)
+    await page.getByRole('tab', { name: 'Chat', exact: true }).click()
+    const chat = page.locator('[data-composer-input]:not([data-sidebar-chat] [data-composer-input])')
+    await chat.fill('Chat draft')
+    const chatCard = (await chat.locator('xpath=ancestor::div[@data-composer-card][1]').boundingBox())!
+    await page.getByRole('tab', { name: 'Fixture resident', exact: true }).click()
+    const root = page.locator('[data-composer-mode="fixture-resident"]')
+    const input = root.getByRole('textbox', { name: 'Fixture resident', exact: true })
+    await input.waitFor()
+    expect(await root.locator('[data-composer-card]').boundingBox()).toEqual(chatCard)
+    expect(await root.locator('[data-slot="conversation.input.model"]').count()).toBe(1)
+    expect(await root.locator('[data-slot="conversation.input.permission"]').count()).toBe(1)
+    expect(await root.locator('[data-slot="conversation.input.plan"]').count()).toBe(1)
+    expect(await root.locator('[data-composer-file-input]').count()).toBe(0)
+    await input.fill('resident question')
+    await input.press('Enter')
+    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.fixtureResidentSend)).toBe(JSON.stringify({
+      sessionId: SEED_ID, text: 'resident question', outcome: 'sent',
+    }))
+    expect(await input.textContent()).toBe('')
+    await page.getByRole('tab', { name: 'Chat', exact: true }).click()
+    expect(await chat.textContent()).toBe('Chat draft')
+    expect(errors.pageErrors).toEqual([])
+  })
+
   it('does not elect a mode in an embedded conversation', async () => {
     const errors = watchConsole(page)
     await page.getByRole('tab', { name: 'Chat', exact: true }).click()
@@ -112,6 +138,10 @@ describe('web e2e: composer modes fixture', () => {
     await mainEditable.press('Enter')
     const embedded = page.locator('[data-sidebar-chat]')
     await embedded.locator('[data-composer-input]').waitFor()
+    expect(await embedded.locator('[data-composer-mode]').count()).toBe(0)
+    expect(await embedded.getByRole('textbox', { name: CHAT, exact: true }).count()).toBe(1)
+    await page.getByRole('tab', { name: 'Fixture resident', exact: true }).click()
+    await page.locator('[data-composer-mode="fixture-resident"]').waitFor()
     expect(await embedded.locator('[data-composer-mode]').count()).toBe(0)
     expect(await embedded.getByRole('textbox', { name: CHAT, exact: true }).count()).toBe(1)
     await page.getByRole('button', { name: 'Collapse right sidebar', exact: true }).click()

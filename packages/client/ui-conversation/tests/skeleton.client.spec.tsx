@@ -37,6 +37,7 @@ import type {
   ConversationHeaderLineageOwnerProps, ConversationSessionHeaderSlotProps, ConversationSessionSlotProps, ConversationSlotProps,
   ConversationViewActionsOwnerProps, ConversationViewsProps, HeroFrameOwnerProps,
 } from '../src/client/contract/slots.ts'
+import type { ComposerMode } from '../src/client/contract/composer-modes.ts'
 import type { ConversationFocus, ViewTab } from '../src/client/contract/views.ts'
 import { createComposerFileIntake } from '../src/client/input/file-intake.ts'
 
@@ -326,6 +327,11 @@ function mount(
           useProjection={(() => undefined)}
           useInput={useInput}
           inputActions={inputActions}
+          useResidentMode={bindSnapshotSelector(createSnapshotStore<ComposerMode | undefined>(undefined))}
+          useResidentInput={bindSnapshotSelector(createSnapshotStore(undefined))}
+          useResidentActions={bindSnapshotSelector(createSnapshotStore(undefined))}
+          useResidentKeyboard={bindSnapshotSelector(createSnapshotStore(undefined))}
+          useResidentNotices={bindSnapshotSelector(createSnapshotStore(null))}
           keyboard={wiring}
           addFiles={() => null}
           useFileUploads={bindSnapshotSelector(createSnapshotStore({}))}

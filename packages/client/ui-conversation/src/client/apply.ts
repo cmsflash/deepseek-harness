@@ -28,9 +28,9 @@ import type {
   ComposerBarInjected, ComposerChainProps, ConversationInjected, ConversationSessionHeaderInjected, ConversationShellInjected,
   ConversationSessionInjected, DraftFileUploads, UserTextInjected,
 } from './contract/slots.ts'
-import type { ComposerModes } from './contract/composer-modes.ts'
-import type { InputNotice } from './contract/input.ts'
-import type { ReferenceInsert } from './contract/draft-editor.ts'
+import type { ComposerMode, ComposerModes } from './contract/composer-modes.ts'
+import type { InputActions, InputNotice, InputState } from './contract/input.ts'
+import type { ComposerKeyboard, ReferenceInsert } from './contract/draft-editor.ts'
 import { createConversationStore, readConversationViewPreference } from './stores.ts'
 import { formatFileMention } from '@deepseek-ai/dsh-file-reference/grammar'
 import { workspaceTitleOf } from '@deepseek-ai/dsh-util-workspace-path'
@@ -84,6 +84,22 @@ export const inject = [
 // hook order unchanged across current-Session transitions.
 const ABSENT_NOTICES = {
   getSnapshot: (): InputNotice | null => null,
+  subscribe: () => () => {},
+}
+const ABSENT_INPUT = {
+  getSnapshot: (): InputState | undefined => undefined,
+  subscribe: () => () => {},
+}
+const ABSENT_ACTIONS = {
+  getSnapshot: (): InputActions | undefined => undefined,
+  subscribe: () => () => {},
+}
+const ABSENT_KEYBOARD = {
+  getSnapshot: (): ComposerKeyboard | undefined => undefined,
+  subscribe: () => () => {},
+}
+const ABSENT_RESIDENT_MODE = {
+  getSnapshot: (): ComposerMode | undefined => undefined,
   subscribe: () => () => {},
 }
 const ABSENT_BLOCK = {
@@ -247,6 +263,9 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     return tabs
   }
   const viewSelection = new ConversationViewSelection()
+  const residentModes = new Map<string, { readonly mode: ComposerMode }>()
+  const residentModeVersion = createSnapshotStore(0)
+  const bumpResidentModes = (): void => { residentModeVersion.set(residentModeVersion.getSnapshot() + 1) }
   const activateView = (sessionId: SessionId, preferred: string | null): void => {
     const active = resolveActiveView(viewTabs(), preferred)
     if (active === undefined) return
@@ -272,6 +291,27 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
       bindings.delete(binding)
       viewSelection.forget(binding.sessionId)
     }, 'ui-conversation: active Provider binding')
+  }
+  const residentTracked = new WeakSet<SessionBinding>()
+  const trackResidentMode = (binding: SessionBinding): void => {
+    if (residentTracked.has(binding)) return
+    residentTracked.add(binding)
+    const sync = (): void => {
+      const view = viewSelection.selected(binding.sessionId).getSnapshot()
+      const mode = [...residentModes.values()]
+        .map(entry => entry.mode)
+        .filter(candidate => candidate.view === view)
+        .sort((a, b) => a.priority - b.priority)[0]
+      inputHub.setResidentMode(binding, mode)
+    }
+    const stops = [
+      viewSelection.selected(binding.sessionId).subscribe(sync),
+      residentModeVersion.subscribe(sync),
+    ]
+    binding.ctx.effect(() => () => {
+      for (const stop of stops) stop()
+    }, 'ui-conversation: resident composer mode')
+    sync()
   }
   const refreshViews = (): void => {
     const current = conversationViews.getSnapshot()
@@ -364,6 +404,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
       const shell = inputHub.shellFor(binding)
       const conversation = uiConversation.binding(binding)
       restoreView(binding.sessionId)
+      trackResidentMode(binding)
       return {
         hooks: {
           conversation: conversation.snapshot,
@@ -535,6 +576,11 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
           stop: undefined,
           retry: undefined,
           hooks: {
+            residentMode: ABSENT_RESIDENT_MODE,
+            residentInput: ABSENT_INPUT,
+            residentActions: ABSENT_ACTIONS,
+            residentKeyboard: ABSENT_KEYBOARD,
+            residentNotices: ABSENT_NOTICES,
             stopShortcut,
             busyEnter: submissionPolicy.busyEnter,
             enterKey: submissionPolicy.enterKey,
@@ -548,6 +594,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
       const conversation = concreteConversation(ctx)
       const shell = inputHub.shell(sessionId)
       const inputTriggers = inputHub.inputTriggers(sessionId)
+      const resident = inputHub.residentInput(sessionId)
       const bridge = hostPathBridge()
       return {
         registerFileIntake: fileIntake,
@@ -616,6 +663,11 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
         stop: () => { stop(sessionId) },
         retry: (failureSeq) => { inputHub.retry(sessionId, failureSeq) },
         hooks: {
+          residentMode: resident.mode,
+          residentInput: resident.state,
+          residentActions: resident.actions,
+          residentKeyboard: resident.keyboard,
+          residentNotices: resident.notices,
           stopShortcut,
           busyEnter: submissionPolicy.busyEnter,
           enterKey: submissionPolicy.enterKey,
@@ -644,6 +696,18 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
 
   const composerModes: ComposerModes = {
     register(mode) {
+      if (mode.reuseInput === true) {
+        const entry = { mode }
+        residentModes.set(mode.id, entry)
+        inputHub.dropModeShells(mode.id)
+        bumpResidentModes()
+        return () => {
+          if (residentModes.get(mode.id) !== entry) return
+          residentModes.delete(mode.id)
+          inputHub.dropModeShells(mode.id)
+          bumpResidentModes()
+        }
+      }
       const unregister = slots.inject('conversation.composer', () => slots.register({
         name: 'conversation.composer',
         priority: mode.priority,
@@ -665,6 +729,11 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
             stop: () => { stop(sessionId) },
             retry: undefined,
             hooks: {
+              residentMode: ABSENT_RESIDENT_MODE,
+              residentInput: ABSENT_INPUT,
+              residentActions: ABSENT_ACTIONS,
+              residentKeyboard: ABSENT_KEYBOARD,
+              residentNotices: ABSENT_NOTICES,
               modeInput: shell.state,
               stopShortcut,
               busyEnter: submissionPolicy.busyEnter,

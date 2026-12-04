@@ -815,6 +815,118 @@ describe('Conversation inject API', () => {
     await b.runtime.dispose()
   })
 
+  it('reuses the resident bar for a reuseInput mode while keeping its draft and send apart from chat', async () => {
+    const b = await bench()
+    b.slots.register({ name: 'conversation.view', id: 'chat', order: 0 }, (() => null) as never)
+    b.slots.register({ name: 'conversation.view', id: 'qa', order: 5 }, (() => null) as never)
+    const send = vi.fn<ComposerMode['send']>(async () => ({ kind: 'success' }))
+    const mode: ComposerMode = {
+      id: 'qa', view: 'qa', priority: 10, reuseInput: true, placeholder: () => 'Ask a question…', send,
+    }
+    const chat = b.inputApi(ROOT)
+    chat.actions.setDraft('chat draft')
+    const unregister = b.runtime.ctx.conversation.composerModes.register(mode)
+    b.headerApi(ROOT).injected.selectView('qa')
+    const bar = b.composerApi(ROOT)
+    expect(bar.hooks.residentMode.getSnapshot()?.id).toBe('qa')
+    expect(bar.hooks.residentInput.getSnapshot()).toMatchObject({ draft: '' })
+    bar.hooks.residentActions.getSnapshot()!.setDraft('question')
+    expect(bar.hooks.residentInput.getSnapshot()).toMatchObject({ draft: 'question' })
+    expect(chat.state.getSnapshot().draft).toBe('chat draft')
+    bar.hooks.residentActions.getSnapshot()!.submit()
+    await vi.waitFor(() => { expect(send).toHaveBeenCalledExactlyOnceWith(ROOT, 'question', expect.any(AbortSignal)) })
+    await vi.waitFor(() => { expect(bar.hooks.residentInput.getSnapshot()).toMatchObject({ draft: '' }) })
+    bar.hooks.residentActions.getSnapshot()!.setDraft('kept across re-registration')
+    unregister()
+    expect(bar.hooks.residentMode.getSnapshot()).toBeUndefined()
+    const secondSend = vi.fn<ComposerMode['send']>(async () => ({ kind: 'success' }))
+    const unregisterSecond = b.runtime.ctx.conversation.composerModes.register({ ...mode, send: secondSend })
+    b.headerApi(ROOT).injected.selectView('qa')
+    expect(bar.hooks.residentInput.getSnapshot()).toMatchObject({ draft: 'kept across re-registration' })
+    bar.hooks.residentActions.getSnapshot()!.submit()
+    await vi.waitFor(() => {
+      expect(secondSend).toHaveBeenCalledExactlyOnceWith(ROOT, 'kept across re-registration', expect.any(AbortSignal))
+    })
+    b.headerApi(ROOT).injected.selectView('chat')
+    expect(bar.hooks.residentMode.getSnapshot()).toBeUndefined()
+    expect(bar.hooks.residentInput.getSnapshot()).toBeUndefined()
+    expect(chat.state.getSnapshot().draft).toBe('chat draft')
+    unregisterSecond()
+    await b.runtime.dispose()
+  })
+
+  it('elects the lowest-priority reuseInput mode registered for the selected view', async () => {
+    const b = await bench()
+    b.slots.register({ name: 'conversation.view', id: 'chat', order: 0 }, (() => null) as never)
+    b.slots.register({ name: 'conversation.view', id: 'qa', order: 5 }, (() => null) as never)
+    const send = async () => ({ kind: 'success' as const })
+    const unregisterLow = b.runtime.ctx.conversation.composerModes.register({
+      id: 'low', view: 'qa', priority: 20, reuseInput: true, placeholder: () => 'Low', send,
+    })
+    const unregisterOther = b.runtime.ctx.conversation.composerModes.register({
+      id: 'other', view: 'other', priority: 1, reuseInput: true, placeholder: () => 'Other', send,
+    })
+    const unregisterHigh = b.runtime.ctx.conversation.composerModes.register({
+      id: 'high', view: 'qa', priority: 5, reuseInput: true, placeholder: () => 'High', send,
+    })
+    b.headerApi(ROOT).injected.selectView('qa')
+    expect(b.composerApi(ROOT).hooks.residentMode.getSnapshot()?.id).toBe('high')
+    unregisterHigh()
+    expect(b.composerApi(ROOT).hooks.residentMode.getSnapshot()?.id).toBe('low')
+    unregisterLow()
+    expect(b.composerApi(ROOT).hooks.residentMode.getSnapshot()).toBeUndefined()
+    unregisterOther()
+    await b.runtime.dispose()
+  })
+
+  it('detaches resident consumers before disposing the mode shell', async () => {
+    const b = await bench()
+    b.slots.register({ name: 'conversation.view', id: 'chat', order: 0 }, (() => null) as never)
+    b.slots.register({ name: 'conversation.view', id: 'qa', order: 5 }, (() => null) as never)
+    const mode: ComposerMode = {
+      id: 'qa', view: 'qa', priority: 10, reuseInput: true,
+      placeholder: () => 'Ask a question…', send: async () => ({ kind: 'success' }),
+    }
+    const unregister = b.runtime.ctx.conversation.composerModes.register(mode)
+    b.headerApi(ROOT).injected.selectView('qa')
+    const bar = b.composerApi(ROOT)
+    bar.hooks.residentActions.getSnapshot()!.setDraft('question')
+    expect(bar.hooks.residentInput.getSnapshot()).toMatchObject({ draft: 'question' })
+    // oxlint-disable-next-line typescript/unbound-method -- the spy delegates through call with an explicit receiver.
+    const original = SessionInputShell.prototype.dispose
+    let residentAtDispose: unknown = 'not-called'
+    const spy = vi.spyOn(SessionInputShell.prototype, 'dispose').mockImplementation(function (this: SessionInputShell) {
+      residentAtDispose = bar.hooks.residentInput.getSnapshot()
+      return original.call(this)
+    })
+    try {
+      unregister()
+      expect(residentAtDispose).toBeUndefined()
+      expect(bar.hooks.residentMode.getSnapshot()).toBeUndefined()
+    } finally {
+      spy.mockRestore()
+      await b.runtime.dispose()
+    }
+  })
+
+  it('keeps the newest reuseInput registration when an older disposer runs', async () => {
+    const b = await bench()
+    b.slots.register({ name: 'conversation.view', id: 'chat', order: 0 }, (() => null) as never)
+    b.slots.register({ name: 'conversation.view', id: 'qa', order: 5 }, (() => null) as never)
+    const first: ComposerMode = {
+      id: 'qa', view: 'qa', priority: 10, reuseInput: true, placeholder: () => 'First', send: async () => ({ kind: 'success' }),
+    }
+    const second: ComposerMode = { ...first, placeholder: () => 'Second' }
+    const unregisterFirst = b.runtime.ctx.conversation.composerModes.register(first)
+    const unregisterSecond = b.runtime.ctx.conversation.composerModes.register(second)
+    unregisterFirst()
+    b.headerApi(ROOT).injected.selectView('qa')
+    expect(b.composerApi(ROOT).hooks.residentMode.getSnapshot()).toBe(second)
+    unregisterSecond()
+    expect(b.composerApi(ROOT).hooks.residentMode.getSnapshot()).toBeUndefined()
+    await b.runtime.dispose()
+  })
+
   it('disposes a mode and its persistence subscription, then uses the new sender after re-registering', async () => {
     const b = await bench()
     const attached = vi.fn()

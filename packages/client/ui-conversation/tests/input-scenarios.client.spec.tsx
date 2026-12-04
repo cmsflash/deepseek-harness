@@ -33,6 +33,7 @@ import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-s
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import type { DraftAttachmentId } from '../src/client/contract/input.ts'
+import type { ComposerMode } from '../src/client/contract/composer-modes.ts'
 import { SessionInputShell } from '../src/client/input/facade.ts'
 import { $replaceDetectSpanWithText } from '../src/client/input/editor/span-map.ts'
 import { InputBar } from '../src/client/skeleton/InputBar.tsx'
@@ -177,6 +178,11 @@ async function scopedBench(register?: (inputTriggers: InputTriggerService) => vo
     useConversation: bindSnapshotSelector(createSnapshotStore(conversationSnapshot())),
     useInput: bindSnapshotSelector(shell.state),
     inputActions: shell.actions,
+    useResidentMode: bindSnapshotSelector(createSnapshotStore<ComposerMode | undefined>(undefined)),
+    useResidentInput: bindSnapshotSelector(createSnapshotStore(undefined)),
+    useResidentActions: bindSnapshotSelector(createSnapshotStore(undefined)),
+    useResidentKeyboard: bindSnapshotSelector(createSnapshotStore(undefined)),
+    useResidentNotices: bindSnapshotSelector(createSnapshotStore(null)),
     keyboard: shell,
     addFiles: () => null,
     useFileUploads: bindSnapshotSelector(createSnapshotStore({})),

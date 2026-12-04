@@ -28,6 +28,7 @@ import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types'
 import type { SubmitOutcome } from '../src/client/contract/input.ts'
+import type { ComposerMode } from '../src/client/contract/composer-modes.ts'
 import { SessionInputShell } from '../src/client/input/facade.ts'
 import { $replaceDetectSpanWithText, $selectDetectSpan } from '../src/client/input/editor/span-map.ts'
 import type {
@@ -119,6 +120,8 @@ interface BenchOptions {
   commandMenuOpen?: boolean
   /** Text-only bar, as a composer mode renders it. */
   plain?: boolean
+  /** Active resident mode, as the bar's inject reports it. */
+  residentMode?: ComposerMode
   busyEnter?: 'queue' | 'steer'
   enterKey?: 'send' | 'newline'
   toggleCommandMenu?: (selection: { start: number; end: number }) => void
@@ -222,6 +225,15 @@ function bench(over?: BenchOptions) {
                 : key === 'contextPressure' ? over?.contextPressure : undefined)),
     useInput: bindSnapshotSelector(shell.state),
     inputActions: shell.actions,
+    useResidentMode: bindSnapshotSelector(createSnapshotStore<ComposerMode | undefined>(over?.residentMode)),
+    useResidentInput: bindSnapshotSelector(over?.residentMode === undefined
+      ? createSnapshotStore(undefined)
+      : shell.state),
+    useResidentActions: bindSnapshotSelector(createSnapshotStore(over?.residentMode === undefined ? undefined : shell.actions)),
+    useResidentKeyboard: bindSnapshotSelector(createSnapshotStore(over?.residentMode === undefined ? undefined : shell)),
+    useResidentNotices: bindSnapshotSelector(over?.residentMode === undefined
+      ? createSnapshotStore(null)
+      : shell.notices),
     keyboard: shell,
     addFiles: over?.addFiles ?? (() => null),
     useFileUploads: bindSnapshotSelector(createSnapshotStore<DraftFileUploads>(over?.fileUploads ?? {})),
@@ -2487,6 +2499,11 @@ describe('the text-only bar of a composer mode', () => {
     expect(b.sink).toHaveBeenCalledExactlyOnceWith('hello', [], 'queue', expect.any(AbortSignal), expect.any(Function))
   })
 
+  it('keeps the composer dock in a plain takeover', () => {
+    const b = bench({ plain: true, footer: <i data-footer="" /> })
+    expect(b.view.container.querySelector('[data-footer]')).not.toBeNull()
+  })
+
   it('always labels the action Send while the Session runs, stops from the empty box, and ignores a chat prompt failure', () => {
     const running = bench({ plain: true, running: true, draft: 'a question', busyEnter: 'steer' })
     expect(running.button.getAttribute('aria-label')).toBe('发送消息')
@@ -2512,7 +2529,13 @@ describe('the text-only bar of a composer mode', () => {
     const mode = bench()
     cleanup()
     const view = render(<ModeComposer {...{
-      ...b.props, useModeInput: mode.props.useInput, modeActions: mode.props.inputActions, keyboard: mode.props.keyboard,
+      ...b.props,
+      useResidentMode: mode.props.useResidentMode,
+      useResidentInput: mode.props.useResidentInput,
+      useResidentActions: mode.props.useResidentActions,
+      useResidentKeyboard: mode.props.useResidentKeyboard,
+      useResidentNotices: mode.props.useResidentNotices,
+      useModeInput: mode.props.useInput, modeActions: mode.props.inputActions, keyboard: mode.props.keyboard,
       modeId: 'fixture-mode', placeholder: () => 'Fixture composer', matched: { sessionId: SID },
     } as never as ModeComposerProps} />)
     const root = view.container.querySelector('[data-composer-mode="fixture-mode"]')!
@@ -2521,5 +2544,106 @@ describe('the text-only bar of a composer mode', () => {
     expect(root.querySelector('[data-composer-placeholder]')!.textContent).toBe('Fixture composer')
     expect([...root.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual(['发送消息'])
     expect(root.querySelector('[data-composer-file-input]')).toBeNull()
+  })
+
+  it('reuses the resident bar with session controls and without chat-only surfaces', () => {
+    const mode: ComposerMode = {
+      id: 'qa', view: 'qa', priority: 10, reuseInput: true,
+      placeholder: () => 'Ask a question…', send: async () => ({ kind: 'success' }),
+    }
+    const b = bench({
+      residentMode: mode, draft: 'hello', contextPressure: { pressureTokens: 10, contextWindow: 100 },
+      planEntry: <i data-plan="" />, modelEntry: <i data-model="" />, permissionEntry: <i data-permission="" />,
+      leftItems: <i data-left="" />, rightItems: <i data-right="" />, activityEntry: () => <i data-activity="" />,
+      footer: <i data-footer="" />, overlay: <i data-overlay="" />,
+    })
+    const root = b.view.container.querySelector('[data-composer-mode="qa"]')!
+    expect(root).not.toBeNull()
+    expect(root.querySelector('[data-plan]')).not.toBeNull()
+    expect(root.querySelector('[data-model]')).not.toBeNull()
+    expect(root.querySelector('[data-permission]')).not.toBeNull()
+    expect(root.querySelector('[data-composer-file-input], [data-composer-image-input], [data-left], [data-right], [data-activity], [data-overlay], [data-footer]')).toBeNull()
+    expect(b.placeholder).toBe('Ask a question…')
+    expect(within(root as HTMLElement).getByRole('button', { name: '上下文已用 10%' })).toBeTruthy()
+  })
+
+  it('gives the owner placeholder precedence over the resident mode and suppresses placeholder slot plugins', () => {
+    const mode: ComposerMode = {
+      id: 'qa', view: 'qa', priority: 10, reuseInput: true,
+      placeholder: () => 'Ask a question…', send: async () => ({ kind: 'success' }),
+    }
+    const pluginChain = vi.fn(() => 'Plugin placeholder')
+    const resident = bench({ residentMode: mode, renderSlotChain: pluginChain as never })
+    expect(resident.placeholder).toBe('Ask a question…')
+    expect(resident.view.container.querySelector('[data-composer-placeholder]')!.textContent).toBe('Ask a question…')
+    cleanup()
+    const owned = bench({
+      residentMode: mode, placeholder: 'Select a model first', renderSlotChain: pluginChain as never,
+    })
+    expect(owned.placeholder).toBe('Select a model first')
+    expect(owned.view.container.querySelector('[data-composer-placeholder]')!.textContent).toBe('Select a model first')
+    cleanup()
+    const chat = bench({ renderSlotChain: pluginChain as never })
+    expect(chat.view.container.querySelector('[data-composer-placeholder]')!.textContent).toBe('Plugin placeholder')
+  })
+
+  it('blocks file drop and paste intake in resident mode', () => {
+    const mode: ComposerMode = {
+      id: 'qa', view: 'qa', priority: 10, reuseInput: true,
+      placeholder: () => 'Ask a question…', send: async () => ({ kind: 'success' }),
+    }
+    const addFiles = vi.fn(() => null)
+    let target: Parameters<ComposerFileIntake>[0] | undefined
+    const registerFileIntake: ComposerFileIntake = (entry) => {
+      target = entry
+      return () => {}
+    }
+    const b = bench({ residentMode: mode, addFiles, registerFileIntake })
+    expect(target).toBeDefined()
+    expect(target!.accepts()).toBe(false)
+    target!.add([new File(['x'], 'notes.txt', { type: 'text/plain' })])
+    expect(addFiles).not.toHaveBeenCalled()
+    expect(b.view.container.querySelector('[data-composer-file-input]')).toBeNull()
+  })
+
+  it('keeps the resident send label plain, never steers the chat queue, and ignores chat prompt failures', () => {
+    const mode: ComposerMode = {
+      id: 'qa', view: 'qa', priority: 10, reuseInput: true,
+      placeholder: () => 'Ask a question…', send: async () => ({ kind: 'success' }),
+    }
+    const steerQueue = vi.fn()
+    const running = bench({
+      residentMode: mode, running: true, draft: 'question', busyEnter: 'steer', queue: [row('q-1')], steerQueue,
+    })
+    expect(within(running.view.container).getByRole('button', { name: '发送消息' })).toBeTruthy()
+    fireEvent.keyDown(running.textarea, { key: 'Enter' })
+    expect(steerQueue).not.toHaveBeenCalled()
+    cleanup()
+    const empty = bench({ residentMode: mode, running: true, queue: [row('q-1')], steerQueue })
+    fireEvent.keyDown(empty.textarea, { key: 'Enter' })
+    expect(steerQueue).not.toHaveBeenCalled()
+    cleanup()
+    const failed = bench({
+      residentMode: mode,
+      promptError: { error: new RemoteError('session/agent-busy', 'busy', { reason: 'busy' }) } as never,
+    })
+    expect(failed.view.container.ownerDocument.querySelector('[role="alert"], [data-toast]')).toBeNull()
+  })
+
+  it('keeps an embedded occurrence on the ordinary chat input while a resident mode is active', () => {
+    const mode: ComposerMode = {
+      id: 'qa', view: 'qa', priority: 10, reuseInput: true,
+      placeholder: () => 'Ask a question…', send: async () => ({ kind: 'success' }),
+    }
+    const b = bench({
+      residentMode: mode, occurrence: 'embedded', draft: 'chat draft',
+      planEntry: <i data-plan="" />, modelEntry: <i data-model="" />, permissionEntry: <i data-permission="" />,
+    })
+    expect(b.view.container.querySelector('[data-composer-mode]')).toBeNull()
+    expect(b.view.container.querySelector('[data-composer-file-input]')).not.toBeNull()
+    expect(b.view.container.querySelector('[data-plan]')).not.toBeNull()
+    expect(b.view.container.querySelector('[data-model]')).not.toBeNull()
+    expect(b.view.container.querySelector('[data-permission]')).not.toBeNull()
+    expect(b.placeholder).not.toBe('Ask a question…')
   })
 })

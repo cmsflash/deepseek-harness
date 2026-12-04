@@ -22,6 +22,7 @@ import type { SubmitAttachment, SubmitOutcome } from '../src/client/contract/inp
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import type { DraftAttachmentId } from '../src/client/contract/input.ts'
+import type { ComposerMode } from '../src/client/contract/composer-modes.ts'
 import { SessionInputShell } from '../src/client/input/facade.ts'
 import { InputBar } from '../src/client/skeleton/InputBar.tsx'
 import type { InputBarProps } from '../src/client/skeleton/InputBar.tsx'
@@ -75,6 +76,11 @@ function mountBar(shell: SessionInputShell, over?: { running?: boolean; disabled
     useConversation: bindSnapshotSelector(createSnapshotStore(conversationSnapshot())),
     useInput: bindSnapshotSelector(shell.state),
     inputActions: shell.actions,
+    useResidentMode: bindSnapshotSelector(createSnapshotStore<ComposerMode | undefined>(undefined)),
+    useResidentInput: bindSnapshotSelector(createSnapshotStore(undefined)),
+    useResidentActions: bindSnapshotSelector(createSnapshotStore(undefined)),
+    useResidentKeyboard: bindSnapshotSelector(createSnapshotStore(undefined)),
+    useResidentNotices: bindSnapshotSelector(createSnapshotStore(null)),
     keyboard: shell,
     addFiles: () => null,
     useFileUploads: bindSnapshotSelector(createSnapshotStore({})),

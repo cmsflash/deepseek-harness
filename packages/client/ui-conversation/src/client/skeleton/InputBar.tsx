@@ -1,10 +1,11 @@
 /** The default composer body: the 'conversation.composer.bar' slot entry.
- * Machine state arrives through the standard provide channel
- * (useInput + inputActions); the keyboard/DOM command face and stop arrive
- * through this entry's own inject, whose hooks compartment binds
+ * Chat state arrives through the standard Session props (useInput +
+ * inputActions); a resident mode's state arrives through this entry's own
+ * inject (useResidentInput + useResidentActions). The keyboard/DOM command
+ * face and stop arrive through the same inject, whose hooks compartment binds
  * useNotices/useLexicon; layout-phase inputs (variant and placeholder) ride
- * the owner props. Session facts
- * (running/removed/promptError) are self-selected via useSession.
+ * the owner props. Session facts (running/removed/promptError) are
+ * self-selected via useSession.
  *
  * The text surface is the shell-owned Lexical editor bound here through
  * ComposerContentEditable; chips render as decorator portals, and the
@@ -54,17 +55,36 @@ function takePickedFiles(e: ChangeEvent<HTMLInputElement>): File[] {
 }
 
 export const InputBar = memo(function InputBar({
-  useSession, useInput, inputActions, keyboard, addFiles, removeAttachment, resolveDraftAttachments,
+  useSession, useInput, inputActions, keyboard,
+  useResidentMode, useResidentInput, useResidentActions, useResidentKeyboard, useResidentNotices,
+  addFiles, removeAttachment, resolveDraftAttachments,
   retryFileUpload, registerFileIntake,
   toggleCommandMenu, stop, retry, t,
-  renderSlot, renderSlotChain, useBusyEnter, useEnterKey, useFileUploads, useNotices, useLexicon, useMenuLauncher,
+  renderSlot, renderSlotChain, useBusyEnter, useEnterKey,
+  useFileUploads, useNotices, useLexicon, useMenuLauncher,
   useStopShortcut, useAccess, useMobile, useDocumentPortal,
   useProjection, sessionId, variant, occurrence, disabled: inert = false, blocked,
   workspacePickerOpen = false, onRequestWorkspace,
   placeholder, accessory, plain = false,
 }: InputBarProps) {
-  const input = useInput(s => s)
-  const notice = useNotices(s => s)
+  const residentMode = useResidentMode(s => s)
+  // Only the main occurrence elects a resident mode; an embedded conversation stays ordinary chat.
+  const resident = residentMode !== undefined && occurrence === 'main'
+  const chatInput = useInput(s => s)
+  const residentInput = useResidentInput(s => s)
+  const input = resident ? residentInput : chatInput
+  const residentActions = useResidentActions(s => s)
+  const actions = resident ? residentActions : inputActions
+  const residentKeyboard = useResidentKeyboard(s => s)
+  const activeKeyboard = resident ? residentKeyboard : keyboard
+  // A takeover mode is text only. A resident mode reuses this bar and keeps its session-level controls, but not the
+  // chat-only attachment/command/activity surfaces.
+  const textOnly = plain || resident
+  const chatControls = !plain && !resident
+  const sessionControls = !plain || resident
+  const chatNotice = useNotices(s => s)
+  const residentNotice = useResidentNotices(s => s)
+  const notice = resident ? residentNotice : chatNotice
   const busyEnter = useBusyEnter(s => s)
   const enterKey = useEnterKey(s => s)
   const stopKeys = useStopShortcut(keys => keys)
@@ -77,8 +97,10 @@ export const InputBar = memo(function InputBar({
   const cancelDenied = useAccess('session/cancel') === false
   const uploadDenied = useAccess('fileUploads/upload') === false
   const stopAction = cancelDenied ? undefined : stop
-  void useLexicon // hook seat stays bound by the inject compartment; text-ref decoration rides the shell's editor transforms
-  const commandMenuOpen = useMenuLauncher(source => source === 'command')
+  // Hook seat stays bound by the inject compartment; text-ref decoration rides the active shell's editor transforms.
+  void useLexicon
+  const chatMenu = useMenuLauncher(source => source === 'command')
+  const commandMenuOpen = !resident && chatMenu
   const [activity, setActivity] = useState(false)
   useEffect(() => { setActivity(false) }, [sessionId])
   const promptError = useSession(s => s.promptError) ?? null
@@ -100,9 +122,9 @@ export const InputBar = memo(function InputBar({
   const hasGoal = useProjection('goal', goal => goal != null)
   // Session-maybe: the machine faces are absent together while no session is
   // current; the bar renders the same DOM inert instead of a parallel tree.
-  const live = input !== undefined && keyboard !== undefined && inputActions !== undefined
+  const live = input !== undefined && activeKeyboard !== undefined && actions !== undefined
   const draft = input?.draft ?? ''
-  const editor = keyboard?.editor ?? null
+  const editor = activeKeyboard?.editor ?? null
   const attachments = useMemo(
     () => input === undefined || resolveDraftAttachments === undefined ? [] : resolveDraftAttachments(input.attachmentIds),
     [resolveDraftAttachments, input?.attachmentIds],
@@ -143,7 +165,7 @@ export const InputBar = memo(function InputBar({
   // failures retain the diagnostic message and code.
   useEffect(() => {
     // A chat prompt failure belongs to the chat composer; a mode's own failures arrive as notices.
-    if (promptError === null || plain) return
+    if (promptError === null || textOnly) return
     const { error } = promptError
     if (error.code === 'session/writer-held') {
       showToast(t('error.sessionInUse'))
@@ -152,7 +174,7 @@ export const InputBar = memo(function InputBar({
     showToast(error.code === 'session/attachment-invalid' || error.code === 'subagent/attachment-invalid'
       ? attachmentErrorText(t, error.details.reason, imageLimits)
       : `${error.message} (${error.code})`)
-  }, [promptError, plain, showToast, t, imageLimits])
+  }, [promptError, textOnly, showToast, t, imageLimits])
   useEffect(() => {
     if (notice?.level === 'error') showToast(notice.text)
   }, [notice, showToast])
@@ -184,15 +206,15 @@ export const InputBar = memo(function InputBar({
   const editorDisabled = removed || (locked && !workspaceTrigger)
   const editable = live && !locked && !machineBusy
   const steeringAvailable = subagent === null || subagent.address.mode === 'continuable'
-  const canSteerQueue = !locked && !machineBusy && !commandMenuOpen && empty && running && steeringAvailable
+  const canSteerQueue = !textOnly && !locked && !machineBusy && !commandMenuOpen && empty && running && steeringAvailable
     && input.queue.length > 0
 
   useEffect(() => {
-    if (input === undefined || inputActions === undefined) return
+    if (input === undefined || actions === undefined) return
     if (attachments.length !== input.attachmentIds.length) {
-      inputActions.pruneAttachments(attachments.map(attachment => attachment.id))
+      actions.pruneAttachments(attachments.map(attachment => attachment.id))
     }
-  }, [attachments, input?.attachmentIds, inputActions])
+  }, [attachments, input?.attachmentIds, actions])
 
   // Scroll the draft scrollport the minimum that brings the selection focus
   // into view — the browser's own behavior for typing, performed for the
@@ -259,7 +281,7 @@ export const InputBar = memo(function InputBar({
   // The host enforces the same image limits at submit for callers that bypass
   // this composer.
   const intakeFiles = useCallback((files: readonly File[], directories?: ReadonlySet<File>): void => {
-    if (uploadDenied || locked || machineBusy || (subagent !== null && !continuable)
+    if (textOnly || uploadDenied || locked || machineBusy || (subagent !== null && !continuable)
       || addFiles === undefined || files.length === 0) return
     const rejected = ((): string | null => {
       // Child prompts support images, but not generic file receipts or the
@@ -286,9 +308,10 @@ export const InputBar = memo(function InputBar({
       return addFiles(files, directories)
     })()
     if (rejected !== null) showToast(rejected)
-  }, [uploadDenied, locked, machineBusy, subagent, continuable, addFiles, attachments, imageLimits, showToast, t])
+  }, [textOnly, uploadDenied, locked, machineBusy, subagent, continuable, addFiles, attachments, imageLimits, showToast, t])
 
-  const canAcceptDrop = !uploadDenied && (subagent === null || continuable) && !locked && !machineBusy && addFiles !== undefined
+  const canAcceptDrop = chatControls && !uploadDenied && (subagent === null || continuable)
+    && !locked && !machineBusy && addFiles !== undefined
 
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const onPickFiles = (e: ChangeEvent<HTMLInputElement>): void => {
@@ -320,19 +343,19 @@ export const InputBar = memo(function InputBar({
   }
 
   useEffect(() => {
-    if (keyboard === undefined) return
-    return installDraftFilePicker(keyboard, gate, fileInputRef)
-  }, [keyboard])
+    if (activeKeyboard === undefined) return
+    return installDraftFilePicker(activeKeyboard, gate, fileInputRef)
+  }, [activeKeyboard, editor])
 
   useEffect(() => {
-    if (keyboard === undefined) return
-    return installDraftImagePicker(keyboard, gate, imageInputRef)
-  }, [keyboard])
+    if (activeKeyboard === undefined) return
+    return installDraftImagePicker(activeKeyboard, gate, imageInputRef)
+  }, [activeKeyboard, editor])
 
   useEffect(() => {
-    if (editor === null || keyboard === undefined) return
-    return installDraftKeymap(editor, keyboard, gate)
-  }, [editor, keyboard])
+    if (editor === null || activeKeyboard === undefined) return
+    return installDraftKeymap(editor, activeKeyboard, gate)
+  }, [editor, activeKeyboard])
 
   useEffect(() => {
     if (editor === null) return
@@ -374,13 +397,13 @@ export const InputBar = memo(function InputBar({
   }
 
   const onToggleCommandMenu = (): void => {
-    if (keyboard === undefined) return
+    if (activeKeyboard === undefined) return
     // The menu is a combobox over the editor, so the keyboard has to be there
     // before the launcher opens it: activating the button from the keyboard
     // leaves focus on the button, and restoring it afterwards would re-track an
     // empty draft and close the menu again.
     if (editor !== null) focusDraftEditor(editor, revealSelection)
-    toggleCommandMenu?.(keyboard.caretSpan())
+    toggleCommandMenu?.(activeKeyboard.caretSpan())
   }
 
   // The no-session Workspace trigger: the resident editable div acts as the
@@ -402,7 +425,7 @@ export const InputBar = memo(function InputBar({
   // nor a `/` line headed for adjudication — so it never describes a delivery
   // the click cannot or does not perform; every other state keeps plain Send.
   const primaryStops = running && steeringAvailable && !sending && (empty || blocked !== undefined)
-  const primaryRetries = !plain && !running && subagent === null && empty && retryableFailure !== undefined
+  const primaryRetries = !textOnly && !running && subagent === null && empty && retryableFailure !== undefined
     && !pendingHumanInput && historyOpen && !submissionPending && !disabled && input.queue.length === 0
     && input.phase === 'plain' && retry !== undefined
   // Disabled native buttons may omit mouseleave; their tooltip must close from state.
@@ -417,7 +440,7 @@ export const InputBar = memo(function InputBar({
       ? t('input.sending')
       : primaryRetries
         ? t('input.continue')
-        : !plain && running && steeringAvailable && !disabled && !uploadsPending && plainMessageDraft
+        : !textOnly && running && steeringAvailable && !disabled && !uploadsPending && plainMessageDraft
           ? t(primarySubmitMode === 'steer' ? 'input.send.steer' : 'input.send.queue')
           : t('input.send')
   const onPrimary = (): void => {
@@ -429,9 +452,9 @@ export const InputBar = memo(function InputBar({
       retry(retryableFailure)
       return
     }
-    if (keyboard === undefined) return // absent machine: the button is disabled
+    if (activeKeyboard === undefined) return // absent machine: the button is disabled
     /* v8 ignore next -- defensive: the primary button is disabled for empty, disabled, and pending-upload states. */
-    if (!empty && !disabled && !machineBusy && !uploadsPending) keyboard.submit(primarySubmitMode, 'click')
+    if (!empty && !disabled && !machineBusy && !uploadsPending) activeKeyboard.submit(primarySubmitMode, 'click')
   }
 
   // Claim ghost hint: rendered by CSS as generated content after the last
@@ -453,7 +476,7 @@ export const InputBar = memo(function InputBar({
     return translated !== hintKey ? translated : rawHint
   })()
 
-  const placeholderText = placeholder ?? (disabled
+  const placeholderText = placeholder ?? (resident ? residentMode.placeholder() : undefined) ?? (disabled
     ? t('placeholder.unavailable')
   // The steer hint deliberately outranks the plan placeholder:
   // while it shows, the whole-queue gesture is genuinely available
@@ -463,7 +486,7 @@ export const InputBar = memo(function InputBar({
       : planActive ? t('placeholder.plan') : t('placeholder.default'))
 
   return (
-    <div className={clsx(css.root, variant === 'hero' && css.hero)}>
+    <div className={clsx(css.root, variant === 'hero' && css.hero)} data-composer-mode={resident ? residentMode.id : undefined}>
       {toast !== null && (
         <Toast
           key={toast.seq}
@@ -492,11 +515,11 @@ export const InputBar = memo(function InputBar({
         onPointerDown={workspaceTrigger ? (e) => { e.stopPropagation() } : undefined}
         onMouseDown={onCardMouseDown}
       >
-        {!plain && sessionId !== undefined && (
+        {chatControls && sessionId !== undefined && (
           <div className={css.overlayAnchor} data-composer-overlay>{renderSlot('conversation.input.overlay', {})}</div>
         )}
         {accessory !== undefined && <div className={css.accessory}>{accessory}</div>}
-        {plain ? null : renderSlot('conversation.input.attachments', {
+        {chatControls ? renderSlot('conversation.input.attachments', {
           attachments,
           canAcceptDrop,
           onAddFiles: intakeFiles,
@@ -508,7 +531,7 @@ export const InputBar = memo(function InputBar({
             count: imageLimits.maxImagesPerMessage,
             size: imageSizeText(imageLimits.maxImageBytes),
           },
-        })}
+        }) : null}
         {/* One scrollport, one text surface: the contenteditable grows with
             its content and .scroll — capped at 14 lines in CSS — is the only
             thing that scrolls. Chips are decorator portals inside the same
@@ -522,7 +545,7 @@ export const InputBar = memo(function InputBar({
           editorDisabled={editorDisabled}
           phase={input?.phase ?? 'inert'}
           placeholderText={placeholderText}
-          placeholderSessionId={editable && !canSteerQueue ? sessionId : undefined}
+          placeholderSessionId={chatControls && editable && !canSteerQueue ? sessionId : undefined}
           renderSlotChain={renderSlotChain}
           ariaLabel={workspaceTrigger ? t('hero.chooseWorkspace') : placeholderText}
           workspaceTrigger={workspaceTrigger}
@@ -533,56 +556,60 @@ export const InputBar = memo(function InputBar({
           showPlaceholder={draft === '' && attachments.length === 0 && !claimActive}
         />
         <div ref={rowRef} className={css.row}>
-          {plain ? null : <div className={css.tools} hidden={activity}>
-            <Tooltip label={t('input.commands')} side="top" delayMs={500} portal>
-              <button
-                type="button"
-                className={css.add}
-                aria-label={t('input.commands')}
-                aria-haspopup="listbox"
-                aria-expanded={commandMenuOpen}
-                disabled={locked || toggleCommandMenu === undefined}
-                onMouseDown={keepFocus}
-                onClick={onToggleCommandMenu}
-              >
-                <IconPlusOutlineMedium size={14} />
-              </button>
-            </Tooltip>
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              accept={continuable ? IMAGE_MEDIA_TYPES.join(',') : undefined}
-              disabled={!canAcceptDrop}
-              hidden
-              data-composer-file-input
-              onChange={onPickFiles}
-            />
-            <input
-              ref={imageInputRef}
-              type="file"
-              accept={imageAccept}
-              multiple
-              hidden
-              data-composer-image-input
-              onChange={onPickImages}
-            />
-            <div className={css.modes}>
+          {chatControls || sessionControls ? <div className={css.tools} hidden={activity}>
+            {chatControls ? <>
+              <Tooltip label={t('input.commands')} side="top" delayMs={500} portal>
+                <button
+                  type="button"
+                  className={css.add}
+                  aria-label={t('input.commands')}
+                  aria-haspopup="listbox"
+                  aria-expanded={commandMenuOpen}
+                  disabled={locked || toggleCommandMenu === undefined}
+                  onMouseDown={keepFocus}
+                  onClick={onToggleCommandMenu}
+                >
+                  <IconPlusOutlineMedium size={14} />
+                </button>
+              </Tooltip>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept={continuable ? IMAGE_MEDIA_TYPES.join(',') : undefined}
+                disabled={!canAcceptDrop}
+                hidden
+                data-composer-file-input
+                onChange={onPickFiles}
+              />
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept={imageAccept}
+                multiple
+                hidden
+                data-composer-image-input
+                onChange={onPickImages}
+              />
+            </> : null}
+            {sessionControls ? <div className={css.modes}>
               {sessionId === undefined ? null : renderSlot('conversation.input.permission', { locked })}
               {sessionId === undefined ? null : renderSlot('conversation.input.plan', { locked })}
-            </div>
-            {input === undefined || sessionId === undefined
-              ? null
-              : renderSlot('conversation.input.left', {})}
-          </div>}
+            </div> : null}
+            {chatControls && input !== undefined && sessionId !== undefined
+              ? renderSlot('conversation.input.left', {})
+              : null}
+          </div> : null}
           <div className={clsx(css.trailing, activity && css.trailingActive)}>
-            {plain ? null : <div className={css.standardControls} hidden={activity}>
-              {input === undefined || sessionId === undefined
-                ? null
-                : renderSlot('conversation.input.right', {})}
-              {sessionId === undefined ? null : renderSlot('conversation.input.model', { locked: modelSeatLocked })}
-            </div>}
-            {plain || input === undefined || sessionId === undefined
+            {chatControls || sessionControls ? <div className={css.standardControls} hidden={activity}>
+              {chatControls && input !== undefined && sessionId !== undefined
+                ? renderSlot('conversation.input.right', {})
+                : null}
+              {sessionControls && sessionId !== undefined
+                ? renderSlot('conversation.input.model', { locked: modelSeatLocked })
+                : null}
+            </div> : null}
+            {!chatControls || input === undefined || sessionId === undefined
               ? null
               : <div className={activity ? css.activityExpanded : css.activity}>
                 {renderSlot('conversation.input.activity', { locked, onActiveChange: setActivity })}
@@ -638,7 +665,7 @@ export const InputBar = memo(function InputBar({
         </div>
       </div>
       <div className={css.dock} data-composer-dock>
-        {variant === 'composer' && input !== undefined && sessionId !== undefined
+        {!resident && variant === 'composer' && input !== undefined && sessionId !== undefined
           ? renderSlot('conversation.composer.dock', {})
           : null}
         {activity ? null : <ContextMeter useProjection={useProjection} t={t} Portal={Portal} />}

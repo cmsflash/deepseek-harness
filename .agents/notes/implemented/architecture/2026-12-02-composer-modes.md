@@ -10,7 +10,7 @@ A view outside `ui-conversation` can need the resident editor and its key handli
 
 ## Decision
 
-`ctx.conversation.composerModes` accepts `{ id, view, priority, placeholder, send }`. While the main Conversation selects the registered view, a package-owned chain entry renders `ModeComposer`, which reuses `InputBar` with `plain` presentation and a second input shell. Its draft is separate per mode and Session under `dsh.conversation.mode-draft.v1`, while the chat draft, prompt pipeline, attachments, references and model controls stay with Chat. The mode supplies its placeholder and sender, receives the exact typed text, and returns the ordinary submit outcome.
+`ctx.conversation.composerModes` accepts `{ id, view, priority, placeholder, send, reuseInput }`. By default, while the main Conversation selects the registered view, a package-owned chain entry renders `ModeComposer`, which reuses `InputBar` with `plain` presentation and a second input shell. Its draft is separate per mode and Session under `dsh.conversation.mode-draft.v1`, while the chat draft, prompt pipeline, attachments, references and model controls stay with Chat. `reuseInput: true` instead keeps the resident `conversation.composer.bar`: its input face delegates to the mode's shell, so the mode's draft, placeholder and sender apply while the bar's session-level model, permission and plan controls stay available and its chat-only attachment, command, reference and activity surfaces stay hidden. The mode supplies its placeholder and sender, receives the exact typed text, and returns the ordinary submit outcome.
 
 Selected-View sources remain private to `ui-conversation`: the Factory gives only `ComposerChainProps.view` to the main occurrence and `undefined` to embedded occurrences. No public `ctx.conversation.views` service exists. With no mode elected, `plain` is false and the normal Chat composer is unchanged.
 
@@ -28,6 +28,6 @@ Selected-View sources remain private to `ui-conversation`: the Factory gives onl
 
 ## Consequences
 
-Outside views reuse the resident composer without owning another editable implementation. Chat behavior stays unchanged when no mode matches. Each mode's draft survives switching views and re-registration but has an intentional local-storage lifetime independent of the chain entry's lifetime.
+Outside views reuse the resident composer without owning another editable implementation. Chat behavior stays unchanged when no mode matches. Each mode's draft survives switching views and re-registration but has an intentional local-storage lifetime independent of the chain entry's lifetime. The Decisions Q&A view uses `reuseInput` so its question input keeps the Session's model, permission and plan controls.
 
 The new service is intentionally narrow. Its public type exports are types only, no new runtime value is exported, and the generated slot catalog records `ModeComposer` as an occupant. This is additive across versions and needs no upgrade guide.
