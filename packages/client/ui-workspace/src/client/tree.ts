@@ -46,7 +46,14 @@ type SessionStatuses = SessionStatusSnapshot
  *   through `list`; a missing parent or a lineage cycle stops at the last such Session reached.
  */
 export function currentRowSessionId(list: SessionListState): SessionId | undefined {
-  let session = Object.values(list.byId).find(row => (row.retainedBy.mainView ?? 0) > 0)
+  let session: SessionSummary | undefined
+  for (const key in list.byId) {
+    const row = list.byId[key as SessionId]
+    if (row !== undefined && (row.retainedBy.mainView ?? 0) > 0) {
+      session = row
+      break
+    }
+  }
   const seen = new Set<SessionId>()
   while ((session?.origin === 'subagent' || session?.origin === 'side') && session.parentId !== undefined && !seen.has(session.id)) {
     seen.add(session.id)
@@ -176,16 +183,16 @@ export function orderByRecency(
   sessionIds: readonly SessionId[],
   summaries: SessionListState['byId'],
 ): SessionId[] {
-  return sessionIds.flatMap((id) => {
-    const summary = summaries[id]
-    if (summary === undefined) return []
-    return [{ id, rank: summary.updatedAt }]
+  const known: SessionId[] = []
+  for (const id of sessionIds) {
+    if (summaries[id] !== undefined) known.push(id)
+  }
+  known.sort((a, b) => {
+    const diff = (summaries[b] as SessionSummary).updatedAt - (summaries[a] as SessionSummary).updatedAt
+    if (diff !== 0) return diff
+    return a < b ? -1 : a > b ? 1 : 0
   })
-    .sort((a, b) => {
-      if (a.rank !== b.rank) return b.rank - a.rank
-      return a.id < b.id ? -1 : 1
-    })
-    .map(member => member.id)
+  return known
 }
 
 /**

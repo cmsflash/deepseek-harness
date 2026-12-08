@@ -297,10 +297,12 @@ function publishContinuedQuestions(ctx: ClientContext, cards: QuestionCards): ()
 
   const reconcile = (): void => {
     const snapshot = sessions.list.getSnapshot()
-    const bound = new Map(Object.values(snapshot.byId).flatMap((summary) => {
-      const binding = sessions.binding(summary.id)
-      return binding === undefined ? [] : [[summary.id, binding] as const]
-    }))
+    const bound = new Map<SessionId, NonNullable<ReturnType<typeof sessions.binding>>>()
+    for (const key in snapshot.byId) {
+      const id = key as SessionId
+      const binding = sessions.binding(id)
+      if (binding !== undefined) bound.set(id, binding)
+    }
     for (const [sessionId, stop] of stopProjections) {
       if (bound.has(sessionId)) continue
       stop()

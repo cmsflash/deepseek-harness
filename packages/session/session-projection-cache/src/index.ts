@@ -109,6 +109,15 @@ export class SessionProjectionCache extends Service {
 
   private table?: KvTable<SessionId, CheckpointRecord>
   private readonly dirty = new Map<Session, DirtyState>()
+  private cachedSummaryKeySet?: ReadonlySet<Extract<keyof SessionProjectionMap, string>>
+  private readonly summaryViewCache = new Map<SessionId, {
+    readonly record: CheckpointRecord
+    readonly snapshot: ProjectionSnapshot | undefined
+  }>()
+  private readonly predecessorTitleCache = new Map<SessionId, {
+    readonly record: CheckpointRecord
+    readonly snapshot: ProjectionSnapshot | undefined
+  }>()
 
   constructor(ctx: Context, public config: Config) {
     super(ctx, 'sessionProjectionCache')
@@ -166,7 +175,14 @@ export class SessionProjectionCache extends Service {
     const expected = lifecycleIdentityOf(meta)
     const record = this.requireTable().get(meta.id)
     if (record === undefined || !currentLifecycleMatches(record.identity, expected)) return undefined
-    return this.viewRecord(record, keys)
+    const summaryKeys = this.ctx.sessionProjections.summaryKeys()
+    if (keys !== summaryKeys) return this.viewRecord(record, keys)
+    this.syncViewCache(summaryKeys)
+    const cached = this.summaryViewCache.get(meta.id)
+    if (cached !== undefined && cached.record === record) return cloneSnapshot(cached.snapshot)
+    const snapshot = this.viewRecord(record, keys)
+    this.summaryViewCache.set(meta.id, { record, snapshot })
+    return cloneSnapshot(snapshot)
   }
 
   /**
@@ -188,7 +204,20 @@ export class SessionProjectionCache extends Service {
     const expected = lifecycleIdentityOf(meta)
     const record = this.requireTable().get(meta.id)
     if (record === undefined || !predecessorIdentityMatches(record.identity, expected)) return undefined
-    return this.viewRecord(record, [PREDECESSOR_TITLE_KEY])
+    const summaryKeys = this.ctx.sessionProjections.summaryKeys()
+    this.syncViewCache(summaryKeys)
+    const cached = this.predecessorTitleCache.get(meta.id)
+    if (cached !== undefined && cached.record === record) return cloneSnapshot(cached.snapshot)
+    const snapshot = this.viewRecord(record, [PREDECESSOR_TITLE_KEY])
+    this.predecessorTitleCache.set(meta.id, { record, snapshot })
+    return cloneSnapshot(snapshot)
+  }
+
+  private syncViewCache(summaryKeys: ReadonlySet<Extract<keyof SessionProjectionMap, string>>): void {
+    if (this.cachedSummaryKeySet === summaryKeys) return
+    this.cachedSummaryKeySet = summaryKeys
+    this.summaryViewCache.clear()
+    this.predecessorTitleCache.clear()
   }
 
   /**
@@ -360,6 +389,8 @@ export class SessionProjectionCache extends Service {
         if (state.timer !== undefined) clearTimeout(state.timer)
       }
       this.dirty.clear()
+      this.summaryViewCache.clear()
+      this.predecessorTitleCache.clear()
     }, 'sessionProjectionCache.timers')
   }
 
@@ -393,6 +424,8 @@ export class SessionProjectionCache extends Service {
     if (detached === undefined) {
       throw new TypeError('projection checkpoint is not losslessly JSON-serializable (a unit state violates the plain-JSON contract)')
     }
+    this.summaryViewCache.delete(id)
+    this.predecessorTitleCache.delete(id)
     await this.requireTable().put(id, { identity, rows: detached as CheckpointRecord['rows'] })
   }
 
@@ -468,6 +501,10 @@ function lifecycleIdentityMatches(
   return stored.createdAt === expected.createdAt
     && stored.cwd === expected.cwd
     && (stored.isSeeded ?? false) === expected.isSeeded
+}
+
+function cloneSnapshot(snapshot: ProjectionSnapshot | undefined): ProjectionSnapshot | undefined {
+  return snapshot === undefined ? undefined : { asOfSeq: snapshot.asOfSeq, values: { ...snapshot.values } }
 }
 
 export default SessionProjectionCache

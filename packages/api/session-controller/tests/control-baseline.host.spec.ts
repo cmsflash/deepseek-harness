@@ -20,6 +20,12 @@ import type {
   SessionControlKnown,
 } from '../src/types.ts'
 
+declare module '@deepseek-ai/dsh-session-projection/types' {
+  interface SessionProjectionMap {
+    'test/heavy': string
+  }
+}
+
 const contexts = new Set<Context>()
 afterEach(async () => {
   await Promise.all([...contexts].map(ctx => ctx.fiber.dispose()))
@@ -209,5 +215,64 @@ describe('Session control baselines', () => {
     const next = await opening([{ sessionId: session.id, asOfSeq: held.asOfSeq, link: held.link }])
     expect(next.projections[session.id]?.link).toBeUndefined()
     expect(next.retained).toBeUndefined()
+  })
+
+  it('sends only summary keys without a link for unknown Sessions when summaryBaseline is requested', async () => {
+    const { ctx, control, session } = await harness()
+    await ctx.sessionProjections.register(titleProjectionDefinition)
+    const { z } = await import('zod')
+    await ctx.sessionProjections.register({
+      key: 'test/heavy',
+      stateSchema: z.string(),
+      init: () => 'heavy-value',
+      apply: (state: string) => state,
+      wire: { viewSchema: z.string(), view: (state: string) => state, summary: false },
+      stateVersion: 1,
+    })
+    const abort = new AbortController()
+    const iterator = control.control({ summaryBaseline: true }, abort.signal)[Symbol.asyncIterator]()
+    try {
+      const first = await iterator.next()
+      if (first.done === true || first.value.type !== 'baseline') throw new Error('missing baseline')
+      const block = first.value.value.projections[session.id]
+      expect(block?.summary).toBe(true)
+      expect(block?.link).toBeUndefined()
+      expect(block?.values).toHaveProperty('title')
+      expect(block?.values).not.toHaveProperty('test/heavy')
+
+      // Newly live Sessions announced on a summaryBaseline stream also omit summary: false keys.
+      const later = ctx.sessions.create(SessionId('later-summary'), {
+        meta: { cwd: '/workspace' }, seed: [...session.ownEvents()],
+      })
+      const announced = await iterator.next()
+      if (announced.done === true || announced.value.type !== 'projection') throw new Error('missing announcement')
+      expect(announced.value.sessionId).toBe(later.id)
+      const announcedKeys = announced.value.changes.map(c => c.key)
+      expect(announcedKeys).toContain('title')
+      expect(announcedKeys).not.toContain('test/heavy')
+    } finally {
+      abort.abort()
+      await iterator.return?.()
+    }
+
+    // A Session the caller already knows still uses the full versioned path.
+    const full = await control.control({}, new AbortController().signal)[Symbol.asyncIterator]().next()
+    if (full.done === true || full.value.type !== 'baseline') throw new Error('missing full baseline')
+    const held = full.value.value.projections[session.id]
+    if (held?.link === undefined) throw new Error('missing link')
+    const abortKnown = new AbortController()
+    const knownIter = control.control(
+      { known: [{ sessionId: session.id, asOfSeq: held.asOfSeq, link: held.link }], summaryBaseline: true },
+      abortKnown.signal,
+    )[Symbol.asyncIterator]()
+    try {
+      const next = await knownIter.next()
+      if (next.done === true || next.value.type !== 'baseline') throw new Error('missing baseline')
+      expect(next.value.value.retained).toContain(session.id)
+      expect(next.value.value.projections[session.id]).toBeUndefined()
+    } finally {
+      abortKnown.abort()
+      await knownIter.return?.()
+    }
   })
 })

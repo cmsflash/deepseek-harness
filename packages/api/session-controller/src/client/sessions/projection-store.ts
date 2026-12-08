@@ -63,6 +63,8 @@ export interface ProjectionsBaseline {
    * them: each one's value at `asOfSeq` is the value that store has.
    */
   retained?: readonly string[]
+  /** Summary-only control baseline: updates carried keys without clearing other keys or setting a version. */
+  summary?: true
 }
 
 /**
@@ -150,6 +152,8 @@ export class ProjectionValueStore {
   private readonly channels = new Map<string, Channel>()
   private versionValue: ProjectionsVersion | undefined
   private awaitingGenerationValue = false
+  /** True while the store has only received summary-only control baselines, never a complete baseline. */
+  private summaryOnly = false
   private valuesCache: Readonly<Partial<SessionProjectionMap>> | undefined
   /** Coarse any-key channel (no snapshot cache to rebuild: reads hit rows directly). */
   private readonly anyNotifier = new Notifier(() => {})
@@ -253,6 +257,9 @@ export class ProjectionValueStore {
       this.advance(splice.seq, splice.link)
       return
     }
+    if (this.summaryOnly && row?.kind !== 'sequenced') {
+      return
+    }
     if (row?.kind !== 'sequenced' || row.seq < splice.base
       || !Array.isArray(row.value) || row.value.length !== splice.length) {
       this.incomplete()
@@ -320,6 +327,13 @@ export class ProjectionValueStore {
    */
   seed(baseline: ProjectionsBaseline): void {
     this.awaitingGenerationValue = false
+    const values = baseline.values as Record<string, unknown>
+    if (baseline.summary === true) {
+      if (this.versionValue === undefined && !this.hasFullSeededRows(values)) this.summaryOnly = true
+      for (const key of Object.keys(values)) this.write(key, values[key], baseline.asOfSeq)
+      return
+    }
+    this.summaryOnly = false
     for (const [key, row] of this.rows) {
       if (row.kind !== 'cached') continue
       this.rows.delete(key)
@@ -327,7 +341,6 @@ export class ProjectionValueStore {
     }
     // Erased walk: the framework crosses the open key space; per-key typing
     // is re-established at the consumer (useProjection's map lookup).
-    const values = baseline.values as Record<string, unknown>
     for (const key of Object.keys(values)) this.write(key, values[key], baseline.asOfSeq)
     const retained = new Set(baseline.retained)
     let missing = false
@@ -351,9 +364,18 @@ export class ProjectionValueStore {
     this.versionValue = baseline.link === undefined ? undefined : { asOfSeq: baseline.asOfSeq, link: baseline.link }
   }
 
+  /** Whether the store already holds sequenced keys beyond a summary-only block (e.g. from an earlier follow). */
+  private hasFullSeededRows(summaryValues: Readonly<Record<string, unknown>>): boolean {
+    for (const [key, row] of this.rows) {
+      if (row.kind === 'sequenced' && !Object.hasOwn(summaryValues, key)) return true
+    }
+    return false
+  }
+
   /** Discard one Host generation's values, watermarks and version while preserving subscribed faces. */
   clear(): void {
     this.versionValue = undefined
+    this.summaryOnly = false
     this.awaitingGenerationValue = false
     for (const key of this.rows.keys()) {
       this.rows.delete(key)

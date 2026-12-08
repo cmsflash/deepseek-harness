@@ -12,6 +12,7 @@
 
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SessionProjectionSummaryExcluded } from '@deepseek-ai/dsh-session-projection/types'
 
 /** Identifies one goal across its durable revisions. */
 export type GoalId = Branded<'GoalId'>
@@ -133,7 +134,7 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
      * `goal/change` supplies the whole lifecycle value; matching admitted
      * `user/message` events advance `roundsStarted`.
      */
-    goal: GoalProjection | null
+    goal: SessionProjectionSummaryExcluded<GoalProjection> | null
   }
 }
 

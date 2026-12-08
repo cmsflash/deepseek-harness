@@ -368,9 +368,9 @@ function SessionTree({
 }: SessionTreeProps) {
   const panelActive = usePanelInfo(info => info.activePanelId !== null)
   const statuses = useSessionStatus(s => s)
-  const current = panelActive
-    ? undefined
-    : currentRowSessionId(list)
+  const currentRow = useMemo(() => currentRowSessionId(list), [list])
+  const current = panelActive ? undefined : currentRow
+  const detachedSet = useMemo(() => new Set(detachedSessionIds), [detachedSessionIds])
   const revealGroup = revealSessionId === undefined || !workspaceReady
     ? undefined
     : owningGroupKey(workspaces, revealSessionId)
@@ -570,7 +570,7 @@ function SessionTree({
       <Fragment key={node.id}>
         <SessionNodeItem
           node={node}
-          detached={detachedSessionIds.includes(node.id)}
+          detached={detachedSet.has(node.id)}
           currentId={current}
           now={now}
           detail={rowDetail}
@@ -812,6 +812,7 @@ function FlatList({
 }) {
   const panelActive = usePanelInfo(info => info.activePanelId !== null)
   const statuses = useSessionStatus(s => s)
+  const detachedSet = useMemo(() => new Set(detachedSessionIds), [detachedSessionIds])
   const rows = useMemo(
     () => deriveFlat(list, sessionIds, rowState, statuses),
     [list, sessionIds, rowState, statuses],
@@ -819,9 +820,8 @@ function FlatList({
   const [drag, setDrag] = useState<DragState | null>(null)
   const dropCommitted = useRef(false)
   useNativeDragAcceptance(drag !== null)
-  const currentId = panelActive
-    ? undefined
-    : currentRowSessionId(list)
+  const currentRow = useMemo(() => currentRowSessionId(list), [list])
+  const currentId = panelActive ? undefined : currentRow
   const commitDrag = (activeDrag: DragState, over: NonNullable<DragState['over']>): void => {
     if (dropCommitted.current) return
     dropCommitted.current = true
@@ -851,7 +851,7 @@ function FlatList({
             <SessionNodeItem
               key={node.id}
               node={node}
-              detached={detachedSessionIds.includes(node.id)}
+              detached={detachedSet.has(node.id)}
               currentId={currentId}
               now={now}
               detail={rowDetail}
@@ -1099,8 +1099,9 @@ export function WorkspaceBrowser({
   }
   const leaveArchivedOnly = (): void => { actions.setArchivedFilter('default') }
   const workspaceReady = workspacePhase === 'ready' && workspaceStreamState !== 'loading'
-  const currentRowId = currentRowSessionId(list)
+  const currentRowId = useMemo(() => currentRowSessionId(list), [list])
   const currentBlank = currentRowId !== undefined && list.byId[currentRowId]?.blank === true ? currentRowId : undefined
+  const archivedSet = useMemo(() => new Set(archivedSessionIds), [archivedSessionIds])
   const ungroupedMemberIds = useMemo(() => {
     const accounted = new Set(workspaces.flatMap(workspace => workspace.sessionIds))
     return list.ids.filter(id => list.byId[id] !== undefined && !accounted.has(id))
@@ -1113,7 +1114,8 @@ export function WorkspaceBrowser({
     () => ({ ...orderState, archivedFilter }),
     [orderState, archivedFilter],
   )
-  const flatMemberIds = useMemo(() => sessionMemberIds(list), [list])
+  const needFlatOrder = groupBy === 'flat' || orderBy === 'manual'
+  const flatMemberIds = useMemo(() => (needFlatOrder ? sessionMemberIds(list) : []), [list, needFlatOrder])
   // The total counts the rows the browser shows, so the archive filter that
   // hides or isolates archived Sessions applies to it as it does to the groups.
   const totalSessionCount = useMemo(
@@ -1122,9 +1124,23 @@ export function WorkspaceBrowser({
   )
   const orderedWorkspaces = useMemo(() => workspaces.map((workspace) => {
     const memberIds = workspace.sessionIds
-    const baseOrder = orderBy === 'updated'
-      ? orderByRecency(memberIds, list.byId)
-      : reconcileManualOrder(memberIds, sessionOrderByAccount[workspace.workspaceId], list.byId, orderState)
+    let baseOrder: SessionId[]
+    if (orderBy === 'updated') {
+      if (archivedFilter === 'default' && archivedSet.size > 0) {
+        const active: SessionId[] = []
+        const archived: SessionId[] = []
+        for (const id of memberIds) {
+          if (list.byId[id] === undefined) continue
+          if (archivedSet.has(id)) archived.push(id)
+          else active.push(id)
+        }
+        baseOrder = [...orderByRecency(active, list.byId), ...archived]
+      } else {
+        baseOrder = orderByRecency(memberIds, list.byId)
+      }
+    } else {
+      baseOrder = reconcileManualOrder(memberIds, sessionOrderByAccount[workspace.workspaceId], list.byId, orderState)
+    }
     return {
       ...workspace,
       sessionIds: pinCurrentBlank(
@@ -1132,7 +1148,7 @@ export function WorkspaceBrowser({
         currentBlank !== undefined && memberIds.includes(currentBlank) ? currentBlank : undefined,
       ),
     }
-  }), [currentBlank, list.byId, orderBy, orderState, sessionOrderByAccount, workspaces])
+  }), [archivedFilter, archivedSet, currentBlank, list.byId, orderBy, orderState, sessionOrderByAccount, workspaces])
   const orderedUngroupedSessionIds = useMemo(() => {
     const baseOrder = orderBy === 'updated'
       ? orderByRecency(ungroupedMemberIds, list.byId)
@@ -1143,6 +1159,7 @@ export function WorkspaceBrowser({
     )
   }, [currentBlank, list.byId, orderBy, orderState, sessionOrderByAccount, ungroupedMemberIds])
   const orderedFlatSessionIds = useMemo(() => {
+    if (!needFlatOrder) return []
     const baseOrder = orderBy === 'updated'
       ? orderByRecency(flatMemberIds, list.byId)
       : reconcileManualOrder(flatMemberIds, sessionOrderByAccount[FLAT_SESSION_ORDER_KEY], list.byId, orderState)
@@ -1150,12 +1167,37 @@ export function WorkspaceBrowser({
       baseOrder,
       currentBlank !== undefined && flatMemberIds.includes(currentBlank) ? currentBlank : undefined,
     )
-  }, [currentBlank, flatMemberIds, list.byId, orderBy, orderState, sessionOrderByAccount])
-  const activeSessionOrders = useMemo<Readonly<Record<string, readonly SessionId[]>>>(() => Object.fromEntries([
-    ...orderedWorkspaces.map(workspace => [workspace.workspaceId, workspace.sessionIds] as const),
-    [UNGROUPED_KEY, orderedUngroupedSessionIds] as const,
-    [FLAT_SESSION_ORDER_KEY, orderedFlatSessionIds] as const,
-  ]), [orderedFlatSessionIds, orderedUngroupedSessionIds, orderedWorkspaces])
+  }, [currentBlank, flatMemberIds, list.byId, needFlatOrder, orderBy, orderState, sessionOrderByAccount])
+  const computeFullSessionOrders = (): Readonly<Record<string, readonly SessionId[]>> => {
+    const flatIds = needFlatOrder ? orderedFlatSessionIds : (() => {
+      const members = sessionMemberIds(list)
+      const baseOrder = orderByRecency(members, list.byId)
+      return pinCurrentBlank(baseOrder, currentBlank !== undefined && members.includes(currentBlank) ? currentBlank : undefined)
+    })()
+    const wsEntries = workspaces.map((workspace) => {
+      const ids = orderBy === 'updated' && archivedFilter === 'default' && archivedSet.size > 0
+        ? pinCurrentBlank(
+          orderByRecency(workspace.sessionIds, list.byId),
+          currentBlank !== undefined && workspace.sessionIds.includes(currentBlank) ? currentBlank : undefined,
+        )
+        : (orderedWorkspaces.find(w => w.workspaceId === workspace.workspaceId)?.sessionIds ?? [])
+      return [workspace.workspaceId, ids] as const
+    })
+    return Object.fromEntries([
+      ...wsEntries,
+      [UNGROUPED_KEY, orderedUngroupedSessionIds] as const,
+      [FLAT_SESSION_ORDER_KEY, flatIds] as const,
+    ])
+  }
+  const activeSessionOrders = useMemo<Readonly<Record<string, readonly SessionId[]>>>(() => (
+    orderBy === 'manual'
+      ? Object.fromEntries([
+        ...orderedWorkspaces.map(workspace => [workspace.workspaceId, workspace.sessionIds] as const),
+        [UNGROUPED_KEY, orderedUngroupedSessionIds] as const,
+        [FLAT_SESSION_ORDER_KEY, orderedFlatSessionIds] as const,
+      ])
+      : {}
+  ), [orderBy, orderedFlatSessionIds, orderedUngroupedSessionIds, orderedWorkspaces])
   useEffect(() => {
     if (workspacePhase !== 'ready') return
     actions.retainAccountKeys([
@@ -1202,7 +1244,7 @@ export function WorkspaceBrowser({
     workspaceReady,
   ])
   const saveSessionOrder = (accountKey: string, order: readonly string[]): void => {
-    actions.setSessionOrder(accountKey, order, activeSessionOrders)
+    actions.setSessionOrder(accountKey, order, orderBy === 'manual' ? activeSessionOrders : computeFullSessionOrders())
   }
   // The query outlives the tree and the input (both wide-only) so collapsing
   // does not silently drop an in-progress filter.
@@ -1429,7 +1471,7 @@ export function WorkspaceBrowser({
               orderBy={orderBy}
               archivedFilter={archivedFilter}
               onGroupPick={actions.setGroupBy}
-              onOrderPick={(mode) => { actions.setOrderBy(mode, activeSessionOrders) }}
+              onOrderPick={(mode) => { actions.setOrderBy(mode, mode === 'manual' ? computeFullSessionOrders() : activeSessionOrders) }}
               onArchivedFilterPick={actions.setArchivedFilter}
               rowDetail={rowDetail}
               onRowDetailPick={actions.setRowDetail}

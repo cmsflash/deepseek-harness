@@ -1805,4 +1805,22 @@ describe('UiWorkspaceService', () => {
       rpcError: { code: 'directory-picker/exists' },
     })
   })
+
+  it('defers initial Session restoration past the first frame on phone viewports', async () => {
+    vi.stubGlobal('window', { innerWidth: 420 })
+    try {
+      persistSelection({ sessionId: sid('saved') })
+      const b = bench({
+        sessions: sessionState([summary('saved', { blank: false, cwd: '/w/a' })]),
+        workspaces: workspaceState([workspace('a', [sid('saved')])]),
+      })
+      // Not retained synchronously during the initial list render pass.
+      expect(b.sessions.retain).not.toHaveBeenCalled()
+      await vi.waitFor(() => {
+        expect(b.sessions.retain).toHaveBeenCalledExactlyOnceWith(sid('saved'), { source: 'mainView', facets: { conversation: true } })
+      })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

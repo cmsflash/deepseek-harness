@@ -964,4 +964,45 @@ describe('SessionProjectionCache summary reads', () => {
     // No record for this id: a key-subset read reports absence like the complete face.
     expect(cache.cachedSnapshot(headerOf(brandString<SessionId>('summary-absent')), summaryKeys)).toBeUndefined()
   })
+
+  it('reuses validated summary and predecessor views until a write or registration change invalidates them', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-projcache-'))
+    roots.push(root)
+    await seedRecord(root, 'cached-summary', {
+      'cache-test/marks': { ver: 1, seq: SessionSeq(5), val: { marks: ['primary'] } },
+    })
+    await seedRecord(root, 'cached-predecessor', {
+      title: { ver: 1, seq: SessionSeq(2), val: 'Old Title' },
+    }, { formatVersion: SESSION_FORMAT_VERSION - 1, createdAt: 0, isSeeded: false, inheritedEventCount: SessionLogOffset(0) })
+    const { ctx, cache } = await harness({ root })
+    await ctx.sessionProjections.register(titleUnit)
+    const spy = vi.spyOn(ctx.sessionProjections, 'viewCheckpoint')
+    const summaryKeys = ctx.sessionProjections.summaryKeys()
+    const meta = headerOf(brandString<SessionId>('cached-summary'))
+    const predMeta = headerOf(brandString<SessionId>('cached-predecessor'))
+
+    expect(cache.cachedSnapshot(meta, summaryKeys)).toEqual({
+      asOfSeq: 5,
+      values: { 'cache-test/marks': { marks: ['primary'] } },
+    })
+    expect(cache.cachedSnapshot(meta, summaryKeys)).toEqual({
+      asOfSeq: 5,
+      values: { 'cache-test/marks': { marks: ['primary'] } },
+    })
+    expect(spy).toHaveBeenCalledTimes(1)
+
+    // Predecessor title reads also reuse their cached view.
+    expect(cache.cachedPredecessorTitle(predMeta)).toEqual({ asOfSeq: 2, values: { title: 'Old Title' } })
+    expect(cache.cachedPredecessorTitle(predMeta)).toEqual({ asOfSeq: 2, values: { title: 'Old Title' } })
+    expect(spy).toHaveBeenCalledTimes(2)
+
+    // A registration change yields a new summaryKeys set and invalidates the view cache.
+    await ctx.sessionProjections.register(secondaryMarksUnit)
+    const nextKeys = ctx.sessionProjections.summaryKeys()
+    expect(cache.cachedSnapshot(meta, nextKeys)).toEqual({
+      asOfSeq: 5,
+      values: { 'cache-test/marks': { marks: ['primary'] } },
+    })
+    expect(spy).toHaveBeenCalledTimes(3)
+  })
 })

@@ -1504,13 +1504,16 @@ describe('Session Client stream adapters', () => {
     })
     stream.start()
     await vi.waitFor(() => { expect(accept).toHaveBeenCalledOnce() })
-    // Every opening also states that this Client applies splices and blocks with retained keys.
-    expect(remote.controlRequests).toEqual([{ known: [checkpoint], delta: true }])
+    // Every opening also states that this Client applies splices, partial blocks, and summary baselines.
+    expect(remote.controlRequests).toEqual([{ known: [checkpoint], delta: true, summaryBaseline: true }])
 
     held = []
     stream.restart()
     await vi.waitFor(() => { expect(accept).toHaveBeenCalledTimes(2) })
-    expect(remote.controlRequests).toEqual([{ known: [checkpoint], delta: true }, { known: [], delta: true }])
+    expect(remote.controlRequests).toEqual([
+      { known: [checkpoint], delta: true, summaryBaseline: true },
+      { known: [], delta: true, summaryBaseline: true },
+    ])
     await stream.dispose()
   })
 

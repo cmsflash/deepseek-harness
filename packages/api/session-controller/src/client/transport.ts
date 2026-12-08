@@ -253,7 +253,7 @@ export function createSessionControlStream(
 ): SessionControlStream {
   const stream = remote.$stream<SessionControlFrame>({
     name: 'session control stream',
-    open: signal => remote.session.control({ known: options.known(), delta: true }, signal),
+    open: signal => remote.session.control({ known: options.known(), delta: true, summaryBaseline: true }, signal),
     ended: accepted => accepted
       ? new RemoteStreamCarrierError('session control stream ended without a terminal result')
       : new Error('session control stream ended before its opening snapshot'),

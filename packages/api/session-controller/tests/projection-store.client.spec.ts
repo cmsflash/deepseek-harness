@@ -915,4 +915,26 @@ describe('manager frame routing', () => {
     expect(manager.get(sid('s1')).projections.get('title')).toBeUndefined()
     await manager.dispose()
   })
+
+  it('applies summary-only control baselines without setting a version, clearing full keys, or reloading on omitted-key splices', () => {
+    const onIncomplete = vi.fn()
+    const store = new ProjectionValueStore(onIncomplete)
+    store.seed({ asOfSeq: SessionSeq(4), values: { title: 'Summary' }, summary: true })
+    expect(store.get('title')).toBe('Summary')
+    expect(store.version()).toBeUndefined()
+
+    // A splice for an omitted non-summary key is ignored while summaryOnly.
+    store.applySplice('test/list', { seq: SessionSeq(5), base: 4, length: 1, start: 1, items: ['b'] })
+    expect(onIncomplete).not.toHaveBeenCalled()
+
+    // A full baseline (e.g. from session/follow) clears summaryOnly and sets the version.
+    store.seed({ asOfSeq: SessionSeq(5), values: { title: 'Full', 'test/list': ['a', 'b'] }, link: link(5) })
+    expect(store.version()).toEqual({ asOfSeq: SessionSeq(5), link: link(5) })
+
+    // A later summary-only block neither removes already-seeded full keys nor drops the version.
+    store.seed({ asOfSeq: SessionSeq(6), values: { title: 'Newer' }, summary: true })
+    expect(store.get('title')).toBe('Newer')
+    expect(store.get('test/list')).toEqual(['a', 'b'])
+    expect(store.version()).toEqual({ asOfSeq: SessionSeq(5), link: link(5) })
+  })
 })

@@ -459,10 +459,20 @@ class UiWorkspaceService extends Service implements UiWorkspace {
 
   private watchNavigation(): () => void {
     let initial: 'waiting' | 'connecting' | 'done' = 'waiting'
-    const reconcile = (): void => {
-      if (this.lifetime.signal.aborted) return
-      if (this.clearArchivedCurrent()) return
-      if (initial !== 'waiting' || this.restorationNavigation?.aborted === true) return
+    let deferredRaf: number | undefined
+    let deferredTimer: ReturnType<typeof setTimeout> | undefined
+    const cancelDeferred = (): void => {
+      if (deferredRaf !== undefined) {
+        globalThis.cancelAnimationFrame(deferredRaf)
+        deferredRaf = undefined
+      }
+      if (deferredTimer !== undefined) {
+        clearTimeout(deferredTimer)
+        deferredTimer = undefined
+      }
+    }
+    const startRestore = (): void => {
+      if (this.lifetime.signal.aborted || initial !== 'waiting' || this.restorationNavigation?.aborted === true) return
       const workspace = this.workspaces.list.getSnapshot()
       const sessions = this.sessions.list.getSnapshot()
       if (workspace.phase !== 'ready' || sessions.phase !== 'ready') return
@@ -480,11 +490,45 @@ class UiWorkspaceService extends Service implements UiWorkspace {
         },
       )
     }
+    const reconcile = (): void => {
+      if (this.lifetime.signal.aborted) return
+      if (this.clearArchivedCurrent()) return
+      if (initial !== 'waiting' || this.restorationNavigation?.aborted === true) return
+      const workspace = this.workspaces.list.getSnapshot()
+      const sessions = this.sessions.list.getSnapshot()
+      if (workspace.phase !== 'ready' || sessions.phase !== 'ready') return
+      if (this.mainReference !== undefined) {
+        cancelDeferred()
+        initial = 'done'
+        return
+      }
+      // On a phone viewport the thread list is the opening view; yield until after its
+      // first paint so hidden conversation restoration does not block painting the list.
+      const deferForPhoneList = typeof window !== 'undefined' && window.innerWidth <= 640 && !('dshDesktop' in globalThis)
+      if (!deferForPhoneList) {
+        startRestore()
+        return
+      }
+      if (deferredRaf !== undefined || deferredTimer !== undefined) return
+      const scheduleTask = (): void => {
+        deferredRaf = undefined
+        deferredTimer = setTimeout(() => {
+          deferredTimer = undefined
+          startRestore()
+        }, 0)
+      }
+      if (typeof globalThis.requestAnimationFrame === 'function') {
+        deferredRaf = globalThis.requestAnimationFrame(scheduleTask)
+      } else {
+        scheduleTask()
+      }
+    }
 
     const disposeWorkspaces = this.workspaces.list.subscribe(reconcile)
     const disposeSessions = this.sessions.list.subscribe(reconcile)
     reconcile()
     return () => {
+      cancelDeferred()
       this.lifetime.abort()
       disposeSessions()
       disposeWorkspaces()

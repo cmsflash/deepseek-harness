@@ -10,6 +10,7 @@
  */
 
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SessionProjectionSummaryExcluded } from '@deepseek-ai/dsh-session-projection/types'
 
 /** Presentation for an available preset or the derived `custom` current value. */
 export interface PresetOption {
@@ -72,6 +73,6 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
      * process-level catalog Remote. Key absence means no permission service
      * is composed — clients hide the control.
      */
-    permissions: PermissionSelection
+    permissions: SessionProjectionSummaryExcluded<PermissionSelection>
   }
 }

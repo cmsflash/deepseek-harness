@@ -250,7 +250,7 @@ export class PermissionPresetService extends TypertRemoteService {
       stateSchema: permissionStateSchema,
       init: () => ({ ...EMPTY_KNOBS, seeded: false }),
       apply: applyPermissionEvent,
-      wire: { viewSchema: selectionSchema, view: state => ({ currentValue: this.derive(state) }) },
+      wire: { viewSchema: selectionSchema, view: state => ({ currentValue: this.derive(state) }), summary: false },
     })
     for (const agent of ctx.agents.list()) {
       this.pinInitialPermission(agent.session)

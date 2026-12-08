@@ -146,8 +146,7 @@ export class UiSessionStatus extends Service implements HostObservable<SessionSt
     for (const id of list.ids) {
       const row = list.byId[id] as SessionSummary
       const previous = this.running.get(id)
-      if (previous === undefined) this.running.set(id, row.running)
-      else if (previous !== row.running) this.observeRunning(id, row.running)
+      if (previous !== row.running) this.running.set(id, row.running)
     }
     if (list.phase === 'ready') {
       for (const id of this.running.keys()) {
@@ -161,7 +160,14 @@ export class UiSessionStatus extends Service implements HostObservable<SessionSt
 
   /** Follow the main-view Session's binding, whose open state decides whether its natural reminder is hidden. */
   private followMainView(list: SessionListState): void {
-    const id = Object.values(list.byId).find(row => (row.retainedBy.mainView ?? 0) > 0)?.id
+    let id: SessionId | undefined
+    for (const key in list.byId) {
+      const row = list.byId[key as SessionId]
+      if (row !== undefined && (row.retainedBy.mainView ?? 0) > 0) {
+        id = row.id
+        break
+      }
+    }
     const binding = id === undefined ? undefined : this.sessions.binding(id)
     if (binding === this.viewedBinding) return
     this.releaseViewed()
@@ -183,15 +189,9 @@ export class UiSessionStatus extends Service implements HostObservable<SessionSt
     const list = this.sessions.list.getSnapshot()
     // The visible, focused main view acknowledges its open Session's completions; hiding them meanwhile avoids a flash.
     const viewing = viewVisible() && this.viewedOpenState === 'open' ? this.viewedBinding?.sessionId : undefined
-    const ids = new Set<SessionId>([
-      ...(Object.keys(list.byId) as SessionId[]),
-      ...this.running.keys(),
-      ...pending.keys(),
-      ...waits.keys(),
-      ...(Object.keys(reading) as SessionId[]),
-    ])
     const next = new Map<SessionId, SessionStatus>()
-    for (const id of ids) {
+    const add = (id: SessionId): void => {
+      if (next.has(id)) return
       const record = reading[id]
       const unread = record !== undefined
         && (record.manualUnread || (id !== viewing && record.completedTurn > record.readTurn))
@@ -204,6 +204,11 @@ export class UiSessionStatus extends Service implements HostObservable<SessionSt
         ...(dependencyWait === undefined ? {} : { dependencyWait }),
       })
     }
+    for (const key in list.byId) add(key as SessionId)
+    for (const id of this.running.keys()) add(id)
+    for (const id of pending.keys()) add(id)
+    for (const id of waits.keys()) add(id)
+    for (const key in reading) add(key as SessionId)
     if (sameSessionStatus(this.statusSnapshot, next)) return
     this.statusSnapshot = next
     notifySubscribers(this.statusListeners, '[session-status] Session status')

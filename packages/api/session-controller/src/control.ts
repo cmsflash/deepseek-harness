@@ -68,10 +68,11 @@ export class SessionControlController {
   async *control(request: SessionControlRequest, signal: AbortSignal): AsyncIterable<SessionControlFrame> {
     signal.throwIfAborted()
     const delta = request.delta === true
-    const queue = new ControlQueue(delta, (session, seq) => this.frameLink(session, seq))
+    const summaryBaseline = request.summaryBaseline === true
+    const queue = new ControlQueue(delta, summaryBaseline, (session, seq) => this.frameLink(session, seq))
     this.streams.add(queue)
     try {
-      yield { type: 'baseline', value: this.projectionBaseline(this.ctx.sessions.list(), request.known ?? [], delta) }
+      yield { type: 'baseline', value: this.projectionBaseline(this.ctx.sessions.list(), request.known ?? [], delta, summaryBaseline) }
       yield* queue.iterate(signal)
     } finally {
       this.streams.delete(queue)
@@ -98,17 +99,30 @@ export class SessionControlController {
    * @param sessions - live Sessions with readable projections.
    * @param known - versions the caller holds, one per Session.
    * @param delta - whether the caller applies blocks that list retained keys.
+   * @param summaryBaseline - whether Sessions absent from `known` receive summary keys only.
    * @returns blocks by Session, and the omitted Sessions whose values the caller keeps.
    */
   private projectionBaseline(
     sessions: readonly Session[],
     known: readonly SessionControlKnown[],
     delta: boolean,
+    summaryBaseline: boolean,
   ): Pick<SessionControlBaseline, 'projections' | 'retained'> {
     const heldBy = new Map(known.map(entry => [entry.sessionId, entry]))
     const blocks = Object.create(null) as Record<SessionId, SessionProjectionBaseline>
     const retained: SessionId[] = []
+    const summaryKeys = summaryBaseline ? this.ctx.sessionProjections.summaryKeys() : undefined
     for (const session of sessions) {
+      const held = heldBy.get(session.id)
+      if (held === undefined && summaryKeys !== undefined) {
+        const snapshot = this.ctx.sessionProjections.snapshot(session, summaryKeys)
+        blocks[session.id] = {
+          asOfSeq: snapshot.asOfSeq,
+          values: snapshot.values as SessionProjectionValues,
+          summary: true,
+        }
+        continue
+      }
       const snapshot = this.ctx.sessionProjections.snapshot(session)
       const chain = this.liveChain(session.id)
       const link = chainLink(chain, snapshot.asOfSeq)
@@ -118,7 +132,6 @@ export class SessionControlController {
         values: snapshot.values as SessionProjectionValues,
         ...(link === undefined ? {} : { link }),
       }
-      const held = heldBy.get(session.id)
       // Only a link the caller also holds proves the values behind it are the
       // same ones, so an unlinked block always travels in full.
       if (held !== undefined && block.link !== undefined
@@ -142,25 +155,35 @@ export class SessionControlController {
    */
   private announceValues(session: Session): void {
     if (this.streams.size === 0) return
-    let snapshot: ReturnType<Context['sessionProjections']['snapshot']>
+    let needFull = false
+    let needSummary = false
+    for (const stream of this.streams) {
+      if (stream.summaryBaseline) needSummary = true
+      else needFull = true
+    }
+    let full: ReturnType<Context['sessionProjections']['snapshot']> | undefined
+    let summary: ReturnType<Context['sessionProjections']['snapshot']> | undefined
     try {
-      snapshot = this.ctx.sessionProjections.snapshot(session)
+      if (needFull) full = this.ctx.sessionProjections.snapshot(session)
+      if (needSummary) summary = this.ctx.sessionProjections.snapshot(session, this.ctx.sessionProjections.summaryKeys())
     } catch (error: unknown) {
       // A throw here would veto the Session's creation; its later change frames still travel.
       this.ctx.logger.warn(`session control: values of "${session.id}" were not sent: ${String(error)}`)
       return
     }
-    if (snapshot.asOfSeq < 0) return
-    this.broadcast({
-      type: 'projection',
-      sessionId: session.id,
-      seq: snapshot.asOfSeq,
-      changes: Object.entries(snapshot.values).map(([key, val]) => ({ key, val })) as SessionProjectionUpdate['changes'],
-    }, session)
-  }
-
-  private broadcast(frame: ChangeFrame, session: Session): void {
-    for (const stream of this.streams) stream.push(frame, session)
+    const makeFrame = (snapshot: ReturnType<Context['sessionProjections']['snapshot']>): ChangeFrame | undefined =>
+      snapshot.asOfSeq < 0 ? undefined : {
+        type: 'projection',
+        sessionId: session.id,
+        seq: snapshot.asOfSeq,
+        changes: Object.entries(snapshot.values).map(([key, val]) => ({ key, val })) as SessionProjectionUpdate['changes'],
+      }
+    const fullFrame = full === undefined ? undefined : makeFrame(full)
+    const summaryFrame = summary === undefined ? undefined : makeFrame(summary)
+    for (const stream of this.streams) {
+      const frame = stream.summaryBaseline ? summaryFrame : fullFrame
+      if (frame !== undefined) stream.push(frame, session)
+    }
   }
 }
 
@@ -185,6 +208,7 @@ class ControlQueue {
    */
   constructor(
     readonly delta: boolean,
+    readonly summaryBaseline: boolean,
     private readonly linkAt: (session: Session, seq: number) => SessionChainLink | undefined,
   ) {}
 

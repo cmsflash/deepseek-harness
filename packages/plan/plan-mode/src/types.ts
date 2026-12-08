@@ -9,6 +9,7 @@
  */
 
 import type { CommandId } from '@deepseek-ai/dsh-commands/types'
+import type { SessionProjectionSummaryExcluded } from '@deepseek-ai/dsh-session-projection/types'
 
 /**
  * The plan projection's wire value. `active` is the logged state in force
@@ -38,6 +39,6 @@ export interface PlanUnitState {
 declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionMap {
     /** Plan collaboration state folded from the plan command lifecycle and `plan/mode` events. */
-    plan: PlanProjection
+    plan: SessionProjectionSummaryExcluded<PlanProjection>
   }
 }

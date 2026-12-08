@@ -87,6 +87,12 @@ export interface SessionProjectionBaseline {
    * {@link SessionControlRequest} with `delta`.
    */
   readonly retained?: readonly string[]
+  /**
+   * Present when the Host omitted `summary: false` keys because the caller
+   * requested a summary-only control baseline for Sessions it does not yet
+   * hold. Such blocks carry no `link` and do not clear already-held keys.
+   */
+  readonly summary?: true
 }
 
 /**
@@ -810,6 +816,12 @@ export interface SessionControlRequest {
    * values.
    */
   readonly delta?: true
+  /**
+   * Send only summary projection keys (without `link`) for live Sessions absent
+   * from `known`, and for Sessions that become live later. Sessions listed in
+   * `known` keep complete delta baselines.
+   */
+  readonly summaryBaseline?: true
 }
 
 /** Path of the authenticated route that serves a Session's stored log lines, oldest first. */
