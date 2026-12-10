@@ -302,6 +302,24 @@ describe('WorkspaceController commands', () => {
       .resolves.toEqual({ archivedSessionIds: [] })
     stopReporting()
 
+    // A session with unarchived nested descendants fails as workspace/session-has-unarchived-children
+    // even when stopActivity is set, and writes nothing.
+    const child = ctx.sessions.create(brandString<SessionId>('nested-child'), {
+      meta: { cwd: first.workspace.path },
+    })
+    await workspace.attachSession(child.id)
+    await controller.setSessionParent({ sessionId: child.id, parentSessionId: session.id })
+    await expect(controller.archiveSession({ sessionId: session.id })).rejects.toMatchObject({
+      code: 'workspace/session-has-unarchived-children',
+      details: { sessionId: session.id, descendantSessionIds: [child.id] },
+    })
+    await expect(controller.archiveSession({ sessionId: session.id, stopActivity: true })).rejects.toMatchObject({
+      code: 'workspace/session-has-unarchived-children',
+      details: { sessionId: session.id, descendantSessionIds: [child.id] },
+    })
+    expect([...ctx.workspaceRegistry.archivedSessionIds]).toEqual([])
+    await controller.setSessionParent({ sessionId: child.id, parentSessionId: null })
+
     await expect(controller.archiveSession({ sessionId: session.id }))
       .resolves.toEqual({ archivedSessionIds: [session.id] })
     await expect(controller.archiveSession({ sessionId: brandString<SessionId>('unknown') }))
@@ -741,11 +759,13 @@ describe('WorkspaceController follow', () => {
       sessionParents: { [friend.id]: shared.id }, detachedSessionIds: [shared.id],
     } })
     await controller.unpinSession({ sessionId: shared.id })
-    await controller.archiveSession({ sessionId: secret.id })
+    await controller.archiveSession({ sessionId: friend.id })
     await controller.archiveSession({ sessionId: shared.id })
+    await controller.archiveSession({ sessionId: secret.id })
     await expect(nextFrame(iterator)).resolves.toMatchObject({ type: 'registry', value: { pinnedSessionIds: [] } })
-    await expect(nextFrame(iterator)).resolves.toMatchObject({ type: 'registry', value: { archivedSessionIds: [] } })
-    await expect(nextFrame(iterator)).resolves.toMatchObject({ type: 'registry', value: { archivedSessionIds: [shared.id] } })
+    await expect(nextFrame(iterator)).resolves.toMatchObject({ type: 'registry', value: { archivedSessionIds: [friend.id] } })
+    await expect(nextFrame(iterator)).resolves.toMatchObject({ type: 'registry', value: { archivedSessionIds: [friend.id, shared.id] } })
+    await expect(nextFrame(iterator)).resolves.toMatchObject({ type: 'registry', value: { archivedSessionIds: [friend.id, shared.id] } })
     await controller.delete({ workspaceId: hiddenId })
     await expect(nextFrame(iterator)).resolves.toMatchObject({ type: 'registry', value: { workspaceIds: [shownId] } })
     await controller.delete({ workspaceId: shownId })

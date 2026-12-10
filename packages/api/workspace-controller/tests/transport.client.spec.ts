@@ -459,6 +459,17 @@ describe('WorkspaceController', () => {
       name: 'WorkspaceArchiveError',
       rpcError: { code: 'workspace/session-active', details: { activity: [{ kind: 'probe' }, { kind: 'probe-items', items: [{ id: 'item-1' }] }] } },
     })
+    const hasChildren = new RemoteError('workspace/session-has-unarchived-children', 'unarchived children remain', {
+      sessionId: sid('session'), descendantSessionIds: [sid('child-1'), sid('child-2')],
+    })
+    mock.remote.workspace.archiveSession.mockResolvedValueOnce(err(hasChildren))
+    await expect(controller.archiveSession(sid('session'))).rejects.toMatchObject({
+      name: 'WorkspaceArchiveError',
+      rpcError: {
+        code: 'workspace/session-has-unarchived-children',
+        details: { sessionId: 'session', descendantSessionIds: ['child-1', 'child-2'] },
+      },
+    })
     mock.remote.workspace.unarchiveSession.mockResolvedValueOnce(err(missingSession))
     await expect(controller.unarchiveSession(sid('session')))
       .rejects.toThrow('workspace session unarchive failed: session/not-found: missing session')

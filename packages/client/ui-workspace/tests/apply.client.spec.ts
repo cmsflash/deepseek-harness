@@ -348,7 +348,7 @@ describe('ui-workspace apply', () => {
       'readingFailed',
       'sessionIdCopied', 'sessionIdCopyFailed', 'pinFailed', 'unpinFailed', 'archivedNotOpenable',
       'defaultWorkspaceFailed', 'shortcutForkFailed', 'createFailed', 'forkRequiresOpen',
-      'interruptedContinued', 'interruptedContinueFailed', 'archived', 'stoppedAndArchived',
+      'interruptedContinued', 'interruptedContinueFailed', 'archiveBlockedByChildren', 'archived', 'stoppedAndArchived',
     ])
     for (const registration of b.slots.entries('workspace.toast')) {
       expect(registration.locale).toBe('workspace')
@@ -709,6 +709,79 @@ describe('ui-workspace apply', () => {
     } finally {
       warn.mockRestore()
     }
+  })
+
+  it('surfaces unarchived-children archive refusals as a warning toast and expands collapsed ancestors', async () => {
+    const b = await bench()
+    b.setSessions(sessionState([
+      { ...summary('root', 1), title: 'Manager', displayTitle: 'Manager' },
+      { ...summary('mid', 2), title: 'Sub-manager', displayTitle: 'Sub-manager' },
+      { ...summary('leaf', 3), title: 'Investigate OOM', displayTitle: 'Investigate OOM' },
+      { ...summary('untitled', 4), displayTitle: 'alpha' },
+    ]))
+    b.setWorkspaces({
+      ...workspaceState([], [], []),
+      sessionParents: {
+        [sid('mid')]: sid('root'),
+        [sid('leaf')]: sid('mid'),
+        [sid('untitled')]: sid('root'),
+      },
+    })
+    declare(b.slots, 'sidebar.workspaces', 'shell.overlay')
+    await b.ctx.plugin({ inject: [...inject], apply }, syncedConfig({ recentViewLimit: 10 })).await()
+    const view = viewInstance(b.slots)
+    view.actions.setSessionExpanded(sid('root'), false)
+    view.actions.setSessionExpanded(sid('mid'), false)
+    const refusal = (descendantSessionIds: SessionId[]) => Object.assign(
+      new Error('workspace session archive failed: workspace/session-has-unarchived-children: blocked'),
+      {
+        name: 'WorkspaceArchiveError',
+        rpcError: new RemoteError('workspace/session-has-unarchived-children', 'blocked', {
+          sessionId: sid('root'), descendantSessionIds,
+        }),
+      },
+    )
+    const archiveSession = vi.spyOn(b.ctx.uiWorkspace, 'archiveSession')
+      .mockRejectedValueOnce(refusal([sid('leaf')]))
+      .mockRejectedValueOnce(refusal([sid('untitled')]))
+      .mockRejectedValueOnce(refusal([sid('mid'), sid('leaf')]))
+    const archive = faceOf(entry(b.slots, ROW_ACTION, 'archive')) as ArchiveSessionInjected
+    const confirm = faceOf(entry(b.slots, 'shell.overlay', 'workspace.session-archive')) as SessionArchiveConfirmInjected
+    const toast = faceOf(entry(b.slots, 'shell.overlay', 'workspace.row-toast')) as RowToastInjected
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      // Single titled descendant names it and expands both root and collapsed intermediate mid.
+      archive.archiveSession(sid('root'))
+      await vi.waitFor(() => {
+        expect(toast.hooks.toast.getSnapshot()).toEqual({
+          kind: 'archiveBlockedByChildren', count: 1, title: 'Investigate OOM', seq: 1,
+        })
+      })
+      expect(view.getSnapshot().sessionExpansion).toMatchObject({ root: true, mid: true })
+      expect(confirm.hooks.archiveRequest.getSnapshot()).toBeNull()
+      expect(warn).not.toHaveBeenCalled()
+
+      // Single untitled descendant omits the title so the toast uses the generic singular copy.
+      archive.archiveSession(sid('root'))
+      await vi.waitFor(() => {
+        expect(toast.hooks.toast.getSnapshot()).toEqual({
+          kind: 'archiveBlockedByChildren', count: 1, seq: 2,
+        })
+      })
+
+      // Multiple descendants report the count without naming one.
+      b.setWorkspaces(workspaceState([], [], []))
+      archive.archiveSession(sid('root'))
+      await vi.waitFor(() => {
+        expect(toast.hooks.toast.getSnapshot()).toEqual({
+          kind: 'archiveBlockedByChildren', count: 2, seq: 3,
+        })
+      })
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+    }
+    expect(archiveSession).toHaveBeenCalledTimes(3)
   })
 
   it('the notice share takes the notice down, undoes an archive, and shows the archived rows', async () => {

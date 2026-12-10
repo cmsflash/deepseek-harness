@@ -18,9 +18,10 @@ export class WorkspaceCreateError extends Error {
 }
 
 /**
- * Archive failed on the Host. `rpcError.code` distinguishes the active-session
- * refusal (`workspace/session-active`, whose details name what still runs)
- * from a missing session or a carrier fault.
+ * Archive failed on the Host. `rpcError.code` distinguishes the unarchived-children
+ * refusal (`workspace/session-has-unarchived-children`, whose details name the
+ * blocking descendants) and the active-session refusal (`workspace/session-active`,
+ * whose details name what still runs) from a missing session or a carrier fault.
  */
 export class WorkspaceArchiveError extends Error {
   override readonly name = 'WorkspaceArchiveError'
@@ -91,8 +92,9 @@ export interface IWorkspaces {
    * Archive a Session from Workspace grouping surfaces.
    * @param sessionId - Session to archive.
    * @param options - `stopActivity` asks the Host to stop the Session's running work instead of refusing.
-   * @throws {WorkspaceArchiveError} when the Host refuses; without `stopActivity` a Session with
-   *   running work fails as `workspace/session-active`, its details naming what runs.
+   * @throws {WorkspaceArchiveError} when the Host refuses; unarchived nested descendants fail as
+   *   `workspace/session-has-unarchived-children`, and without `stopActivity` running work fails
+   *   as `workspace/session-active`.
    */
   archiveSession(sessionId: SessionId, options?: { readonly stopActivity?: boolean }): Promise<void>
   /**

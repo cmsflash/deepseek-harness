@@ -719,6 +719,31 @@ describe('RowActionToast', () => {
     expect(screen.getByRole('alert').textContent).toBe(translate('toast.interruptedContinueFailed.other', { n: 2 }))
   })
 
+  it.each([t, tEn])('shows named, singular, and plural unarchived-children archive refusals', async (translate) => {
+    const { dismissToast, notify } = await toastSurface(undefined, translate)
+    vi.useFakeTimers()
+    try {
+      notify({ kind: 'archiveBlockedByChildren', count: 1, title: 'Investigate OOM' })
+      expect(screen.getByRole('alert').textContent)
+        .toBe(translate('toast.archiveBlockedByChild.named', { title: 'Investigate OOM' }))
+      expect(screen.getByRole('alert').querySelector('button')).toBeNull()
+      act(() => { vi.advanceTimersByTime(4000) })
+      expect(dismissToast).not.toHaveBeenCalled()
+      act(() => { vi.advanceTimersByTime(3000) })
+      expect(dismissToast).toHaveBeenCalledOnce()
+
+      notify({ kind: 'archiveBlockedByChildren', count: 1 })
+      expect(screen.getByRole('alert').textContent)
+        .toBe(translate('toast.archiveBlockedByChild.one', { n: 1 }))
+
+      notify({ kind: 'archiveBlockedByChildren', count: 3 })
+      expect(screen.getByRole('alert').textContent)
+        .toBe(translate('toast.archiveBlockedByChild.other', { n: 3 }))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('shows a refused creation with the Host reason and holds it as long as the archived notice', async () => {
     const { dismissToast, notify } = await toastSurface()
     vi.useFakeTimers()

@@ -261,14 +261,43 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
     }
     notify({ kind, sessionId, ...message === undefined ? {} : { message: message.text, tone: message.tone } })
   }
+  const expandCollapsedAncestors = (root: SessionId, descendants: readonly SessionId[]): void => {
+    const expansion = viewInstance.getSnapshot().sessionExpansion
+    if (expansion === undefined) return
+    const parents = workspaces.list.getSnapshot().sessionParents ?? {}
+    const toExpand = new Set<SessionId>()
+    if (expansion[root] === false) toExpand.add(root)
+    for (const id of descendants) {
+      const seen = new Set<SessionId>()
+      for (let cursor = parents[id]; cursor !== undefined && !seen.has(cursor); cursor = parents[cursor]) {
+        seen.add(cursor)
+        if (expansion[cursor] === false) toExpand.add(cursor)
+        if (cursor === root) break
+      }
+    }
+    for (const id of toExpand) viewInstance.actions.setSessionExpanded(id, true)
+  }
   const archiveInjected = (): ArchiveSessionInjected => ({
     hooks: { archived: archivedSet },
     // Archive preserves the log and the account position, so a quiet Session
     // needs no confirmation; the notice offers undo and the archived filter.
-    // The Host's refusal for running work is the one case that asks first:
-    // the confirmation names that work and offers to stop it.
+    // Unarchived nested Sessions refuse with a warning notice and reveal any
+    // collapsed path; running work opens the stop-and-archive confirmation.
     archiveSession: (sessionId) => {
       uiWorkspace.archiveSession(sessionId).then(() => archiveNotice(sessionId, 'archived')).catch((reason: unknown) => {
+        const descendants = unarchivedChildrenRefusal(reason)
+        if (descendants !== undefined) {
+          expandCollapsedAncestors(sessionId, descendants)
+          const singleTitle = descendants.length === 1
+            ? sessions.list.getSnapshot().byId[descendants[0] as SessionId]?.title?.trim()
+            : undefined
+          notify({
+            kind: 'archiveBlockedByChildren',
+            count: descendants.length,
+            ...singleTitle ? { title: singleTitle } : {},
+          })
+          return
+        }
         const activity = activeSessionRefusal(reason)
         if (activity === undefined) {
           console.warn('session archive rejected:', reason)
@@ -492,4 +521,16 @@ function activeSessionRefusal(reason: unknown): readonly SessionActivity[] | und
   if (!(reason instanceof Error) || reason.name !== 'WorkspaceArchiveError') return undefined
   const { rpcError } = reason as WorkspaceArchiveError
   return rpcError.code === 'workspace/session-active' ? rpcError.details.activity : undefined
+}
+
+/**
+ * The blocking descendant ids a Host `workspace/session-has-unarchived-children`
+ * refusal reported, or nothing for any other failure.
+ */
+function unarchivedChildrenRefusal(reason: unknown): readonly SessionId[] | undefined {
+  if (!(reason instanceof Error) || reason.name !== 'WorkspaceArchiveError') return undefined
+  const { rpcError } = reason as WorkspaceArchiveError
+  return rpcError.code === 'workspace/session-has-unarchived-children'
+    ? rpcError.details.descendantSessionIds
+    : undefined
 }

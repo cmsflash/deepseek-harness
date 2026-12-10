@@ -108,6 +108,18 @@ export function registerToasts(
         }),
       }),
     }, ToastEntry<PropsRuntime<'workspace.toast', 'interruptedContinueFailed'>>)
+    yield ctx.slots.register({
+      name: 'workspace.toast', key: 'archiveBlockedByChildren', locale: 'workspace',
+      inject: (): ToastDisplayInjected<'archiveBlockedByChildren'> => ({
+        display: (notice, t) => ({
+          text: notice.count === 1 && notice.title !== undefined
+            ? t('toast.archiveBlockedByChild.named', { title: notice.title })
+            : t(notice.count === 1 ? 'toast.archiveBlockedByChild.one' : 'toast.archiveBlockedByChild.other', { n: notice.count }),
+          tone: 'warning',
+          holdMs: 6000,
+        }),
+      }),
+    }, ToastEntry<PropsRuntime<'workspace.toast', 'archiveBlockedByChildren'>>)
     for (const key of ['archived', 'stoppedAndArchived'] as const) {
       yield ctx.slots.register({
         name: 'workspace.toast', key, locale: 'workspace', store: viewStore,

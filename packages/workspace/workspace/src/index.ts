@@ -75,6 +75,25 @@ export class WorkspaceActiveSessionError extends Error {
   }
 }
 
+/**
+ * An archiveSession request named a session that still has unarchived nested
+ * descendants in `sessionParents`. Nothing was written; `descendantSessionIds`
+ * lists the unarchived descendants that must be archived or unnested first.
+ */
+export class WorkspaceUnarchivedChildrenError extends Error {
+  /**
+   * @param sessionId - The session requested for archival.
+   * @param descendantSessionIds - Unarchived descendant session ids, breadth-first from `sessionId`.
+   */
+  constructor(readonly sessionId: SessionId, readonly descendantSessionIds: readonly SessionId[]) {
+    super(
+      `cannot archive session '${sessionId}': ${String(descendantSessionIds.length)} unarchived `
+      + `nested ${descendantSessionIds.length === 1 ? 'session remains' : 'sessions remain'} under it`,
+    )
+    this.name = 'WorkspaceUnarchivedChildrenError'
+  }
+}
+
 /** A pinSession request named a session currently in the archive set; pinning and archival are mutually exclusive. */
 export class WorkspaceArchivedSessionPinError extends Error {
   /**
@@ -414,7 +433,10 @@ export class WorkspaceRegistry extends Service {
   /**
    * Archive one session durably. The session must exist (live or in session
    * persistence); its workspace accounting — or lack of one — is irrelevant.
-   * Without `stopActivity` the session must also be inactive: the
+   * Any unarchived descendant nested under it in `sessionParents` (attached or
+   * detached, at any depth) rejects with {@link WorkspaceUnarchivedChildrenError}
+   * before checking activity, even when `stopActivity` is set. Without
+   * `stopActivity` the session must also be inactive: the
    * `workspace/session-activity` waterfall is asked once, and any reported
    * activity rejects with {@link WorkspaceActiveSessionError} before anything
    * is written. With `stopActivity` the archive is written without an
@@ -435,6 +457,10 @@ export class WorkspaceRegistry extends Service {
       if (this.requireState().archivedSessionIds.includes(sessionId)) return
       if (!(await this.sessionKnown(sessionId))) {
         throw new WorkspaceUnknownSessionError(sessionId, 'archive')
+      }
+      const unarchivedDescendants = unarchivedDescendantIds(this.requireState(), sessionId)
+      if (unarchivedDescendants.length > 0) {
+        throw new WorkspaceUnarchivedChildrenError(sessionId, unarchivedDescendants)
       }
       if (options.stopActivity !== true) {
         const activity = await this.ctx.waterfall(
@@ -1170,6 +1196,31 @@ const closesCycle = (
     seen.add(cursor)
   }
   return false
+}
+
+/** Unarchived descendant Session ids nested under `root`, breadth-first; cycles terminate. */
+function unarchivedDescendantIds(state: WorkspaceDomainState, root: SessionId): SessionId[] {
+  const childrenByParent = new Map<SessionId, SessionId[]>()
+  for (const [child, parent] of Object.entries(state.sessionParents)) {
+    const childId = brandString<SessionId>(child)
+    const list = childrenByParent.get(parent)
+    if (list === undefined) childrenByParent.set(parent, [childId])
+    else list.push(childId)
+  }
+  const archived = new Set(state.archivedSessionIds)
+  const visited = new Set<SessionId>([root])
+  const queue: SessionId[] = [root]
+  const unarchived: SessionId[] = []
+  for (let index = 0; index < queue.length; index += 1) {
+    const current = queue[index] as SessionId
+    for (const child of childrenByParent.get(current) ?? []) {
+      if (visited.has(child)) continue
+      visited.add(child)
+      queue.push(child)
+      if (!archived.has(child)) unarchived.push(child)
+    }
+  }
+  return unarchived
 }
 
 export default WorkspaceRegistry

@@ -20,6 +20,7 @@ import WorkspaceRegistry, {
   WorkspaceMoveInvalidError,
   WorkspaceOrderInvalidError,
   WorkspaceSessionParentInvalidError,
+  WorkspaceUnarchivedChildrenError,
   WorkspaceUnknownSessionError,
 } from '../src/index.ts'
 import type { WorkspaceDomainState, WorkspaceRecord } from '../src/index.ts'
@@ -1657,6 +1658,94 @@ describe('registry-global session parents', () => {
     expect(result.registry.sessionParents).toEqual({ b: 'a', c: 'b' })
     await result.registry.unarchiveSession(sid('b'))
     expect(storedState(result.pool).sessionParents).toEqual({ b: 'a', c: 'b' })
+  })
+
+  it('refuses archiving a session that has unarchived nested descendants, attached or detached, at any depth', async () => {
+    const dir = await makeDir('parents-archive-refuse')
+    const result = await harness({
+      sessions: [header('a', dir, 100), header('b', dir, 200), header('c', dir, 300), header('d', dir, 400)],
+    })
+    await result.registry.setSessionParent(sid('b'), sid('a'))
+    await result.registry.setSessionParent(sid('c'), sid('b'))
+    await result.registry.setSessionParent(sid('d'), sid('a'))
+    await result.registry.setSessionAttachment(sid('d'), sid('a'), 'detached')
+    const activityCalls: SessionId[] = []
+    const stopCalls: SessionId[] = []
+    result.ctx.on('workspace/session-activity', async ({ sessionId }, next) => {
+      activityCalls.push(sessionId)
+      return [{ kind: 'probe' }, ...(await next())]
+    })
+    result.ctx.on('workspace/session-stop', ({ sessionId }) => { stopCalls.push(sessionId) })
+    const writesBefore = result.changes.length
+
+    // Multiple unarchived descendants (attached, detached, and grandchild) fail before activity checks,
+    // even when stopActivity is requested.
+    for (const options of [{}, { stopActivity: true }] as const) {
+      const pending = result.registry.archiveSession(sid('a'), options)
+      await expect(pending).rejects.toBeInstanceOf(WorkspaceUnarchivedChildrenError)
+      await expect(pending).rejects.toMatchObject({
+        name: 'WorkspaceUnarchivedChildrenError',
+        sessionId: 'a',
+        descendantSessionIds: ['b', 'd', 'c'],
+      })
+      await expect(pending).rejects.toThrow('3 unarchived nested sessions remain')
+    }
+    expect(activityCalls).toEqual([])
+    expect(stopCalls).toEqual([])
+    expect(result.registry.archivedSessionIds).toEqual([])
+    expect(result.changes).toHaveLength(writesBefore)
+
+    // Single unarchived child uses singular wording.
+    const singlePending = result.registry.archiveSession(sid('b'))
+    await expect(singlePending).rejects.toMatchObject({
+      name: 'WorkspaceUnarchivedChildrenError',
+      sessionId: 'b',
+      descendantSessionIds: ['c'],
+    })
+    await expect(singlePending).rejects.toThrow('1 unarchived nested session remains')
+
+    // Archiving a leaf succeeds; unnesting the detached sibling leaves only b -> a.
+    await result.registry.archiveSession(sid('c'), { stopActivity: true })
+    await result.registry.setSessionParent(sid('d'), undefined)
+    await expect(result.registry.archiveSession(sid('a'))).rejects.toMatchObject({
+      sessionId: 'a',
+      descendantSessionIds: ['b'],
+    })
+
+    // Archiving b allows archiving a; restoring c under archived b makes archiving a refuse again
+    // once a is unarchived (transitive descendant beneath an already-archived intermediate parent).
+    await result.registry.archiveSession(sid('b'), { stopActivity: true })
+    await result.registry.archiveSession(sid('a'), { stopActivity: true })
+    expect(result.registry.archivedSessionIds).toEqual(['c', 'b', 'a'])
+
+    await result.registry.unarchiveSession(sid('c'))
+    // Repeated archive on already-archived a stays an idempotent no-op.
+    await expect(result.registry.archiveSession(sid('a'))).resolves.toBeUndefined()
+    await result.registry.unarchiveSession(sid('a'))
+    await expect(result.registry.archiveSession(sid('a'))).rejects.toMatchObject({
+      sessionId: 'a',
+      descendantSessionIds: ['c'],
+    })
+    // Detaching c lets a archive even though b is archived.
+    await result.registry.setSessionParent(sid('c'), undefined)
+    await result.registry.archiveSession(sid('a'), { stopActivity: true })
+    expect(result.registry.archivedSessionIds).toContain('a')
+  })
+
+  it('terminates on cyclic stored parent links when checking unarchived descendants', async () => {
+    const dir = await makeDir('parents-archive-cycle')
+    const workspaceId = brandString<WorkspaceId>('home')
+    const pool = storedPool([[workspaceId, record(dir, ['a', 'b'])]], {
+      initialized: true,
+      workspaceIds: [workspaceId],
+      sessionParents: { [sid('a')]: sid('b'), [sid('b')]: sid('a') },
+    })
+    const result = await harness({ pool, sessions: [header('a', dir, 100), header('b', dir, 200)] })
+    await expect(result.registry.archiveSession(sid('a'))).rejects.toMatchObject({
+      name: 'WorkspaceUnarchivedChildrenError',
+      sessionId: 'a',
+      descendantSessionIds: ['b'],
+    })
   })
 
   it('drops a deleted workspace\'s links in the write that removes it from the order', async () => {

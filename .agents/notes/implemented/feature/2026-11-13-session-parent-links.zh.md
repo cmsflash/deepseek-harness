@@ -13,7 +13,7 @@ Status: implemented
 - 关联是 [Workspace 注册表](../../../../packages/workspace/workspace/README.zh.md)中的注册表全局状态：`sessionParents`，从子会话 id 指向其所嵌套会话 id 的映射，与归档集合和置顶集合一同保存在 `workspace` 领域的全局状态中。该字段默认为空，领域版本保持为 2。
 - `WorkspaceRegistry.setSessionParent(sessionId, parentSessionId | undefined)` 设置或清除一条关联。[Workspace 控制器](../../../../packages/api/workspace-controller/README.zh.md)以 `workspace/setSessionParent` 提供它，返回完整映射，在 `workspace/follow` 的 baseline 中包含该映射，并在每次对它的已提交变更之后发送 `parents` 帧。没有任何会话事件、工具或提示词携带这一关联，因此模型看不到它。
 - 设置关联时，以下情况拒绝且不写入：子会话以自身为父（`self`）、子会话已是父会话的祖先（`cycle`）、两个会话属于不同 Workspace（`cross-workspace`）、任一会话来源为子代理（`subagent`），或其中一个不在任何 Workspace 的 `sessionIds` 中（`unaccounted`）。这些都以带相应原因的 `workspace/session-parent-invalid` 失败；未知会话以 `session/not-found` 失败。因此不属于任何 Workspace 的会话不能被嵌套。
-- 不查看归档状态：管理会话会归档已完成的会话，而它们在树中的位置必须保留，因此已归档会话可以建立关联，归档也不改变任何关联。
+- `setSessionParent` 不查看归档状态，归档也不改变任何关联，因此管理会话下已归档的子会话会保留在树中的位置。`archiveSession` 会以 `WorkspaceUnarchivedChildrenError`（`workspace/session-has-unarchived-children`）拒绝仍有未归档嵌套后代（无论附属或脱离、任意深度）的会话，即使传入 `stopActivity: true` 也是如此。
 - 任一会话离开其 Workspace 的持久记账时关联即结束。删除 Workspace 时，其会话的关联在把它移出顺序的那次全局状态写入中移除。`detachSession` 或对被过滤候选的清理只改动一条表记录，没有任何写入能把它与全局状态合并，因此实体上报被移除的 id，注册表在随后的一次写入中移除它们的关联；该写入失败时记入日志。启动时注册表移除任一端不在任何持久记账中的全部关联，这也修复了这两次写入之间的崩溃或失败。
 - `sessionParents` 在 `WorkspaceBaseline` 和 `WorkspaceSnapshot` 中是可选的，尽管 Host 和基于 Remote 的 Client 模型总是提供它。Client 模型只在某个条目变化时才替换其 `sessionParents` 对象，因此消费方可以按其对象身份做记忆化。
 

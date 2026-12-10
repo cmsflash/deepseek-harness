@@ -11,6 +11,7 @@ import {
   WorkspaceOrderInvalidError,
   WorkspaceSessionParentInvalidError,
   WorkspaceSessionAttachmentInvalidError,
+  WorkspaceUnarchivedChildrenError,
   WorkspaceUnknownSessionError,
 } from '@deepseek-ai/dsh-workspace'
 import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
@@ -159,9 +160,11 @@ export class WorkspaceCommands {
   }
 
   /**
-   * Add one known Session to the registry-global archive set. Without
-   * `stopActivity` a Session with running work is refused as
-   * `workspace/session-active` with the activity the registry's providers
+   * Add one known Session to the registry-global archive set. A Session with
+   * unarchived nested descendants is refused as
+   * `workspace/session-has-unarchived-children` even with `stopActivity`.
+   * Otherwise, without `stopActivity`, a Session with running work is refused
+   * as `workspace/session-active` with the activity the registry's providers
    * reported; with it, the providers stop that work first.
    * @param request - Session identity to archive and whether to stop its work.
    * @returns the complete resulting archive set.
@@ -175,6 +178,14 @@ export class WorkspaceCommands {
     } catch (error) {
       if (error instanceof WorkspaceUnknownSessionError) {
         throw new RemoteError('session/not-found', error.message, { sessionId: request.sessionId }, { cause: error })
+      }
+      if (error instanceof WorkspaceUnarchivedChildrenError) {
+        throw new RemoteError(
+          'workspace/session-has-unarchived-children',
+          error.message,
+          { sessionId: request.sessionId, descendantSessionIds: error.descendantSessionIds },
+          { cause: error },
+        )
       }
       if (error instanceof WorkspaceActiveSessionError) {
         throw new RemoteError(

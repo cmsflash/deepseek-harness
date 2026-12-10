@@ -123,6 +123,18 @@ describe('web e2e: Sessions nested under Sessions', () => {
     await expect.poll(() => row(sibling).getByRole('img', { name: 'Detached: reports to you' }).count()).toBe(0)
     expect(await row(mid).getByRole('img', { name: 'Detached: reports to you' }).count()).toBe(1)
 
+    // Trying to archive a collapsed parent with unarchived descendants refuses, expands the collapsed path, and shows a warning notice.
+    await row(top).getByRole('button', { name: 'Hide sessions under Untitled' }).click()
+    await expect.poll(() => row(mid).count()).toBe(0)
+    await row(top).hover()
+    await row(top).getByRole('button', { name: 'Archive session' }).click()
+    await expect.poll(() => page.getByRole('alert').textContent(), { timeout: 15_000 })
+      .toContain('Archive or unnest 2 nested sessions before archiving this session.')
+    await expect.poll(() => row(top).getAttribute('aria-expanded')).toBe('true')
+    await expect.poll(() => row(mid).getAttribute('aria-expanded')).toBe('true')
+    await expect.poll(() => row(leaf).count()).toBe(1)
+    expect(registry.archivedSessionIds).not.toContain(top)
+
     await assertFixtureInventory(EXPECTED_DIR, ['sidebar.expected.md'])
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])

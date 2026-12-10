@@ -44,6 +44,14 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
       readonly sessionId: SessionId
       readonly activity: readonly SessionActivity[]
     }
+    /**
+     * The Session still has unarchived nested Sessions under it, so archiving
+     * was refused without a write; `descendantSessionIds` names them.
+     */
+    'workspace/session-has-unarchived-children': {
+      readonly sessionId: SessionId
+      readonly descendantSessionIds: readonly SessionId[]
+    }
     /** The Session or its anchor is not in the Workspace's manual order. */
     'workspace/move-invalid': {
       readonly workspaceId: WorkspaceId

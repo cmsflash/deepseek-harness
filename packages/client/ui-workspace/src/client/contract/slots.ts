@@ -378,6 +378,8 @@ export type RowToast =
   | { kind: 'interruptedContinued'; count: number }
   /** A bulk continue in which `count` prompts failed; admitted ones are not counted. */
   | { kind: 'interruptedContinueFailed'; count: number }
+  /** An archive request refused because nested Sessions under the target are still unarchived. */
+  | { kind: 'archiveBlockedByChildren'; count: number; title?: string }
 
 /** The notice on display; `seq` keys remounts so a repeated notice restarts its hold. */
 export type RowToastState = RowToast & { seq: number }
@@ -404,8 +406,9 @@ export interface PinSessionInjected {
 /**
  * Archive action share (menu row and hover button). The callbacks carry the
  * whole behavior: the Host call, the notice a success raises, the
- * stop-and-archive confirmation a Host refusal for running work raises, and
- * the diagnostics for any other rejection.
+ * warning notice and auto-expansion a Host refusal for unarchived nested
+ * Sessions raises, the stop-and-archive confirmation a Host refusal for
+ * running work raises, and the diagnostics for any other rejection.
  */
 export interface ArchiveSessionInjected {
   hooks: {
@@ -416,8 +419,10 @@ export interface ArchiveSessionInjected {
    * Archive a Session into the registry-global set: the row keeps its
    * account position and shows per the archived filter; archiving the
    * current session clears the selection into the New Session view state.
-   * A Session with running work is not archived by this call: the Host's
-   * refusal opens the stop-and-archive confirmation instead.
+   * A Session with unarchived nested Sessions is refused with a warning
+   * notice while any collapsed ancestor on the path expands; a Session with
+   * running work is not archived by this call and opens the stop-and-archive
+   * confirmation instead.
    */
   archiveSession: (sessionId: SessionId) => void
   /** Remove a Session from the registry-global archived set. */
