@@ -1,0 +1,8 @@
+{
+  "name": "@hub/driver-dsh",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": { ".": { "types": "./src/index.ts", "default": "./src/index.ts" } },
+  "scripts": { "test": "vitest run", "typecheck": "tsc --noEmit -p ." },
+  "dependencies": { "@hub/protocol": "workspace:*" }
+}

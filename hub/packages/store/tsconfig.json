@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "noEmit": true, "allowImportingTsExtensions": true, "composite": false, "declaration": false, "types": ["node"],
+    "paths": { "@hub/protocol": ["../protocol/src/index.ts"] } },
+  "include": ["src", "test"]
+}

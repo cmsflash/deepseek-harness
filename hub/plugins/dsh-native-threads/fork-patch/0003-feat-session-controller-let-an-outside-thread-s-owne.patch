@@ -1,0 +1,256 @@
+From a7b397d5e925a1ed9f17b8e1d1f6bc2ae34c2550 Mon Sep 17 00:00:00 2001
+From: cmsflash <cmsflash@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 16:55:40 -0800
+Subject: [PATCH 3/6] feat(session-controller): let an outside thread's owner
+ load it when it is opened
+
+Await the owner's optional prepare() before session.page, session.expandSteps
+and session.follow read an owned Session. An owner can then list a thread
+with only part of its transcript and load the rest when a Client opens it.
+
+When the owner replaces its Session under the same id during prepare(),
+Clients are not told the Session was removed, so the one being opened stays
+usable; a Session that is gone once prepare() settles is still reported.
+
+Ordinary Sessions take no extra wait: the hook returns undefined for them.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../api/session-controller/README.i18n.yaml   |  4 +-
+ packages/api/session-controller/README.md     |  2 +-
+ packages/api/session-controller/README.zh.md  |  2 +-
+ .../api/session-controller/src/history.ts     |  5 ++
+ packages/api/session-controller/src/index.ts  | 45 ++++++++++++-
+ .../tests/external-threads.host.spec.ts       | 64 +++++++++++++++++++
+ 6 files changed, 117 insertions(+), 5 deletions(-)
+
+diff --git a/packages/api/session-controller/README.i18n.yaml b/packages/api/session-controller/README.i18n.yaml
+index de1f7fd55c..57e4ed29bf 100644
+--- a/packages/api/session-controller/README.i18n.yaml
++++ b/packages/api/session-controller/README.i18n.yaml
+@@ -15,8 +15,8 @@
+   en: 1fdf707322fb6996
+   zh: 0204f7e9d4aa3cce
+ /session-controller/use-this-package:
+-  en: 803c2595ad38e3ae
+-  zh: f6fd1ebe48935188
++  en: 484dd2eaa7b3d1cf
++  zh: 0221137b9e10385a
+ /session-controller/client-references:
+   en: 41bdda1ac32df558
+   zh: aa5d0e325924066b
+diff --git a/packages/api/session-controller/README.md b/packages/api/session-controller/README.md
+index a933b298ba..d6f092a428 100644
+--- a/packages/api/session-controller/README.md
++++ b/packages/api/session-controller/README.md
+@@ -55,7 +55,7 @@ Client list rows and resident Sessions use the current `sessionListMetadata` pro
+ 
+ Client list refreshes retain unchanged row objects and reuse the items array when order and values match. Each row's `retainedBy` contains positive local reference-source counts; Host metadata refreshes cannot overwrite them. Cache membership checks use a per-refresh ID set, so reconciliation grows linearly with the current list and retained cache sizes. Host summary updates replace running and Agent availability; local create/fork responses only fill missing metadata on existing rows. Removed ordinary Sessions retain projection stores only when their catalogs contain children.
+ 
+-`registerExternalThreads(owner)` routes `session.prompt` and `session.cancel` for the owner's Sessions to the owner instead of an Agent. It serves threads that run outside the Harness, such as native Claude Code or Codex sessions: the owner keeps one live Session per thread in `ctx.sessions`, built from the outside transcript, which list, history, follow, and projections already serve like any live Session. Prompt content is validated before the owner sees it, an owner failure is reported as `session/agent-busy`, and no Agent is created or resumed. An owner with `create` is also offered every `session.create` call: when it serves the request's directory it returns a live Session it placed in `ctx.sessions`, which the controller attaches to the request's Workspace without creating an Agent; when it returns `undefined` the ordinary path runs. Queue edits, model selection, rename, fork, and attachments still address an Agent and therefore fail for such a Session.
++`registerExternalThreads(owner)` routes `session.prompt` and `session.cancel` for the owner's Sessions to the owner instead of an Agent. It serves threads that run outside the Harness, such as native Claude Code or Codex sessions: the owner keeps one live Session per thread in `ctx.sessions`, built from the outside transcript, which list, history, follow, and projections already serve like any live Session. Prompt content is validated before the owner sees it, an owner failure is reported as `session/agent-busy`, and no Agent is created or resumed. An owner with `create` is also offered every `session.create` call: when it serves the request's directory it returns a live Session it placed in `ctx.sessions`, which the controller attaches to the request's Workspace without creating an Agent; when it returns `undefined` the ordinary path runs. An owner with `prepare` is awaited before `session.page`, `session.expandSteps`, and `session.follow` read an owned Session, so it can list a thread with part of its transcript and load the rest when a Client opens it; when it replaces the Session under the same id during that call, Clients are not told the Session was removed. Queue edits, model selection, rename, fork, and attachments still address an Agent and therefore fail for such a Session.
+ 
+ Background-job rows and observation streams belong to [`dsh-api-job-controller`](../job-controller/README.md); the control stream carries projections only.
+ 
+diff --git a/packages/api/session-controller/README.zh.md b/packages/api/session-controller/README.zh.md
+index 1f0e2da6b6..71a337b0c4 100644
+--- a/packages/api/session-controller/README.zh.md
++++ b/packages/api/session-controller/README.zh.md
+@@ -55,7 +55,7 @@ Client 列表行和驻留 Session 使用当前 `sessionListMetadata` 投影纠
+ 
+ Client 列表刷新保留未变化的行对象，并在顺序和值均相同时复用条目数组。每行的 `retainedBy` 包含正数的本地引用来源计数，Host 元数据刷新不能覆盖它们。缓存成员检查使用每次刷新构建的 ID 集合，因此对账成本随当前列表和保留缓存的规模线性增长。 Host 摘要更新会替换运行状态与 Agent 可用性；本地 create/fork 响应只补充已有行缺失的元数据。普通 Session 被移除后，仅在目录仍有子项时保留其投影 store。
+ 
+-`registerExternalThreads(owner)` 把属于该 owner 的 Session 的 `session.prompt` 与 `session.cancel` 交给 owner 处理，而不是交给 Agent。它服务于在 Harness 之外运行的线程，例如原生的 Claude Code 或 Codex 会话：owner 为每个线程在 `ctx.sessions` 中保留一个由外部记录构建的 live Session，列表、历史、follow 与投影已经像对待任何 live Session 一样提供它。提示内容在 owner 看到之前完成校验，owner 的失败以 `session/agent-busy` 报告，并且不会创建或恢复任何 Agent。带有 `create` 的 owner 还会收到每一次 `session.create` 调用：当请求的目录由它服务时，它返回一个已放入 `ctx.sessions` 的 live Session，控制器将其挂接到请求的 Workspace 而不创建 Agent；当它返回 `undefined` 时，走普通路径。队列编辑、模型选择、重命名、fork 与附件仍然面向 Agent，因此对这类 Session 会失败。
++`registerExternalThreads(owner)` 把属于该 owner 的 Session 的 `session.prompt` 与 `session.cancel` 交给 owner 处理，而不是交给 Agent。它服务于在 Harness 之外运行的线程，例如原生的 Claude Code 或 Codex 会话：owner 为每个线程在 `ctx.sessions` 中保留一个由外部记录构建的 live Session，列表、历史、follow 与投影已经像对待任何 live Session 一样提供它。提示内容在 owner 看到之前完成校验，owner 的失败以 `session/agent-busy` 报告，并且不会创建或恢复任何 Agent。带有 `create` 的 owner 还会收到每一次 `session.create` 调用：当请求的目录由它服务时，它返回一个已放入 `ctx.sessions` 的 live Session，控制器将其挂接到请求的 Workspace 而不创建 Agent；当它返回 `undefined` 时，走普通路径。带有 `prepare` 的 owner 会在 `session.page`、`session.expandSteps` 与 `session.follow` 读取其 Session 之前被等待，因此它可以先以部分记录列出线程，并在 Client 打开时加载其余部分；如果它在该调用期间以相同 id 替换了 Session，Client 不会被告知该 Session 已被移除。队列编辑、模型选择、重命名、fork 与附件仍然面向 Agent，因此对这类 Session 会失败。
+ 
+ 后台 job 的名册行与观测流属于 [`dsh-api-job-controller`](../job-controller/README.zh.md)；控制流只承载投影。
+ 
+diff --git a/packages/api/session-controller/src/history.ts b/packages/api/session-controller/src/history.ts
+index 6821686faa..fa957a94c6 100644
+--- a/packages/api/session-controller/src/history.ts
++++ b/packages/api/session-controller/src/history.ts
+@@ -53,10 +53,13 @@ export class SessionHistoryController {
+   /**
+    * @param ctx - Host context carrying Session query and projection services.
+    * @param promote - starts ordinary Session activation after snapshot delivery.
++   * @param prepare - lets the owner of an outside thread complete its live Session before history is read;
++   *   returns `undefined`, adding no wait, for every other Session.
+    */
+   constructor(
+     private readonly ctx: Context,
+     private readonly promote: (observation: SessionObservation) => void,
++    private readonly prepare: (sessionId: SessionId, signal: AbortSignal) => Promise<void> | undefined = () => undefined,
+   ) {
+     ctx.on('agent/assistant-stream', ({ agent, frame }) => {
+       let stream = this.assistantStreams.get(agent.session.id)
+@@ -290,6 +293,8 @@ export class SessionHistoryController {
+   ): Promise<SessionObservation> {
+     const sessionId = addressId(address)
+     try {
++      const prepared = this.prepare(sessionId, signal)
++      if (prepared !== undefined) await prepared
+       const observation = await this.ctx.sessionQuery.observeSession(sessionId, {
+         signal,
+         projectionMode: withProjections || address.kind === 'subagent' ? 'all' : 'none',
+diff --git a/packages/api/session-controller/src/index.ts b/packages/api/session-controller/src/index.ts
+index ecfabe8812..11a2043ca7 100644
+--- a/packages/api/session-controller/src/index.ts
++++ b/packages/api/session-controller/src/index.ts
+@@ -140,6 +140,14 @@ export interface ExternalThreadOwner {
+    * `undefined`.
+    */
+   create?(request: ExternalThreadCreateRequest): Promise<SessionId | undefined>
++  /**
++   * Complete the live Session before its history is served. `session.page`, `session.expandSteps` and
++   * `session.follow` await this for an owned Session, so an owner may list a thread with only part of its transcript
++   * and load the rest when a Client opens it. It may replace the Session in `ctx.sessions` under the same id:
++   * Clients are then not told that the Session was removed, unless no Session holds the id once this settles. A
++   * rejection fails that read.
++   */
++  prepare?(sessionId: SessionId, signal: AbortSignal): Promise<void>
+ }
+ 
+ /** One `session.create` call offered to an {@link ExternalThreadOwner}. */
+@@ -184,6 +192,8 @@ export class SessionController extends TypertRemoteService {
+   private readonly canOpenPath: () => boolean
+   private readonly promotions = new Set<Promise<void>>()
+   private readonly externalOwners = new Set<ExternalThreadOwner>()
++  /** Sessions whose owner is inside `prepare`, with the number of such calls. */
++  private readonly preparing = new Map<SessionId, number>()
+ 
+   /**
+    * @param ctx - Host context containing the Session capability assembly.
+@@ -208,7 +218,11 @@ export class SessionController extends TypertRemoteService {
+     ctx.effect(() => async () => {
+       await Promise.allSettled([...this.promotions])
+     }, 'session-controller.promotions')
+-    this.history = new SessionHistoryController(ctx, (observation) => { this.promote(observation) })
++    this.history = new SessionHistoryController(
++      ctx,
++      (observation) => { this.promote(observation) },
++      (sessionId, signal) => this.prepareExternal(sessionId, signal),
++    )
+     this.listState = new ApiSessionList(ctx, resolved.listWorkSliceMs)
+     this.fileApplications = internals.fileApplications ?? nativeFileApplications
+     this.openFileApplication = internals.openFileApplication ?? openNativeFileApplication
+@@ -228,6 +242,9 @@ export class SessionController extends TypertRemoteService {
+       ctx.emit('api-session/added', this.listState.summaryFor(session))
+     })
+     ctx.on('session/disposed', (session) => {
++      // An owner replacing its Session inside `prepare` removes one and puts another under the same id. Clients
++      // keep the Session they are opening; `prepareExternal` reports the removal if no replacement followed.
++      if (this.preparing.has(session.id)) return
+       ctx.emit('api-session/removed', session.id)
+     })
+     const publishAgentAvailability = ({ agent }: { agent: Agent }): undefined => {
+@@ -292,6 +309,32 @@ export class SessionController extends TypertRemoteService {
+     }, 'sessionController.registerExternalThreads()')
+   }
+ 
++  /** Let the owner of an outside thread complete, and possibly replace, its Session before history is read. */
++  private prepareExternal(sessionId: SessionId, signal: AbortSignal): Promise<void> | undefined {
++    const owner = this.externalOwner(sessionId)
++    return owner?.prepare === undefined ? undefined : this.runPrepare(owner.prepare.bind(owner), sessionId, signal)
++  }
++
++  /** Await one owner `prepare`, holding back the removal notice for a Session it replaces. */
++  private async runPrepare(
++    prepare: NonNullable<ExternalThreadOwner['prepare']>,
++    sessionId: SessionId,
++    signal: AbortSignal,
++  ): Promise<void> {
++    this.preparing.set(sessionId, (this.preparing.get(sessionId) ?? 0) + 1)
++    try {
++      await prepare(sessionId, signal)
++    } finally {
++      const left = (this.preparing.get(sessionId) ?? 1) - 1
++      if (left > 0) {
++        this.preparing.set(sessionId, left)
++      } else {
++        this.preparing.delete(sessionId)
++        if (this.ctx.sessions.get(sessionId) === undefined) this.ctx.emit('api-session/removed', sessionId)
++      }
++    }
++  }
++
+   /** The owner keeping `sessionId` as an outside thread, when there is one. */
+   private externalOwner(sessionId: SessionId): ExternalThreadOwner | undefined {
+     for (const owner of this.externalOwners) {
+diff --git a/packages/api/session-controller/tests/external-threads.host.spec.ts b/packages/api/session-controller/tests/external-threads.host.spec.ts
+index 737e56e68b..f4f0fcf075 100644
+--- a/packages/api/session-controller/tests/external-threads.host.spec.ts
++++ b/packages/api/session-controller/tests/external-threads.host.spec.ts
+@@ -116,6 +116,70 @@ describe('SessionController external threads', () => {
+     })
+   })
+ 
++  it('lets the owner complete its Session before history is read, and fails the read when it cannot', async () => {
++    const { ctx, controller, sessionId, owner } = await setup()
++    const prepare = vi.fn((id: SessionId) => {
++      ctx.sessions.get(id)?.append('turn/start', { turn: 1 })
++      return Promise.resolve()
++    })
++    controller.registerExternalThreads({ ...owner, prepare })
++    const abort = new AbortController()
++
++    const iterator = controller.follow({ address: { kind: 'session', sessionId } }, abort.signal)[Symbol.asyncIterator]()
++    await expect(iterator.next()).resolves.toMatchObject({
++      done: false,
++      value: { type: 'snapshot', records: [{ type: 'event', event: { type: 'turn/start', data: { turn: 1 } } }] },
++    })
++    expect(prepare).toHaveBeenCalledExactlyOnceWith(sessionId, abort.signal)
++    abort.abort()
++    await expect(iterator.next()).resolves.toEqual({ done: true, value: undefined })
++
++    prepare.mockRejectedValueOnce(new Error('hub not reachable'))
++    const failed = controller.follow({ address: { kind: 'session', sessionId } }, new AbortController().signal)[Symbol.asyncIterator]()
++    await expect(failed.next()).rejects.toThrow('hub not reachable')
++  })
++
++  it('keeps a Session that its owner replaces during prepare, and reports one that is gone afterwards', async () => {
++    const { ctx, controller, owner } = await setup()
++    const sessionId = SessionId('listed-thread')
++    const put = (turns: number): (() => void) => {
++      const session = ctx.sessions.prepare(sessionId, { meta: { cwd: '/workspace' } })
++      const detach = ctx.sessions.enter(session)
++      ctx.sessions.announce(session)
++      for (let turn = 1; turn <= turns; turn++) session.append('turn/start', { turn })
++      return detach
++    }
++    let detach = put(1)
++    const removed = vi.fn()
++    const added = vi.fn()
++    ctx.on('api-session/removed', removed)
++    ctx.on('api-session/added', added)
++    const prepare = vi.fn(() => {
++      detach()
++      detach = put(3)
++      return Promise.resolve()
++    })
++    controller.registerExternalThreads({ ...owner, owns: id => id === sessionId, prepare })
++
++    const abort = new AbortController()
++    const iterator = controller.follow({ address: { kind: 'session', sessionId } }, abort.signal)[Symbol.asyncIterator]()
++    const first = await iterator.next()
++    expect(first.value).toMatchObject({ type: 'snapshot' })
++    expect((first.value as { records: unknown[] }).records).toHaveLength(3)
++    expect(removed).not.toHaveBeenCalled()
++    expect(added).toHaveBeenCalledWith(expect.objectContaining({ sessionId }))
++    abort.abort()
++    await iterator.next()
++
++    prepare.mockImplementationOnce(() => {
++      detach()
++      return Promise.resolve()
++    })
++    const gone = controller.follow({ address: { kind: 'session', sessionId } }, new AbortController().signal)[Symbol.asyncIterator]()
++    await expect(gone.next()).rejects.toBeInstanceOf(RemoteError)
++    expect(removed).toHaveBeenCalledExactlyOnceWith(sessionId)
++  })
++
+   it('stops routing to an owner once its registration is disposed', async () => {
+     const { controller, sessionId, owner } = await setup()
+     const dispose = controller.registerExternalThreads(owner)
+-- 
+2.54.0 (Apple Git-157)
+

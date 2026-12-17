@@ -1,0 +1,31 @@
+{
+  "name": "@hub/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "hubctl": "./bin/hubctl.js",
+    "hubd": "./bin/hubd.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hub/protocol": "workspace:*",
+    "ws": "^8.23.0"
+  },
+  "optionalDependencies": {
+    "@hub/daemon": "workspace:*",
+    "@hub/driver-claude": "workspace:*",
+    "@hub/driver-codex": "workspace:*",
+    "@hub/driver-acp": "workspace:*",
+    "@hub/driver-dsh": "workspace:*"
+  }
+}

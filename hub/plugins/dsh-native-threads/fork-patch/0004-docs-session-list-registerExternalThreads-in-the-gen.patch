@@ -1,0 +1,129 @@
+From a490a6f2a7b69855677bbfed094b8d576b529460 Mon Sep 17 00:00:00 2001
+From: cmsflash <cmsflash@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 17:08:57 -0800
+Subject: [PATCH 4/6] docs(session): list registerExternalThreads in the
+ generated catalogs
+
+Bring the generated Cordis catalog, the model-facing API catalog and the
+Session subsystem page up to date with the external-thread hand-over added
+in the three preceding commits, and name the owner of ExternalThreadOwner
+for the catalog's type links.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ docs/subsystems/session.md                       |  9 ++++++++-
+ docs/subsystems/session.zh.md                    |  9 ++++++++-
+ .../extensions/tool-cordis/src/api-catalog.ts    | 16 +++++++++++++++-
+ scripts/gen-cordis-catalog.ts                    |  1 +
+ 4 files changed, 32 insertions(+), 3 deletions(-)
+
+diff --git a/docs/subsystems/session.md b/docs/subsystems/session.md
+index 3a9b15d686..754152271f 100644
+--- a/docs/subsystems/session.md
++++ b/docs/subsystems/session.md
+@@ -902,6 +902,13 @@ Host service backing the generated `ctx.remote.session` namespace.
+  */
+ resolveAgent(sessionId: SessionId): Promise<ApiSessionAgentResult>
+ 
++/**
++ * Route prompt and cancel for the owner's Sessions to the owner instead of an Agent.
++ * @param owner - keeper of live Sessions for threads that run outside the Harness.
++ * @returns the disposer that removes the owner.
++ */
++registerExternalThreads(owner: ExternalThreadOwner): () => void
++
+ /**
+  * Inspect one attached or persisted Session without activating its Agent.
+  * @param sessionId - durable Session identity.
+@@ -933,7 +940,7 @@ inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspectio
+  * @param request - optional blank Session to reuse, location, and Agent preset.
+  * @returns the created or reused Session identity and its preset when configured.
+  */
+-@Remote('create') create(request: SessionCreateRequest): Promise<SessionCreateValue>
++@Remote('create') async create(request: SessionCreateRequest): Promise<SessionCreateValue>
+ 
+ /**
+  * Select one Session-local model after explicitly resuming the Session; save the default in the background.
+diff --git a/docs/subsystems/session.zh.md b/docs/subsystems/session.zh.md
+index a11a4885ce..46ce39918b 100644
+--- a/docs/subsystems/session.zh.md
++++ b/docs/subsystems/session.zh.md
+@@ -906,6 +906,13 @@ Host service backing the generated `ctx.remote.session` namespace.
+  */
+ resolveAgent(sessionId: SessionId): Promise<ApiSessionAgentResult>
+ 
++/**
++ * Route prompt and cancel for the owner's Sessions to the owner instead of an Agent.
++ * @param owner - keeper of live Sessions for threads that run outside the Harness.
++ * @returns the disposer that removes the owner.
++ */
++registerExternalThreads(owner: ExternalThreadOwner): () => void
++
+ /**
+  * Inspect one attached or persisted Session without activating its Agent.
+  * @param sessionId - durable Session identity.
+@@ -937,7 +944,7 @@ inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspectio
+  * @param request - optional blank Session to reuse, location, and Agent preset.
+  * @returns the created or reused Session identity and its preset when configured.
+  */
+-@Remote('create') create(request: SessionCreateRequest): Promise<SessionCreateValue>
++@Remote('create') async create(request: SessionCreateRequest): Promise<SessionCreateValue>
+ 
+ /**
+  * Select one Session-local model after explicitly resuming the Session; save the default in the background.
+diff --git a/packages/extensions/tool-cordis/src/api-catalog.ts b/packages/extensions/tool-cordis/src/api-catalog.ts
+index 9e0ee80ca5..2ce3d62858 100644
+--- a/packages/extensions/tool-cordis/src/api-catalog.ts
++++ b/packages/extensions/tool-cordis/src/api-catalog.ts
+@@ -2031,6 +2031,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
+         parameters: [{ name: 'sessionId', description: 'Session identity whose Agent owns the operation.' }],
+         returns: 'the live Agent or the stable Session-domain failure.',
+       },
++      {
++        signature: 'registerExternalThreads(owner: ExternalThreadOwner): () => void',
++        description: 'Route prompt and cancel for the owner\'s Sessions to the owner instead of an Agent.',
++        parameters: [{ name: 'owner', description: 'keeper of live Sessions for threads that run outside the Harness.' }],
++        returns: 'the disposer that removes the owner.',
++      },
+       {
+         signature: 'inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspection>',
+         description: 'Inspect one attached or persisted Session without activating its Agent.',
+@@ -2050,7 +2056,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
+         returns: 'authorized bounded Session search results.',
+       },
+       {
+-        signature: '@Remote(\'create\') create(request: SessionCreateRequest): Promise<SessionCreateValue>',
++        signature: '@Remote(\'create\') async create(request: SessionCreateRequest): Promise<SessionCreateValue>',
+         description: 'Create one ordinary Session for a new conversation, reusing the named blank Session while it is reusable.',
+         parameters: [{ name: 'request', description: 'optional blank Session to reuse, location, and Agent preset.' }],
+         returns: 'the created or reused Session identity and its preset when configured.',
+@@ -5438,6 +5444,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+     name: 'EveryScheduleRecord',
+     declaration: 'export interface EveryScheduleRecord {\n    readonly id: ScheduleId;\n    readonly kind: \'every\';\n    readonly title: string;\n    readonly prompt: string;\n    readonly everySeconds: number;\n    readonly scheduledAt: string;\n}',
+   },
++  {
++    name: 'ExternalThreadCreateRequest',
++    declaration: 'export interface ExternalThreadCreateRequest {\n    readonly cwd: string;\n    readonly sessionId?: SessionId;\n}',
++  },
++  {
++    name: 'ExternalThreadOwner',
++    declaration: 'export interface ExternalThreadOwner {\n    owns(sessionId: SessionId): boolean;\n    prompt(request: SessionPromptRequest, signal: AbortSignal): Promise<void>;\n    cancel(sessionId: SessionId): void;\n    create?(request: ExternalThreadCreateRequest): Promise<SessionId | undefined>;\n    prepare?(sessionId: SessionId, signal: AbortSignal): Promise<void>;\n}',
++  },
+   {
+     name: 'FeedbackCategory',
+     declaration: 'export type FeedbackCategory = \'task-result\' | \'instruction-following\' | \'product-interaction\' | \'service-stability\' | \'resource-cost\' | \'security-privacy-permission\' | \'other\';',
+diff --git a/scripts/gen-cordis-catalog.ts b/scripts/gen-cordis-catalog.ts
+index 14c6211a37..52fe39d0ae 100644
+--- a/scripts/gen-cordis-catalog.ts
++++ b/scripts/gen-cordis-catalog.ts
+@@ -865,6 +865,7 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
+ 
+ /** Project types deliberately documented outside the subsystems catalog. */
+ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
++  ExternalThreadOwner: 'the external-thread hand-over is owned by packages/api/session-controller/README.md',
+   ProductEvent: 'Desktop event fields are owned by packages/client/product-analytics/README.md and src/events.ts',
+   ConnectionFetchHandler: 'shared Fetch dispatch is owned by packages/client/connection/src/rpc.ts',
+   ConnectionRequestRejection: 'transport rejection status is owned by packages/client/connection/src/rpc.ts',
+-- 
+2.54.0 (Apple Git-157)
+

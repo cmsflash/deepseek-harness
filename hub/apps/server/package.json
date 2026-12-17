@@ -1,0 +1,11 @@
+{
+  "name": "@hub/server",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": { ".": { "types": "./src/index.ts", "default": "./src/index.ts" } },
+  "scripts": { "start": "tsx src/main.ts", "test": "vitest run" },
+  "dependencies": {
+    "@hub/protocol": "workspace:*", "@hub/hub": "workspace:*", "@hub/store": "workspace:*",
+    "@hub/runtime": "workspace:*", "@hub/providers": "workspace:*", "@hub/convert": "workspace:*", "ws": "^8.23.0"
+  }
+}

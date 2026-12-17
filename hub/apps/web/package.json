@@ -1,0 +1,10 @@
+{
+  "name": "@hub/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": { "types": "./src/api.ts", "default": "./src/api.ts" } },
+  "scripts": { "dev": "vite", "build": "vite build", "typecheck": "tsc --noEmit -p ." },
+  "dependencies": { "@hub/protocol": "workspace:*", "preact": "^11.2.0" },
+  "devDependencies": { "vite": "^8.3.8", "@preact/preset-vite": "^2.10.6" }
+}

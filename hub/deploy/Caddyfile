@@ -1,0 +1,41 @@
+# Caddy gets and renews a Let's Encrypt cert for {$HUB_DOMAIN} automatically.
+{
+	email {$ACME_EMAIL}
+}
+
+{$HUB_DOMAIN} {
+	encode zstd gzip
+
+	# First-run setup claims the hub for whoever calls it first, so the public side refuses it except from
+	# SETUP_ALLOW_IPS (default: loopback only, i.e. nobody through Caddy). Normal path: an SSH tunnel to the
+	# hub's loopback port 8787 (deploy/README.md, "First run"). Caddy normalizes the path before matching.
+	@setup {
+		path /api/auth/setup /api/auth/setup/*
+		not remote_ip {$SETUP_ALLOW_IPS:127.0.0.1/32}
+	}
+	respond @setup "Setup is only available through an SSH tunnel; see deploy/README.md" 403
+
+	# WebSockets (/daemon, /ws) and streaming MCP (/mcp) need no buffering and long timeouts.
+	@stream path /daemon /daemon/* /ws /ws/* /mcp /mcp/*
+	reverse_proxy @stream hub:8787 {
+		flush_interval -1
+		transport http {
+			read_timeout 0
+			write_timeout 0
+		}
+	}
+
+	reverse_proxy hub:8787
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

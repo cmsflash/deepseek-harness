@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Agent Hub daemon (hubd) as a per-user LaunchAgent on macOS.
+  Install: deploy/launchd/install.sh  (pairs the machine, fills the placeholders and loads it)
+  Runs as YOU (not root) so it sees your ~/.claude, ~/.codex logins, local MCP servers and Chrome.
+  daemon.json holds this machine's key; Umask 077 (63) keeps everything hubd writes private.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.agenthub.hubd</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>__HUBD_BIN__</string>
+		<string>run</string>
+		<string>--config</string>
+		<string>__HOME__/.config/agent-hub/daemon.json</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>__PATH__</string>
+	</dict>
+	<key>WorkingDirectory</key>
+	<string>__HOME__</string>
+	<key>Umask</key>
+	<integer>63</integer>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>StandardOutPath</key>
+	<string>__HOME__/Library/Logs/agent-hub/hubd.log</string>
+	<key>StandardErrorPath</key>
+	<string>__HOME__/Library/Logs/agent-hub/hubd.err.log</string>
+</dict>
+</plist>

@@ -1,0 +1,10 @@
+node_modules
+dist
+*.tsbuildinfo
+.data
+
+lib/
+.env
+_support/
+decisions.md
+*.jpg

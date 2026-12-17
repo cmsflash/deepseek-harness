@@ -1,0 +1,26 @@
+{
+  "name": "@hub/hub",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "bin": {
+    "hub": "./src/main.ts"
+  },
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hub/protocol": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "ws": "^8.23.0",
+    "@hub/store": "workspace:*",
+    "@hub/runtime": "workspace:*",
+    "@hub/providers": "workspace:*"
+  }
+}

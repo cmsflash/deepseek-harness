@@ -1,0 +1,28 @@
+{
+  "name": "@dsh-external/dsh-native-threads",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Native Claude Code and Codex threads from Agent Hub as first-class threads in the DeepSeek Harness: same list, same conversation view, nothing wrapped around the native session",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "README.md",
+    "fork-patch"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "build": "node build.mjs"
+  }
+}

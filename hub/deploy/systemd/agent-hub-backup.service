@@ -1,0 +1,24 @@
+# Nightly backup (with agent-hub-backup.timer): hub data (hub.db snapshot, blobs/, vault.json) and, if
+# WORKDIR_CIPHER_DIR is set, the gocryptfs CIPHERTEXT of the m_hub work folder. Runs as root so it can read both;
+# backup.sh refuses to read any gocryptfs plaintext view. Settings in /etc/agent-hub/backup.env (chmod 600), e.g.
+# for the Docker hub:
+#   HUB_DATA_DIR=/var/lib/docker/volumes/agent-hub_hub-data/_data
+#   WORKDIR_CIPHER_DIR=/srv/agent-hub/crypt/work
+#   RESTIC_REPOSITORY=sftp:backup@example.net:/agent-hub
+#   RESTIC_PASSWORD_FILE=/etc/agent-hub/restic.pass
+# Needs sqlite3 on the host (apt install sqlite3), and restic or rclone for off-site copies.
+[Unit]
+Description=Agent Hub backup (hub data + work-folder ciphertext)
+After=docker.service agent-hub.service
+
+[Service]
+Type=oneshot
+Environment=HUB_DATA_DIR=/var/lib/agent-hub BACKUP_DIR=/var/backups/agent-hub
+# Settings in this file override the line above.
+EnvironmentFile=-/etc/agent-hub/backup.env
+ExecStart=/opt/agent-hub/deploy/backup.sh
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+PrivateTmp=true
+NoNewPrivileges=true

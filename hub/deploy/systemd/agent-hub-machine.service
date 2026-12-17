@@ -1,0 +1,44 @@
+# The VPS's own machine m_hub: hubd on the HOST (preferred over the Docker `machine` profile). Native agents run
+# as the user m_hub with HOME, TMPDIR and checkouts inside the gocryptfs plaintext view /srv/agent-hub/work, so
+# their transcripts, plan logins and the machine key are only ever written to disk encrypted.
+# One-time setup (details in deploy/README.md, "m_hub on the host"):
+#   sudo useradd --system --home-dir /srv/agent-hub/work/home --shell /bin/bash m_hub
+#   sudo apt install gocryptfs fuse3 && sudo /opt/agent-hub/deploy/workdir-crypt.sh init && sudo /opt/agent-hub/deploy/workdir-crypt.sh mount
+#   sudo cp /opt/agent-hub/deploy/systemd/agent-hub-machine.service /etc/systemd/system/ && sudo systemctl daemon-reload
+#   PWA Settings -> "Pair a machine" (or hubctl pair-code), then (the hub derives the id m_<name>, so --name hub gives m_hub):
+#   sudo -u m_hub env HOME=/srv/agent-hub/work/home /opt/agent-hub/deploy/docker/entrypoint.sh hubd pair 123456 \
+#     --hub http://127.0.0.1:8787 --name hub
+# After every reboot: sign in to the PWA (unlocks the hub), then `sudo /opt/agent-hub/deploy/workdir-crypt.sh mount`,
+# which asks for the work-folder password and starts this unit. `... workdir-crypt.sh unmount` stops it first.
+# There is no need to `enable` it: while the folder is not mounted the conditions below skip it.
+[Unit]
+Description=Agent Hub machine daemon for the VPS itself (m_hub)
+After=network-online.target docker.service agent-hub.service
+Wants=network-online.target
+# Paired and mounted (as root PID 1 sees the mount through -allow_other); otherwise skipped, not failed.
+ConditionPathExists=/srv/agent-hub/work/home/.config/agent-hub/daemon.json
+
+[Service]
+Type=simple
+User=m_hub
+Group=m_hub
+Environment=HOME=/srv/agent-hub/work/home
+Environment=TMPDIR=/srv/agent-hub/work/tmp
+Environment=HUB_URL=http://127.0.0.1:8787
+Environment=WORKDIR_MOUNT=/srv/agent-hub/work
+Environment=HUB_REQUIRE_WORKDIR=/srv/agent-hub/work
+# Optional: PATH for the agent CLIs, API keys for ACP agents.
+EnvironmentFile=-/etc/agent-hub/machine.env
+# Refuse to start unless a live gocryptfs mount is there (exit 3 = skip, so no restart loop).
+ExecCondition=/opt/agent-hub/deploy/workdir-crypt.sh status --quiet
+ExecStart=/opt/agent-hub/deploy/docker/entrypoint.sh hubd run
+Restart=always
+RestartSec=5
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

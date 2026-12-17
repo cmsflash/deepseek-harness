@@ -1,0 +1,8 @@
+# One bundle row: the Host plugin that puts the hub's native threads into the harness's thread store.
+# `sessionEnv` names the environment variable holding a hub session; the value never appears in this file.
+- insert:
+    - id: native-threads
+      name: '@dsh-external/dsh-native-threads'
+      config:
+        hubUrl: http://127.0.0.1:18470
+        sessionEnv: HUB_SESSION

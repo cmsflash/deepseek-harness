@@ -1,0 +1,235 @@
+From fc4b6fade206e13f388a7f451cd8ba96d56658b1 Mon Sep 17 00:00:00 2001
+From: cmsflash <cmsflash@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 16:43:59 -0800
+Subject: [PATCH 2/6] feat(session-controller): let the owner of a directory
+ start its new Sessions
+
+Offer each session.create call to the external-thread owners before an Agent
+is created. An owner that serves the request's directory returns a live
+Session it placed in ctx.sessions; the controller attaches it to the
+request's Workspace and creates no Agent. Requests no owner serves take the
+ordinary path unchanged.
+
+This is how "New Session" in a group of native threads starts a native
+thread instead of a Harness thread.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../api/session-controller/README.i18n.yaml   |  4 +-
+ packages/api/session-controller/README.md     |  2 +-
+ packages/api/session-controller/README.zh.md  |  2 +-
+ packages/api/session-controller/src/index.ts  | 56 ++++++++++++++++++-
+ .../tests/external-threads.host.spec.ts       | 53 +++++++++++++++++-
+ 5 files changed, 109 insertions(+), 8 deletions(-)
+
+diff --git a/packages/api/session-controller/README.i18n.yaml b/packages/api/session-controller/README.i18n.yaml
+index cddb94f09c..de1f7fd55c 100644
+--- a/packages/api/session-controller/README.i18n.yaml
++++ b/packages/api/session-controller/README.i18n.yaml
+@@ -15,8 +15,8 @@
+   en: 1fdf707322fb6996
+   zh: 0204f7e9d4aa3cce
+ /session-controller/use-this-package:
+-  en: 876db85f045f43cc
+-  zh: 501889552507bdd0
++  en: 803c2595ad38e3ae
++  zh: f6fd1ebe48935188
+ /session-controller/client-references:
+   en: 41bdda1ac32df558
+   zh: aa5d0e325924066b
+diff --git a/packages/api/session-controller/README.md b/packages/api/session-controller/README.md
+index b3b2eedcb1..a933b298ba 100644
+--- a/packages/api/session-controller/README.md
++++ b/packages/api/session-controller/README.md
+@@ -55,7 +55,7 @@ Client list rows and resident Sessions use the current `sessionListMetadata` pro
+ 
+ Client list refreshes retain unchanged row objects and reuse the items array when order and values match. Each row's `retainedBy` contains positive local reference-source counts; Host metadata refreshes cannot overwrite them. Cache membership checks use a per-refresh ID set, so reconciliation grows linearly with the current list and retained cache sizes. Host summary updates replace running and Agent availability; local create/fork responses only fill missing metadata on existing rows. Removed ordinary Sessions retain projection stores only when their catalogs contain children.
+ 
+-`registerExternalThreads(owner)` routes `session.prompt` and `session.cancel` for the owner's Sessions to the owner instead of an Agent. It serves threads that run outside the Harness, such as native Claude Code or Codex sessions: the owner keeps one live Session per thread in `ctx.sessions`, built from the outside transcript, which list, history, follow, and projections already serve like any live Session. Prompt content is validated before the owner sees it, an owner failure is reported as `session/agent-busy`, and no Agent is created or resumed. Queue edits, model selection, rename, fork, and attachments still address an Agent and therefore fail for such a Session.
++`registerExternalThreads(owner)` routes `session.prompt` and `session.cancel` for the owner's Sessions to the owner instead of an Agent. It serves threads that run outside the Harness, such as native Claude Code or Codex sessions: the owner keeps one live Session per thread in `ctx.sessions`, built from the outside transcript, which list, history, follow, and projections already serve like any live Session. Prompt content is validated before the owner sees it, an owner failure is reported as `session/agent-busy`, and no Agent is created or resumed. An owner with `create` is also offered every `session.create` call: when it serves the request's directory it returns a live Session it placed in `ctx.sessions`, which the controller attaches to the request's Workspace without creating an Agent; when it returns `undefined` the ordinary path runs. Queue edits, model selection, rename, fork, and attachments still address an Agent and therefore fail for such a Session.
+ 
+ Background-job rows and observation streams belong to [`dsh-api-job-controller`](../job-controller/README.md); the control stream carries projections only.
+ 
+diff --git a/packages/api/session-controller/README.zh.md b/packages/api/session-controller/README.zh.md
+index 82b1c58e27..1f0e2da6b6 100644
+--- a/packages/api/session-controller/README.zh.md
++++ b/packages/api/session-controller/README.zh.md
+@@ -55,7 +55,7 @@ Client 列表行和驻留 Session 使用当前 `sessionListMetadata` 投影纠
+ 
+ Client 列表刷新保留未变化的行对象，并在顺序和值均相同时复用条目数组。每行的 `retainedBy` 包含正数的本地引用来源计数，Host 元数据刷新不能覆盖它们。缓存成员检查使用每次刷新构建的 ID 集合，因此对账成本随当前列表和保留缓存的规模线性增长。 Host 摘要更新会替换运行状态与 Agent 可用性；本地 create/fork 响应只补充已有行缺失的元数据。普通 Session 被移除后，仅在目录仍有子项时保留其投影 store。
+ 
+-`registerExternalThreads(owner)` 把属于该 owner 的 Session 的 `session.prompt` 与 `session.cancel` 交给 owner 处理，而不是交给 Agent。它服务于在 Harness 之外运行的线程，例如原生的 Claude Code 或 Codex 会话：owner 为每个线程在 `ctx.sessions` 中保留一个由外部记录构建的 live Session，列表、历史、follow 与投影已经像对待任何 live Session 一样提供它。提示内容在 owner 看到之前完成校验，owner 的失败以 `session/agent-busy` 报告，并且不会创建或恢复任何 Agent。队列编辑、模型选择、重命名、fork 与附件仍然面向 Agent，因此对这类 Session 会失败。
++`registerExternalThreads(owner)` 把属于该 owner 的 Session 的 `session.prompt` 与 `session.cancel` 交给 owner 处理，而不是交给 Agent。它服务于在 Harness 之外运行的线程，例如原生的 Claude Code 或 Codex 会话：owner 为每个线程在 `ctx.sessions` 中保留一个由外部记录构建的 live Session，列表、历史、follow 与投影已经像对待任何 live Session 一样提供它。提示内容在 owner 看到之前完成校验，owner 的失败以 `session/agent-busy` 报告，并且不会创建或恢复任何 Agent。带有 `create` 的 owner 还会收到每一次 `session.create` 调用：当请求的目录由它服务时，它返回一个已放入 `ctx.sessions` 的 live Session，控制器将其挂接到请求的 Workspace 而不创建 Agent；当它返回 `undefined` 时，走普通路径。队列编辑、模型选择、重命名、fork 与附件仍然面向 Agent，因此对这类 Session 会失败。
+ 
+ 后台 job 的名册行与观测流属于 [`dsh-api-job-controller`](../job-controller/README.zh.md)；控制流只承载投影。
+ 
+diff --git a/packages/api/session-controller/src/index.ts b/packages/api/session-controller/src/index.ts
+index 90fc102bb5..ecfabe8812 100644
+--- a/packages/api/session-controller/src/index.ts
++++ b/packages/api/session-controller/src/index.ts
+@@ -132,6 +132,22 @@ export interface ExternalThreadOwner {
+   prompt(request: SessionPromptRequest, signal: AbortSignal): Promise<void>
+   /** Ask the outside thread to stop its running turn. */
+   cancel(sessionId: SessionId): void
++  /**
++   * Start a thread in a directory this owner serves. `session.create` offers every new Session to each owner before
++   * it creates an Agent. An owner that serves `cwd` puts a live Session with that `cwd` into `ctx.sessions` and
++   * returns its id, reusing its own still-blank Session for the directory when it has one; the Harness then attaches
++   * the Session to the request's Workspace and creates no Agent. An owner that does not serve `cwd` returns
++   * `undefined`.
++   */
++  create?(request: ExternalThreadCreateRequest): Promise<SessionId | undefined>
++}
++
++/** One `session.create` call offered to an {@link ExternalThreadOwner}. */
++export interface ExternalThreadCreateRequest {
++  /** Canonical directory of the request's Workspace, or the directory the request named. */
++  readonly cwd: string
++  /** Session the Client asked to reuse, when it named one. */
++  readonly sessionId?: SessionId
+ }
+ 
+ /** Host service backing the generated `ctx.remote.session` namespace. */
+@@ -338,8 +354,44 @@ export class SessionController extends TypertRemoteService {
+    * @returns the created or reused Session identity and its preset when configured.
+    */
+   @Remote('create')
+-  create(request: SessionCreateRequest): Promise<SessionCreateValue> {
+-    return this.commands.create(request)
++  async create(request: SessionCreateRequest): Promise<SessionCreateValue> {
++    return await this.createExternal(request) ?? await this.commands.create(request)
++  }
++
++  /**
++   * Offer a new Session to the external-thread owners. Requests the ordinary path rejects or resolves to the default
++   * directory are left to it.
++   */
++  private async createExternal(request: SessionCreateRequest): Promise<SessionCreateValue | undefined> {
++    if (this.externalOwners.size === 0) return undefined
++    if (request.workspaceId !== undefined && request.cwd !== undefined) return undefined
++    const workspace = request.workspaceId === undefined ? undefined : this.ctx.workspaceRegistry.get(request.workspaceId)
++    if (request.workspaceId !== undefined && workspace === undefined) return undefined
++    const cwd = workspace?.path ?? request.cwd
++    if (cwd === undefined) return undefined
++    for (const owner of this.externalOwners) {
++      if (owner.create === undefined) continue
++      let sessionId: SessionId | undefined
++      try {
++        sessionId = await owner.create({ cwd, ...(request.sessionId === undefined ? {} : { sessionId: request.sessionId }) })
++      } catch (error) {
++        throw new RemoteError('session/agent-busy', 'session creation rejected', { reason: String(error) })
++      }
++      if (sessionId === undefined) continue
++      if (workspace !== undefined) {
++        try {
++          await workspace.attachSession(sessionId)
++        } catch (error) {
++          throw new RemoteError(
++            'session/workspace-attach-failed',
++            `session "${sessionId}" was created but could not attach to workspace "${workspace.id}": ${String(error)}`,
++            { sessionId, workspaceId: workspace.id },
++          )
++        }
++      }
++      return { sessionId }
++    }
++    return undefined
+   }
+ 
+   /**
+diff --git a/packages/api/session-controller/tests/external-threads.host.spec.ts b/packages/api/session-controller/tests/external-threads.host.spec.ts
+index 67095cac31..737e56e68b 100644
+--- a/packages/api/session-controller/tests/external-threads.host.spec.ts
++++ b/packages/api/session-controller/tests/external-threads.host.spec.ts
+@@ -3,8 +3,9 @@ import AgentRegistry from '@deepseek-ai/dsh-agent'
+ import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+ import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+ import { describe, expect, it, vi } from 'vitest'
+-import type { ExternalThreadOwner } from '../src/index.ts'
++import type { ExternalThreadCreateRequest, ExternalThreadOwner } from '../src/index.ts'
+ import type { SessionPromptRequest, SessionRequestId } from '../src/types.ts'
++import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
+ import { createSessionTestController, testSessionPersistence } from './test-remote.ts'
+ 
+ const defaults = {
+@@ -23,6 +24,12 @@ async function setup() {
+     bindPrompt: () => ({ commit: () => {}, [Symbol.dispose]: () => {} }),
+     retirePrompt: () => {},
+   } as never)
++  const workspace = { id: 'workspace-served', path: '/served', sessionIds: [], attachSession: vi.fn(() => Promise.resolve()) }
++  ctx.provide('workspaceRegistry', {
++    get: (id: string) => id === workspace.id ? workspace : undefined,
++    list: () => [],
++    archivedSessionIds: [],
++  } as never)
+   const controller = createSessionTestController(ctx, defaults)
+   const sessionId = SessionId('outside-thread')
+   ctx.sessions.create(sessionId, { meta: { cwd: '/workspace' } })
+@@ -30,6 +37,7 @@ async function setup() {
+     owns: vi.fn((id: SessionId) => id === sessionId),
+     prompt: vi.fn(() => Promise.resolve()),
+     cancel: vi.fn(),
++    create: vi.fn(({ cwd }: ExternalThreadCreateRequest) => Promise.resolve(cwd === '/served' ? sessionId : undefined)),
+   } satisfies ExternalThreadOwner
+   const request = (text: string): SessionPromptRequest => ({
+     requestId: 'request-1' as SessionRequestId,
+@@ -37,7 +45,7 @@ async function setup() {
+     mode: 'queue',
+     content: [{ type: 'text', text }],
+   })
+-  return { ctx, controller, sessionId, owner, request }
++  return { ctx, controller, sessionId, owner, request, workspace }
+ }
+ 
+ describe('SessionController external threads', () => {
+@@ -67,6 +75,47 @@ describe('SessionController external threads', () => {
+     expect(failure).toMatchObject({ code: 'session/agent-busy', details: { reason: 'Error: machine offline' } })
+   })
+ 
++  it('lets the owner of a directory start the new Session, attaches it to the Workspace, and creates no Agent', async () => {
++    const { ctx, controller, sessionId, owner, workspace } = await setup()
++    controller.registerExternalThreads(owner)
++
++    await expect(controller.create({ workspaceId: workspace.id as WorkspaceId })).resolves.toEqual({ sessionId })
++    expect(owner.create).toHaveBeenCalledExactlyOnceWith({ cwd: '/served' })
++    expect(workspace.attachSession).toHaveBeenCalledExactlyOnceWith(sessionId)
++    expect(ctx.agents.get(sessionId)).toBeUndefined()
++
++    const named = SessionId('blank-to-reuse')
++    await expect(controller.create({ cwd: '/served', sessionId: named })).resolves.toEqual({ sessionId })
++    expect(owner.create).toHaveBeenLastCalledWith({ cwd: '/served', sessionId: named })
++    expect(workspace.attachSession).toHaveBeenCalledTimes(1)
++  })
++
++  it('leaves a directory no owner serves to the ordinary path', async () => {
++    const { controller, owner } = await setup()
++    controller.registerExternalThreads(owner)
++
++    // No Agent factory is mounted here, so reaching the ordinary path shows as its own rejection.
++    const failure = await controller.create({ cwd: '/elsewhere' }).catch((error: unknown) => error)
++    expect(owner.create).toHaveBeenCalledExactlyOnceWith({ cwd: '/elsewhere' })
++    expect(failure).toBeInstanceOf(RemoteError)
++    expect(failure).not.toMatchObject({ code: 'session/agent-busy' })
++  })
++
++  it('reports an owner that fails to start a thread, and a failed Workspace attach', async () => {
++    const { controller, owner, workspace, sessionId } = await setup()
++    controller.registerExternalThreads(owner)
++
++    owner.create.mockRejectedValueOnce(new Error('machine offline'))
++    await expect(controller.create({ cwd: '/served' })).rejects.toMatchObject({
++      code: 'session/agent-busy', details: { reason: 'Error: machine offline' },
++    })
++
++    workspace.attachSession.mockRejectedValueOnce(new Error('cwd differs'))
++    await expect(controller.create({ workspaceId: workspace.id as WorkspaceId })).rejects.toMatchObject({
++      code: 'session/workspace-attach-failed', details: { sessionId, workspaceId: workspace.id },
++    })
++  })
++
+   it('stops routing to an owner once its registration is disposed', async () => {
+     const { controller, sessionId, owner } = await setup()
+     const dispose = controller.registerExternalThreads(owner)
+-- 
+2.54.0 (Apple Git-157)
+

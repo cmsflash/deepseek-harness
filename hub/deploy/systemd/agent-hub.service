@@ -1,0 +1,36 @@
+# Agent Hub *hub server* without Docker (system service). Docker compose is the default path; use this
+# only on a bare VPS. Expects a checkout with `pnpm install` done in /opt/agent-hub and a system user `agenthub`
+# (not the m_hub user that runs agents). /etc/agent-hub/hub.env (chmod 600):
+#   HUB_ORIGIN=https://hub.example.com      the URL you open: passkey RP id + Secure session cookie
+#   plus the pay-per-token API keys you use. No tokens: the hub boots LOCKED and the owner unlocks it by signing in.
+# Data (hub.db, blobs/, vault.json) lives in /var/lib/agent-hub; back it up with agent-hub-backup.timer.
+[Unit]
+Description=Agent Hub server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=agenthub
+Group=agenthub
+WorkingDirectory=/opt/agent-hub
+EnvironmentFile=/etc/agent-hub/hub.env
+Environment=NODE_ENV=production HUB_PORT=8787 HUB_HOST=127.0.0.1 HUB_DATA_DIR=/var/lib/agent-hub HUB_DB=/var/lib/agent-hub/hub.db HUB_APP_DIR=/opt/agent-hub HUB_WEB_DIR=/opt/agent-hub/apps/web/dist
+# Behind the distro Caddy on this host: client IPs (rate limits) and https come from X-Forwarded-*.
+Environment=HUB_TRUST_PROXY=1
+ExecStart=/opt/agent-hub/deploy/docker/entrypoint.sh hub
+StateDirectory=agent-hub
+StateDirectoryMode=0700
+UMask=0077
+# The unlocked hub holds the data key in memory: no core dumps.
+LimitCORE=0
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/agent-hub
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

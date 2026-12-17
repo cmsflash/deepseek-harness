@@ -1,0 +1,16 @@
+# BuildKit reads <Dockerfile>.dockerignore for `docker build -f deploy/Dockerfile .` (repo-root context).
+# Keep local data and secrets out of image layers.
+**/node_modules
+**/dist
+.git
+**/.env
+deploy/.env
+**/.data
+**/vault.json
+**/gocryptfs.conf
+**/*.sqlite
+**/*.sqlite-*
+**/*.db
+**/*.db-*
+**/backups
+**/.DS_Store

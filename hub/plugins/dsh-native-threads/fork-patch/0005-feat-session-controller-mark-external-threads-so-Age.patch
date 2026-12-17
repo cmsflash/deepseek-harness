@@ -1,0 +1,801 @@
+From b63c606ac301e61e2c9e6fbe397ab4e803c6d7fa Mon Sep 17 00:00:00 2001
+From: cmsflash <cmsflash@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 17:13:41 -0800
+Subject: [PATCH 5/6] feat(session-controller): mark external threads so
+ Agent-bound controls leave them alone
+
+Each list entry of a Session kept by an external-thread owner now carries
+`external`, with the owner's optional label for what runs the thread
+("Claude Code on mac"). Clients read it through ctx.sessions.externalThread().
+
+The composer's model seat shows that label instead of the picker, /model is
+unavailable there, and the permission seat renders nothing: no Agent of this
+Harness runs such a thread, so neither control applied to it.
+
+Generated catalogs and the persistence schema are regenerated for the new
+field and method.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ docs/event-producer-consumer.md               | 10 +++++-----
+ docs/event-producer-consumer.zh.md            | 10 +++++-----
+ docs/persistence-catalog.i18n.yaml            |  8 ++++----
+ docs/persistence-catalog.md                   |  4 ++--
+ docs/persistence-catalog.zh.md                |  4 ++--
+ docs/persistence-schema.json                  |  4 ++--
+ .../api/session-controller/README.i18n.yaml   |  4 ++--
+ packages/api/session-controller/README.md     |  2 +-
+ packages/api/session-controller/README.zh.md  |  2 +-
+ .../src/client/contract/sessions.ts           |  8 ++++++++
+ .../src/client/sessions/manager.ts            | 13 ++++++++++++-
+ .../src/client/sessions/service.ts            | 10 ++++++++++
+ packages/api/session-controller/src/index.ts  | 12 +++++++++++-
+ packages/api/session-controller/src/list.ts   |  8 +++++++-
+ packages/api/session-controller/src/types.ts  |  5 +++++
+ .../tests/external-threads.host.spec.ts       | 19 +++++++++++++++++++
+ .../conversation-registry.client.spec.ts      |  1 +
+ .../ui-model-selection/README.i18n.yaml       |  4 ++--
+ packages/client/ui-model-selection/README.md  |  1 +
+ .../client/ui-model-selection/README.zh.md    |  1 +
+ .../src/client/ModelSelect.module.css         | 14 ++++++++++++++
+ .../src/client/ModelSelect.tsx                |  4 ++--
+ .../ui-model-selection/src/client/index.ts    |  9 +++++++--
+ .../ui-model-selection/src/client/slots.ts    |  2 ++
+ .../tests/browser-plugin.client.spec.ts       |  2 ++
+ .../tests/model-select.client.spec.tsx        | 19 +++++++++++++++++++
+ .../ui-permission-presets/README.i18n.yaml    |  4 ++--
+ .../client/ui-permission-presets/README.md    |  1 +
+ .../client/ui-permission-presets/README.zh.md |  1 +
+ .../src/client/PermissionSelect.tsx           |  6 ++++--
+ .../ui-permission-presets/src/client/index.ts |  1 +
+ .../tests/browser-plugin.client.spec.ts       |  1 +
+ .../tests/permission-select.client.spec.tsx   |  7 +++++++
+ .../tests/workspaces-service.client.spec.ts   |  1 +
+ .../src/client/api-catalog.ts                 |  2 +-
+ .../extensions/tool-cordis/src/api-catalog.ts |  4 ++--
+ .../client-runtime/src/sessions.ts            |  8 ++++++++
+ 37 files changed, 176 insertions(+), 40 deletions(-)
+
+diff --git a/docs/event-producer-consumer.md b/docs/event-producer-consumer.md
+index 4f036ae616..381ddc1fdf 100644
+--- a/docs/event-producer-consumer.md
++++ b/docs/event-producer-consumer.md
+@@ -22,11 +22,11 @@ This matrix shows which packages dispatch each harness-owned event and which pac
+ | `agent/request-error` | `waterfall` | [`packages/core/agent/src/runtime-types.ts:353`](../packages/core/agent/src/runtime-types.ts) | [`agent-loop`](../packages/core/agent-loop) (`waterfall`) | [`compaction-basic`](../packages/compaction/compaction-basic), [`compaction-image-offload`](../packages/compaction/compaction-image-offload), [`llm-retry`](../packages/llm/llm-retry) |
+ | `agent/status` | `emit` | [`packages/core/agent/src/runtime-types.ts:280`](../packages/core/agent/src/runtime-types.ts) | [`agent-loop`](../packages/core/agent-loop) (`emit`) | [`acp`](../packages/acp/acp), `agent-team`, [`compaction-basic`](../packages/compaction/compaction-basic), [`goal-round-driver`](../packages/goal/goal-round-driver), `server`, `session-controller` |
+ | `agent/turn-stopping` | `serial` | [`packages/core/agent/src/runtime-types.ts:381`](../packages/core/agent/src/runtime-types.ts) | [`agent-loop`](../packages/core/agent-loop) (`serial`) | [`hooks-claude-code`](../packages/experimental/hooks-claude-code), [`hooks-codex`](../packages/experimental/hooks-codex), [`workspace-changes`](../packages/deliverables/workspace-changes) |
+-| `api-session/activity` | `emit` | [`packages/api/session-controller/src/types.ts:738`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
+-| `api-session/added` | `emit` | [`packages/api/session-controller/src/types.ts:718`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
+-| `api-session/error` | `emit` | [`packages/api/session-controller/src/types.ts:745`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
+-| `api-session/removed` | `emit` | [`packages/api/session-controller/src/types.ts:724`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
+-| `api-session/status` | `emit` | [`packages/api/session-controller/src/types.ts:731`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
++| `api-session/activity` | `emit` | [`packages/api/session-controller/src/types.ts:743`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
++| `api-session/added` | `emit` | [`packages/api/session-controller/src/types.ts:723`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
++| `api-session/error` | `emit` | [`packages/api/session-controller/src/types.ts:750`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
++| `api-session/removed` | `emit` | [`packages/api/session-controller/src/types.ts:729`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
++| `api-session/status` | `emit` | [`packages/api/session-controller/src/types.ts:736`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
+ | `app-boot/config-reload` | `emit` | [`packages/boot/app-boot/src/index.ts:54`](../packages/boot/app-boot/src/index.ts) | [`app-boot`](../packages/boot/app-boot) (`emit`) | [`settings`](../packages/settings/settings) |
+ | `approval/request` | `waterfall` | [`packages/interaction/user-approval/src/types.ts:87`](../packages/interaction/user-approval/src/types.ts) | [`user-approval`](../packages/interaction/user-approval) (`waterfall`) | [`acp`](../packages/acp/acp), `remotes` |
+ | `authorization/settled` | `emit` | [`packages/credentials/authorization/src/index.ts:57`](../packages/credentials/authorization/src/index.ts) | [`authorization`](../packages/credentials/authorization) (`events.dispatch`) | - |
+diff --git a/docs/event-producer-consumer.zh.md b/docs/event-producer-consumer.zh.md
+index 7c04262fce..ce251772b5 100644
+--- a/docs/event-producer-consumer.zh.md
++++ b/docs/event-producer-consumer.zh.md
+@@ -24,11 +24,11 @@
+ | `agent/request-error` | `waterfall` | [`packages/core/agent/src/runtime-types.ts:353`](../packages/core/agent/src/runtime-types.ts) | [`agent-loop`](../packages/core/agent-loop) (`waterfall`) | [`compaction-basic`](../packages/compaction/compaction-basic), [`compaction-image-offload`](../packages/compaction/compaction-image-offload), [`llm-retry`](../packages/llm/llm-retry) |
+ | `agent/status` | `emit` | [`packages/core/agent/src/runtime-types.ts:280`](../packages/core/agent/src/runtime-types.ts) | [`agent-loop`](../packages/core/agent-loop) (`emit`) | [`acp`](../packages/acp/acp), `agent-team`, [`compaction-basic`](../packages/compaction/compaction-basic), [`goal-round-driver`](../packages/goal/goal-round-driver), `server`, `session-controller` |
+ | `agent/turn-stopping` | `serial` | [`packages/core/agent/src/runtime-types.ts:381`](../packages/core/agent/src/runtime-types.ts) | [`agent-loop`](../packages/core/agent-loop) (`serial`) | [`hooks-claude-code`](../packages/experimental/hooks-claude-code), [`hooks-codex`](../packages/experimental/hooks-codex), [`workspace-changes`](../packages/deliverables/workspace-changes) |
+-| `api-session/activity` | `emit` | [`packages/api/session-controller/src/types.ts:738`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
+-| `api-session/added` | `emit` | [`packages/api/session-controller/src/types.ts:718`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
+-| `api-session/error` | `emit` | [`packages/api/session-controller/src/types.ts:745`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
+-| `api-session/removed` | `emit` | [`packages/api/session-controller/src/types.ts:724`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
+-| `api-session/status` | `emit` | [`packages/api/session-controller/src/types.ts:731`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
++| `api-session/activity` | `emit` | [`packages/api/session-controller/src/types.ts:743`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
++| `api-session/added` | `emit` | [`packages/api/session-controller/src/types.ts:723`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
++| `api-session/error` | `emit` | [`packages/api/session-controller/src/types.ts:750`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
++| `api-session/removed` | `emit` | [`packages/api/session-controller/src/types.ts:729`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
++| `api-session/status` | `emit` | [`packages/api/session-controller/src/types.ts:736`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
+ | `app-boot/config-reload` | `emit` | [`packages/boot/app-boot/src/index.ts:54`](../packages/boot/app-boot/src/index.ts) | [`app-boot`](../packages/boot/app-boot) (`emit`) | [`settings`](../packages/settings/settings) |
+ | `approval/request` | `waterfall` | [`packages/interaction/user-approval/src/types.ts:87`](../packages/interaction/user-approval/src/types.ts) | [`user-approval`](../packages/interaction/user-approval) (`waterfall`) | [`acp`](../packages/acp/acp), `remotes` |
+ | `authorization/settled` | `emit` | [`packages/credentials/authorization/src/index.ts:57`](../packages/credentials/authorization/src/index.ts) | [`authorization`](../packages/credentials/authorization) (`events.dispatch`) | - |
+diff --git a/docs/persistence-catalog.i18n.yaml b/docs/persistence-catalog.i18n.yaml
+index dbbe7c519f..4f3d9687f0 100644
+--- a/docs/persistence-catalog.i18n.yaml
++++ b/docs/persistence-catalog.i18n.yaml
+@@ -1344,8 +1344,8 @@
+   en: 2786fef560851bb4
+   zh: 5d787475356b2606
+ /session-persistence-event-catalog/resolved-persistence-types/string:
+-  en: 4d0e59d373224276
+-  zh: de505516d3aa0392
++  en: ea50df4724831ebe
++  zh: 0ff70b0537ed1d24
+ /session-persistence-event-catalog/resolved-persistence-types/string~2:
+   en: 0089620bf4638263
+   zh: 1922bef1713094bb
+@@ -1830,8 +1830,8 @@
+   en: 809a23c25ded8497
+   zh: e9cd23e281f8d31f
+ /session-persistence-event-catalog/resolved-persistence-types/kind-user:
+-  en: d1736e9dc55231d0
+-  zh: 3e1e5bdd5278164f
++  en: 14950838112c7f7d
++  zh: eb8f55965b6e79ac
+ /session-persistence-event-catalog/resolved-persistence-types/kind-user-approval:
+   en: a52d2dfbaf844127
+   zh: 4c5306ca40f20873
+diff --git a/docs/persistence-catalog.md b/docs/persistence-catalog.md
+index c8b503fc58..274090bab8 100644
+--- a/docs/persistence-catalog.md
++++ b/docs/persistence-catalog.md
+@@ -5576,7 +5576,7 @@ Array of `number`.
+ 
+ SHA-256: `4cd48f3e5108bd6ebedf7301c3638839b8b2b9db8dbd493974177fbdeb91a01b`
+ 
+-Sources: [`packages/api/session-controller/src/types.ts:410`](../packages/api/session-controller/src/types.ts) · [`packages/attachment/attachment/src/brand.ts:6`](../packages/attachment/attachment/src/brand.ts) · [`packages/compaction/compaction/src/brand.ts:4`](../packages/compaction/compaction/src/brand.ts) · [`packages/core/session/src/types.ts:21`](../packages/core/session/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:21`](../packages/experimental/agent-team/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:33`](../packages/experimental/agent-team/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:9`](../packages/experimental/agent-team/src/types.ts) · [`packages/experimental/webhook/src/brand.ts:12`](../packages/experimental/webhook/src/brand.ts) · [`packages/experimental/webhook/src/brand.ts:6`](../packages/experimental/webhook/src/brand.ts) · [`packages/experimental/webhook/src/brand.ts:9`](../packages/experimental/webhook/src/brand.ts) · [`packages/feedback/message-feedback/src/types.ts:14`](../packages/feedback/message-feedback/src/types.ts) · [`packages/goal/goal/src/types.ts:17`](../packages/goal/goal/src/types.ts) · [`packages/interaction/commands/src/brand.ts:31`](../packages/interaction/commands/src/brand.ts) · [`packages/interaction/user-approval/src/types.ts:17`](../packages/interaction/user-approval/src/types.ts) · [`packages/jobs/jobs/src/brand.ts:19`](../packages/jobs/jobs/src/brand.ts) · [`packages/llm/llm-retry/src/brand.ts:4`](../packages/llm/llm-retry/src/brand.ts) · [`packages/llm/llm/src/brand.ts:16`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:31`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:43`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:67`](../packages/llm/llm/src/brand.ts) · [`packages/schedule/schedule/src/types.ts:14`](../packages/schedule/schedule/src/types.ts) · [`packages/session/session-title/src/index.ts:42`](../packages/session/session-title/src/index.ts) · [`packages/session/session-title/src/types.ts:17`](../packages/session/session-title/src/types.ts) · [`packages/workflow/workflow/src/types.ts:13`](../packages/workflow/workflow/src/types.ts)
++Sources: [`packages/api/session-controller/src/types.ts:415`](../packages/api/session-controller/src/types.ts) · [`packages/attachment/attachment/src/brand.ts:6`](../packages/attachment/attachment/src/brand.ts) · [`packages/compaction/compaction/src/brand.ts:4`](../packages/compaction/compaction/src/brand.ts) · [`packages/core/session/src/types.ts:21`](../packages/core/session/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:21`](../packages/experimental/agent-team/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:33`](../packages/experimental/agent-team/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:9`](../packages/experimental/agent-team/src/types.ts) · [`packages/experimental/webhook/src/brand.ts:12`](../packages/experimental/webhook/src/brand.ts) · [`packages/experimental/webhook/src/brand.ts:6`](../packages/experimental/webhook/src/brand.ts) · [`packages/experimental/webhook/src/brand.ts:9`](../packages/experimental/webhook/src/brand.ts) · [`packages/feedback/message-feedback/src/types.ts:14`](../packages/feedback/message-feedback/src/types.ts) · [`packages/goal/goal/src/types.ts:17`](../packages/goal/goal/src/types.ts) · [`packages/interaction/commands/src/brand.ts:31`](../packages/interaction/commands/src/brand.ts) · [`packages/interaction/user-approval/src/types.ts:17`](../packages/interaction/user-approval/src/types.ts) · [`packages/jobs/jobs/src/brand.ts:19`](../packages/jobs/jobs/src/brand.ts) · [`packages/llm/llm-retry/src/brand.ts:4`](../packages/llm/llm-retry/src/brand.ts) · [`packages/llm/llm/src/brand.ts:16`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:31`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:43`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:67`](../packages/llm/llm/src/brand.ts) · [`packages/schedule/schedule/src/types.ts:14`](../packages/schedule/schedule/src/types.ts) · [`packages/session/session-title/src/index.ts:42`](../packages/session/session-title/src/index.ts) · [`packages/session/session-title/src/types.ts:17`](../packages/session/session-title/src/types.ts) · [`packages/workflow/workflow/src/types.ts:13`](../packages/workflow/workflow/src/types.ts)
+ 
+ `string`
+ 
+@@ -7547,7 +7547,7 @@ Sources: [`packages/core/tools/src/index.ts:35`](../packages/core/tools/src/inde
+ 
+ SHA-256: `6dacb1584f2bfbe209dc6b6f578d51da6d55595f64d0e63c727c98f359278def`
+ 
+-Sources: [`packages/api/session-controller/src/types.ts:419`](../packages/api/session-controller/src/types.ts)
++Sources: [`packages/api/session-controller/src/types.ts:424`](../packages/api/session-controller/src/types.ts)
+ 
+ | Property | Presence | Type |
+ |---|---|---|
+diff --git a/docs/persistence-catalog.zh.md b/docs/persistence-catalog.zh.md
+index 55bc9347d0..32faa6248f 100644
+--- a/docs/persistence-catalog.zh.md
++++ b/docs/persistence-catalog.zh.md
+@@ -5578,7 +5578,7 @@ SHA-256: `5d03ba38734809bcbd2a55221bd938b3b3fc34b49bb686c6113e9e4931e3aa78`
+ 
+ SHA-256: `4cd48f3e5108bd6ebedf7301c3638839b8b2b9db8dbd493974177fbdeb91a01b`
+ 
+-来源：[`packages/api/session-controller/src/types.ts:410`](../packages/api/session-controller/src/types.ts) · [`packages/attachment/attachment/src/brand.ts:6`](../packages/attachment/attachment/src/brand.ts) · [`packages/compaction/compaction/src/brand.ts:4`](../packages/compaction/compaction/src/brand.ts) · [`packages/core/session/src/types.ts:21`](../packages/core/session/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:21`](../packages/experimental/agent-team/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:33`](../packages/experimental/agent-team/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:9`](../packages/experimental/agent-team/src/types.ts) · [`packages/experimental/webhook/src/brand.ts:12`](../packages/experimental/webhook/src/brand.ts) · [`packages/experimental/webhook/src/brand.ts:6`](../packages/experimental/webhook/src/brand.ts) · [`packages/experimental/webhook/src/brand.ts:9`](../packages/experimental/webhook/src/brand.ts) · [`packages/feedback/message-feedback/src/types.ts:14`](../packages/feedback/message-feedback/src/types.ts) · [`packages/goal/goal/src/types.ts:17`](../packages/goal/goal/src/types.ts) · [`packages/interaction/commands/src/brand.ts:31`](../packages/interaction/commands/src/brand.ts) · [`packages/interaction/user-approval/src/types.ts:17`](../packages/interaction/user-approval/src/types.ts) · [`packages/jobs/jobs/src/brand.ts:19`](../packages/jobs/jobs/src/brand.ts) · [`packages/llm/llm-retry/src/brand.ts:4`](../packages/llm/llm-retry/src/brand.ts) · [`packages/llm/llm/src/brand.ts:16`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:31`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:43`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:67`](../packages/llm/llm/src/brand.ts) · [`packages/schedule/schedule/src/types.ts:14`](../packages/schedule/schedule/src/types.ts) · [`packages/session/session-title/src/index.ts:42`](../packages/session/session-title/src/index.ts) · [`packages/session/session-title/src/types.ts:17`](../packages/session/session-title/src/types.ts) · [`packages/workflow/workflow/src/types.ts:13`](../packages/workflow/workflow/src/types.ts)
++来源：[`packages/api/session-controller/src/types.ts:415`](../packages/api/session-controller/src/types.ts) · [`packages/attachment/attachment/src/brand.ts:6`](../packages/attachment/attachment/src/brand.ts) · [`packages/compaction/compaction/src/brand.ts:4`](../packages/compaction/compaction/src/brand.ts) · [`packages/core/session/src/types.ts:21`](../packages/core/session/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:21`](../packages/experimental/agent-team/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:33`](../packages/experimental/agent-team/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:9`](../packages/experimental/agent-team/src/types.ts) · [`packages/experimental/webhook/src/brand.ts:12`](../packages/experimental/webhook/src/brand.ts) · [`packages/experimental/webhook/src/brand.ts:6`](../packages/experimental/webhook/src/brand.ts) · [`packages/experimental/webhook/src/brand.ts:9`](../packages/experimental/webhook/src/brand.ts) · [`packages/feedback/message-feedback/src/types.ts:14`](../packages/feedback/message-feedback/src/types.ts) · [`packages/goal/goal/src/types.ts:17`](../packages/goal/goal/src/types.ts) · [`packages/interaction/commands/src/brand.ts:31`](../packages/interaction/commands/src/brand.ts) · [`packages/interaction/user-approval/src/types.ts:17`](../packages/interaction/user-approval/src/types.ts) · [`packages/jobs/jobs/src/brand.ts:19`](../packages/jobs/jobs/src/brand.ts) · [`packages/llm/llm-retry/src/brand.ts:4`](../packages/llm/llm-retry/src/brand.ts) · [`packages/llm/llm/src/brand.ts:16`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:31`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:43`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:67`](../packages/llm/llm/src/brand.ts) · [`packages/schedule/schedule/src/types.ts:14`](../packages/schedule/schedule/src/types.ts) · [`packages/session/session-title/src/index.ts:42`](../packages/session/session-title/src/index.ts) · [`packages/session/session-title/src/types.ts:17`](../packages/session/session-title/src/types.ts) · [`packages/workflow/workflow/src/types.ts:13`](../packages/workflow/workflow/src/types.ts)
+ 
+ `string`
+ 
+@@ -7549,7 +7549,7 @@ SHA-256: `8fcb0b44a575e998665c053643d1ab04c82f39253ebd190ac0c975b78e40b543`
+ 
+ SHA-256: `6dacb1584f2bfbe209dc6b6f578d51da6d55595f64d0e63c727c98f359278def`
+ 
+-来源：[`packages/api/session-controller/src/types.ts:419`](../packages/api/session-controller/src/types.ts)
++来源：[`packages/api/session-controller/src/types.ts:424`](../packages/api/session-controller/src/types.ts)
+ 
+ | 属性 | 存在性 | 类型 |
+ |---|---|---|
+diff --git a/docs/persistence-schema.json b/docs/persistence-schema.json
+index 989e199df0..dfd7bfefcc 100644
+--- a/docs/persistence-schema.json
++++ b/docs/persistence-schema.json
+@@ -23571,7 +23571,7 @@
+         "packages/workflow/workflow/src/types.ts#WorkflowRunId"
+       ],
+       "sources": [
+-        "packages/api/session-controller/src/types.ts:410",
++        "packages/api/session-controller/src/types.ts:415",
+         "packages/attachment/attachment/src/brand.ts:6",
+         "packages/compaction/compaction/src/brand.ts:4",
+         "packages/core/session/src/types.ts:21",
+@@ -24090,7 +24090,7 @@
+       "digest": "6dacb1584f2bfbe209dc6b6f578d51da6d55595f64d0e63c727c98f359278def",
+       "names": [],
+       "sources": [
+-        "packages/api/session-controller/src/types.ts:419"
++        "packages/api/session-controller/src/types.ts:424"
+       ]
+     },
+     {
+diff --git a/packages/api/session-controller/README.i18n.yaml b/packages/api/session-controller/README.i18n.yaml
+index 57e4ed29bf..107b11b399 100644
+--- a/packages/api/session-controller/README.i18n.yaml
++++ b/packages/api/session-controller/README.i18n.yaml
+@@ -15,8 +15,8 @@
+   en: 1fdf707322fb6996
+   zh: 0204f7e9d4aa3cce
+ /session-controller/use-this-package:
+-  en: 484dd2eaa7b3d1cf
+-  zh: 0221137b9e10385a
++  en: 0f38a7e5738fa438
++  zh: a6c2dc471c1dfcb5
+ /session-controller/client-references:
+   en: 41bdda1ac32df558
+   zh: aa5d0e325924066b
+diff --git a/packages/api/session-controller/README.md b/packages/api/session-controller/README.md
+index d6f092a428..c793f96f2a 100644
+--- a/packages/api/session-controller/README.md
++++ b/packages/api/session-controller/README.md
+@@ -55,7 +55,7 @@ Client list rows and resident Sessions use the current `sessionListMetadata` pro
+ 
+ Client list refreshes retain unchanged row objects and reuse the items array when order and values match. Each row's `retainedBy` contains positive local reference-source counts; Host metadata refreshes cannot overwrite them. Cache membership checks use a per-refresh ID set, so reconciliation grows linearly with the current list and retained cache sizes. Host summary updates replace running and Agent availability; local create/fork responses only fill missing metadata on existing rows. Removed ordinary Sessions retain projection stores only when their catalogs contain children.
+ 
+-`registerExternalThreads(owner)` routes `session.prompt` and `session.cancel` for the owner's Sessions to the owner instead of an Agent. It serves threads that run outside the Harness, such as native Claude Code or Codex sessions: the owner keeps one live Session per thread in `ctx.sessions`, built from the outside transcript, which list, history, follow, and projections already serve like any live Session. Prompt content is validated before the owner sees it, an owner failure is reported as `session/agent-busy`, and no Agent is created or resumed. An owner with `create` is also offered every `session.create` call: when it serves the request's directory it returns a live Session it placed in `ctx.sessions`, which the controller attaches to the request's Workspace without creating an Agent; when it returns `undefined` the ordinary path runs. An owner with `prepare` is awaited before `session.page`, `session.expandSteps`, and `session.follow` read an owned Session, so it can list a thread with part of its transcript and load the rest when a Client opens it; when it replaces the Session under the same id during that call, Clients are not told the Session was removed. Queue edits, model selection, rename, fork, and attachments still address an Agent and therefore fail for such a Session.
++`registerExternalThreads(owner)` routes `session.prompt` and `session.cancel` for the owner's Sessions to the owner instead of an Agent. It serves threads that run outside the Harness, such as native Claude Code or Codex sessions: the owner keeps one live Session per thread in `ctx.sessions`, built from the outside transcript, which list, history, follow, and projections already serve like any live Session. Prompt content is validated before the owner sees it, an owner failure is reported as `session/agent-busy`, and no Agent is created or resumed. An owner with `create` is also offered every `session.create` call: when it serves the request's directory it returns a live Session it placed in `ctx.sessions`, which the controller attaches to the request's Workspace without creating an Agent; when it returns `undefined` the ordinary path runs. An owner with `prepare` is awaited before `session.page`, `session.expandSteps`, and `session.follow` read an owned Session, so it can list a thread with part of its transcript and load the rest when a Client opens it; when it replaces the Session under the same id during that call, Clients are not told the Session was removed. Every list entry of an owned Session carries `external`, with the owner's optional `label` for what runs the thread; Clients read it through `ctx.sessions.externalThread()` to leave out controls that address an Agent. Queue edits, model selection, rename, fork, and attachments still address an Agent and therefore fail for such a Session.
+ 
+ Background-job rows and observation streams belong to [`dsh-api-job-controller`](../job-controller/README.md); the control stream carries projections only.
+ 
+diff --git a/packages/api/session-controller/README.zh.md b/packages/api/session-controller/README.zh.md
+index 71a337b0c4..60d6472129 100644
+--- a/packages/api/session-controller/README.zh.md
++++ b/packages/api/session-controller/README.zh.md
+@@ -55,7 +55,7 @@ Client 列表行和驻留 Session 使用当前 `sessionListMetadata` 投影纠
+ 
+ Client 列表刷新保留未变化的行对象，并在顺序和值均相同时复用条目数组。每行的 `retainedBy` 包含正数的本地引用来源计数，Host 元数据刷新不能覆盖它们。缓存成员检查使用每次刷新构建的 ID 集合，因此对账成本随当前列表和保留缓存的规模线性增长。 Host 摘要更新会替换运行状态与 Agent 可用性；本地 create/fork 响应只补充已有行缺失的元数据。普通 Session 被移除后，仅在目录仍有子项时保留其投影 store。
+ 
+-`registerExternalThreads(owner)` 把属于该 owner 的 Session 的 `session.prompt` 与 `session.cancel` 交给 owner 处理，而不是交给 Agent。它服务于在 Harness 之外运行的线程，例如原生的 Claude Code 或 Codex 会话：owner 为每个线程在 `ctx.sessions` 中保留一个由外部记录构建的 live Session，列表、历史、follow 与投影已经像对待任何 live Session 一样提供它。提示内容在 owner 看到之前完成校验，owner 的失败以 `session/agent-busy` 报告，并且不会创建或恢复任何 Agent。带有 `create` 的 owner 还会收到每一次 `session.create` 调用：当请求的目录由它服务时，它返回一个已放入 `ctx.sessions` 的 live Session，控制器将其挂接到请求的 Workspace 而不创建 Agent；当它返回 `undefined` 时，走普通路径。带有 `prepare` 的 owner 会在 `session.page`、`session.expandSteps` 与 `session.follow` 读取其 Session 之前被等待，因此它可以先以部分记录列出线程，并在 Client 打开时加载其余部分；如果它在该调用期间以相同 id 替换了 Session，Client 不会被告知该 Session 已被移除。队列编辑、模型选择、重命名、fork 与附件仍然面向 Agent，因此对这类 Session 会失败。
++`registerExternalThreads(owner)` 把属于该 owner 的 Session 的 `session.prompt` 与 `session.cancel` 交给 owner 处理，而不是交给 Agent。它服务于在 Harness 之外运行的线程，例如原生的 Claude Code 或 Codex 会话：owner 为每个线程在 `ctx.sessions` 中保留一个由外部记录构建的 live Session，列表、历史、follow 与投影已经像对待任何 live Session 一样提供它。提示内容在 owner 看到之前完成校验，owner 的失败以 `session/agent-busy` 报告，并且不会创建或恢复任何 Agent。带有 `create` 的 owner 还会收到每一次 `session.create` 调用：当请求的目录由它服务时，它返回一个已放入 `ctx.sessions` 的 live Session，控制器将其挂接到请求的 Workspace 而不创建 Agent；当它返回 `undefined` 时，走普通路径。带有 `prepare` 的 owner 会在 `session.page`、`session.expandSteps` 与 `session.follow` 读取其 Session 之前被等待，因此它可以先以部分记录列出线程，并在 Client 打开时加载其余部分；如果它在该调用期间以相同 id 替换了 Session，Client 不会被告知该 Session 已被移除。owner 所保留的 Session 的每个列表条目都带有 `external`，其中可含 owner 给出的运行方 `label`；Client 通过 `ctx.sessions.externalThread()` 读取它，以省去面向 Agent 的控件。队列编辑、模型选择、重命名、fork 与附件仍然面向 Agent，因此对这类 Session 会失败。
+ 
+ 后台 job 的名册行与观测流属于 [`dsh-api-job-controller`](../job-controller/README.zh.md)；控制流只承载投影。
+ 
+diff --git a/packages/api/session-controller/src/client/contract/sessions.ts b/packages/api/session-controller/src/client/contract/sessions.ts
+index 09df537c2c..e8fde7bf9b 100644
+--- a/packages/api/session-controller/src/client/contract/sessions.ts
++++ b/packages/api/session-controller/src/client/contract/sessions.ts
+@@ -98,6 +98,14 @@ export interface ISessions {
+    * @returns a retained, catalog-derived, or unknown-mode listed address, without retaining a new selection or scope.
+    */
+   subagentAddress(id: SessionId): SubagentAddress | undefined
++  /**
++   * Read the external-thread mark of a listed Session. No Agent of this Harness runs such a thread, so controls
++   * that address an Agent (model selection, permission presets) do not apply to it.
++   * @param id - Session identity.
++   * @returns the mark its list entry carries, with what runs the thread as `label` when its owner names it;
++   *   undefined for an ordinary or unlisted Session.
++   */
++  externalThread(id: SessionId): { readonly label?: string } | undefined
+ 
+   /**
+    * Read projections without starting migration; retry failed or migration-deferred reads.
+diff --git a/packages/api/session-controller/src/client/sessions/manager.ts b/packages/api/session-controller/src/client/sessions/manager.ts
+index 0f0cbeba94..72b5b4df25 100644
+--- a/packages/api/session-controller/src/client/sessions/manager.ts
++++ b/packages/api/session-controller/src/client/sessions/manager.ts
+@@ -154,6 +154,15 @@ export class SessionManager {
+     return id
+   }
+ 
++  /**
++   * Read the external-thread mark of a listed Session.
++   * @param sessionId - Session identity.
++   * @returns The mark its list entry carries; undefined for an ordinary or unlisted Session.
++   */
++  externalThread(sessionId: SessionId): { readonly label?: string } | undefined {
++    return this.summaries.find(summary => summary.sessionId === sessionId)?.external
++  }
++
+   /**
+    * Resolve an address for breadcrumb navigation without retaining transport authority.
+    * @param sessionId - possible child id in received Session metadata.
+@@ -863,11 +872,13 @@ function applyMutation(summaries: readonly SessionSummary[], mutation: SessionLi
+           ? { parentSessionId: mutation.summary.parentSessionId } : {}),
+         ...(existing.origin === undefined && mutation.summary.origin !== undefined
+           ? { origin: mutation.summary.origin } : {}),
++        ...(existing.external === undefined && mutation.summary.external !== undefined
++          ? { external: mutation.summary.external } : {}),
+       }
+       if (filled.cwd === existing.cwd && filled.parentSessionId === existing.parentSessionId
+         && filled.origin === existing.origin && filled.blank === existing.blank
+         && filled.agentAvailable === existing.agentAvailable && filled.running === existing.running
+-        && filled.formatStatus === existing.formatStatus
++        && filled.formatStatus === existing.formatStatus && filled.external === existing.external
+       ) return [...summaries]
+       return summaries.map(summary => summary.sessionId === mutation.summary.sessionId ? filled : summary)
+     }
+diff --git a/packages/api/session-controller/src/client/sessions/service.ts b/packages/api/session-controller/src/client/sessions/service.ts
+index b2ac872a2a..ab854619be 100644
+--- a/packages/api/session-controller/src/client/sessions/service.ts
++++ b/packages/api/session-controller/src/client/sessions/service.ts
+@@ -342,6 +342,16 @@ export class ClientSessions implements ISessions {
+     return this.manager.subagentAddress(id)
+   }
+ 
++  /**
++   * Read the external-thread mark of a listed Session. The Harness runs no Agent for such a thread, so controls
++   * that address an Agent (model selection, permission presets) do not apply to it.
++   * @param id - Session identity.
++   * @returns The mark its list entry carries; undefined for an ordinary or unlisted Session.
++   */
++  externalThread(id: SessionId): { readonly label?: string } | undefined {
++    return this.manager.externalThread(id)
++  }
++
+   /**
+    * Read projections without starting migration; retry failed or migration-deferred reads.
+    * @param sessionId - Session to inspect without opening its conversation.
+diff --git a/packages/api/session-controller/src/index.ts b/packages/api/session-controller/src/index.ts
+index 11a2043ca7..784657522d 100644
+--- a/packages/api/session-controller/src/index.ts
++++ b/packages/api/session-controller/src/index.ts
+@@ -132,6 +132,11 @@ export interface ExternalThreadOwner {
+   prompt(request: SessionPromptRequest, signal: AbortSignal): Promise<void>
+   /** Ask the outside thread to stop its running turn. */
+   cancel(sessionId: SessionId): void
++  /**
++   * Name what runs the thread, for example "Claude Code on mac". Shown to people where an ordinary Session shows
++   * its model; every list entry of an owned Session carries it as `external.label`.
++   */
++  label?(sessionId: SessionId): string | undefined
+   /**
+    * Start a thread in a directory this owner serves. `session.create` offers every new Session to each owner before
+    * it creates an Agent. An owner that serves `cwd` puts a live Session with that `cwd` into `ctx.sessions` and
+@@ -223,7 +228,12 @@ export class SessionController extends TypertRemoteService {
+       (observation) => { this.promote(observation) },
+       (sessionId, signal) => this.prepareExternal(sessionId, signal),
+     )
+-    this.listState = new ApiSessionList(ctx, resolved.listWorkSliceMs)
++    this.listState = new ApiSessionList(ctx, resolved.listWorkSliceMs, (sessionId) => {
++      const owner = this.externalOwner(sessionId)
++      if (owner === undefined) return undefined
++      const label = owner.label?.(sessionId)
++      return label === undefined ? {} : { label }
++    })
+     this.fileApplications = internals.fileApplications ?? nativeFileApplications
+     this.openFileApplication = internals.openFileApplication ?? openNativeFileApplication
+     this.openPath = internals.openPath ?? openNativeAssociatedPath
+diff --git a/packages/api/session-controller/src/list.ts b/packages/api/session-controller/src/list.ts
+index d7ef1ad43c..2f9a819548 100644
+--- a/packages/api/session-controller/src/list.ts
++++ b/packages/api/session-controller/src/list.ts
+@@ -80,7 +80,11 @@ export class ApiSessionList {
+    * @param ctx - Host context carrying Session, query, persistence, and projection services.
+    * @param workSliceMs - Resolved positive integral list-work budget in milliseconds.
+    */
+-  constructor(private readonly ctx: Context, private readonly workSliceMs: number) {
++  constructor(
++    private readonly ctx: Context,
++    private readonly workSliceMs: number,
++    private readonly externalOf: (sessionId: SessionId) => SessionSummary['external'] = () => undefined,
++  ) {
+     ctx.sessionProjections.register<'sessionListMetadata', SessionListMetadata>({
+       key: 'sessionListMetadata',
+       stateSchema: sessionListMetadataSchema,
+@@ -112,6 +116,7 @@ export class ApiSessionList {
+   summaryFor(session: Session): SessionSummary {
+     const projections = this.projectionsFor(session.header, session)
+     const metadata = projections?.values.sessionListMetadata
++    const external = this.externalOf(session.id)
+     return {
+       sessionId: session.id,
+       updatedAt: updatedAt(session.header, metadata),
+@@ -121,6 +126,7 @@ export class ApiSessionList {
+       blank: metadata?.blank ?? session.seq === 0,
+       ...listFields(session.header),
+       ...(projections === undefined ? {} : { projections }),
++      ...(external === undefined ? {} : { external }),
+     }
+   }
+ 
+diff --git a/packages/api/session-controller/src/types.ts b/packages/api/session-controller/src/types.ts
+index 2f5bd49df4..624537ef18 100644
+--- a/packages/api/session-controller/src/types.ts
++++ b/packages/api/session-controller/src/types.ts
+@@ -189,6 +189,11 @@ export interface SessionSummary {
+   readonly origin?: 'subagent'
+   readonly cwd?: string
+   readonly projections?: SessionProjectionHints
++  /**
++   * Present on a Session kept by an external-thread owner. The Harness runs no Agent for such a thread, so model
++   * selection and permission presets do not apply to it; `label` names what runs the thread, for display.
++   */
++  readonly external?: { readonly label?: string }
+ }
+ 
+ /** One session-content search result. */
+diff --git a/packages/api/session-controller/tests/external-threads.host.spec.ts b/packages/api/session-controller/tests/external-threads.host.spec.ts
+index f4f0fcf075..4af0c4636e 100644
+--- a/packages/api/session-controller/tests/external-threads.host.spec.ts
++++ b/packages/api/session-controller/tests/external-threads.host.spec.ts
+@@ -180,6 +180,25 @@ describe('SessionController external threads', () => {
+     expect(removed).toHaveBeenCalledExactlyOnceWith(sessionId)
+   })
+ 
++  it('marks an owned Session in the list and in its added notice, with what runs it', async () => {
++    const { ctx, controller, sessionId, owner } = await setup()
++    const added = vi.fn()
++    ctx.on('api-session/added', added)
++    const other = SessionId('listed-after-registration')
++    controller.registerExternalThreads({ ...owner, owns: id => id === sessionId || id === other, label: id => `Claude Code for ${id}` })
++    ctx.sessions.create(other, { meta: { cwd: '/workspace' } })
++    const ordinary = SessionId('ordinary-thread')
++
++    const { items } = await controller.list({}, new AbortController().signal)
++    expect(items.find(item => item.sessionId === sessionId)).toMatchObject({ external: { label: `Claude Code for ${sessionId}` } })
++    expect(added).toHaveBeenCalledWith(expect.objectContaining({ sessionId: other, external: { label: `Claude Code for ${other}` } }))
++
++    controller.registerExternalThreads({ ...owner, owns: id => id === ordinary })
++    ctx.sessions.create(ordinary, { meta: { cwd: '/workspace' } })
++    const after = await controller.list({}, new AbortController().signal)
++    expect(after.items.find(item => item.sessionId === ordinary)).toMatchObject({ external: {} })
++  })
++
+   it('stops routing to an owner once its registration is disposed', async () => {
+     const { controller, sessionId, owner } = await setup()
+     const dispose = controller.registerExternalThreads(owner)
+diff --git a/packages/client/ui-conversation/tests/conversation-registry.client.spec.ts b/packages/client/ui-conversation/tests/conversation-registry.client.spec.ts
+index 97dfc5a5d3..5ec55d17de 100644
+--- a/packages/client/ui-conversation/tests/conversation-registry.client.spec.ts
++++ b/packages/client/ui-conversation/tests/conversation-registry.client.spec.ts
+@@ -96,6 +96,7 @@ function fakeSessions(ctx: Context): { sessions: ISessions; binding: SessionBind
+     using: async (_target, _options, operation) => await operation(reference),
+     retainInfo: () => createSnapshotStore({ referenceCount: 1, retainedBy: {} }),
+     subagentAddress: () => undefined,
++    externalThread: () => undefined,
+     refreshProjections: () => Promise.reject(new Error('unused fake Sessions operation')),
+     refresh: () => Promise.reject(new Error('unused fake Sessions operation')),
+     search: () => Promise.reject(new Error('unused fake Sessions operation')),
+diff --git a/packages/client/ui-model-selection/README.i18n.yaml b/packages/client/ui-model-selection/README.i18n.yaml
+index b28aa0653d..f3e6a9c5d0 100644
+--- a/packages/client/ui-model-selection/README.i18n.yaml
++++ b/packages/client/ui-model-selection/README.i18n.yaml
+@@ -39,8 +39,8 @@
+   en: 68e54c00412a40d1
+   zh: 0ac96f57fd194d96
+ /deepseek-ai-dsh-client-ui-model-selection/known-limitations-and-deferred-work:
+-  en: 1031a86e9fb7a90c
+-  zh: 2f91e2e60f8329a0
++  en: 2314b356822a444f
++  zh: 33e81152aaabccd1
+ /deepseek-ai-dsh-client-ui-model-selection/known-limitations-and-deferred-work/dev-note:
+   en: e67f633dc6fe7773
+   zh: 3bb0c20c93f16f98
+diff --git a/packages/client/ui-model-selection/README.md b/packages/client/ui-model-selection/README.md
+index 38a6f85eb0..c43b8b8016 100644
+--- a/packages/client/ui-model-selection/README.md
++++ b/packages/client/ui-model-selection/README.md
+@@ -101,6 +101,7 @@ Switching the route can reduce or invalidate provider-side cache reuse for subse
+ These limits define the current model surface. They are current package constraints, not a general model-router comparison or a task backlog.
+ 
+ - **No create-time or addressed-subagent selection** — both entries require an existing ordinary session's Agent; there is no draft-phase model choice to fold into session creation, and subagent continuation deliberately exposes no independent model-selection contract.
++- **No selection for external threads** — a Session kept by an external-thread owner (`ctx.sessions.externalThread()`) has no Agent of this Harness; the seat shows the owner's label for what runs the thread instead of the picker, and `/model` is unavailable there.
+ - **Directory names are presentation-only** — selection and persistence use provider/model/effort ids; a provider whose catalog or exact-model metadata lookup fails lists as an unselectable failure row until reload.
+ - **No arbitrary effort input** — the composer offers only the exact model's adapter-advertised levels; an adapter without reasoning metadata leaves the Effort row absent.
+ - **Remembered efforts are not user-editable** — the field carries no settings row, so correcting one means selecting the level again or editing the profile patch; a deployment without a settings provider keeps the adapter defaults and silently remembers nothing.
+diff --git a/packages/client/ui-model-selection/README.zh.md b/packages/client/ui-model-selection/README.zh.md
+index 39925de560..3151416207 100644
+--- a/packages/client/ui-model-selection/README.zh.md
++++ b/packages/client/ui-model-selection/README.zh.md
+@@ -104,6 +104,7 @@ composer 的 `ModelSelect` 与 `/model` 选项构建器共用[提供方排序](s
+ - **目录名仅供呈现**——选择与持久化使用提供方／模型／推理强度 id；目录查询或确切模型元数据查询失败的提供方以不可选失败行列出，重新加载前保持原样。
+ - **不能任意输入推理强度**——composer 仅提供确切模型由适配器公布的推理强度；适配器没有推理元数据时不显示 Effort 行。
+ - **已记住的推理强度不可由用户编辑**——该字段没有设置行，因此更正它意味着再次选择该等级或编辑 profile patch；没有设置提供方的部署保留适配器默认值，且静默地不记录任何内容。
++- **外部线程不提供选择**——由外部线程 owner 保留的 Session（`ctx.sessions.externalThread()`）没有本 Harness 的 Agent；该位置显示 owner 给出的运行方标签而不是选择器，并且 `/model` 在那里不可用。
+ 
+ <a id="dev-note"></a>
+ ### 开发备注
+diff --git a/packages/client/ui-model-selection/src/client/ModelSelect.module.css b/packages/client/ui-model-selection/src/client/ModelSelect.module.css
+index f4f42cb9cc..7e9b0dabae 100644
+--- a/packages/client/ui-model-selection/src/client/ModelSelect.module.css
++++ b/packages/client/ui-model-selection/src/client/ModelSelect.module.css
+@@ -29,6 +29,20 @@
+   cursor: pointer;
+ }
+ 
++/* What runs an external thread, in the seat where an ordinary Session shows its model picker. */
++.staticLabel {
++  min-width: 0;
++  max-width: 220px;
++  max-width: min(360px, 45cqw);
++  padding: 0 8px;
++  overflow: hidden;
++  color: var(--dsw-alias-label-secondary);
++  font-size: 13px;
++  line-height: 28px;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
+ .trigger:hover:not(:disabled) {
+   background: var(--dsw-alias-interactive-bg-hover);
+ }
+diff --git a/packages/client/ui-model-selection/src/client/ModelSelect.tsx b/packages/client/ui-model-selection/src/client/ModelSelect.tsx
+index 322d4c77af..540333a952 100644
+--- a/packages/client/ui-model-selection/src/client/ModelSelect.tsx
++++ b/packages/client/ui-model-selection/src/client/ModelSelect.tsx
+@@ -62,7 +62,7 @@ const MEASURE_STYLE: CSSProperties = { visibility: 'hidden', left: 0, top: 0 }
+  * @returns the trigger and, while open, the two-level menu.
+  */
+ export function ModelSelect(
+-  { locked, available, directory, load, effortFor, rememberEffort, select, t }:
++  { locked, available, label, directory, load, effortFor, rememberEffort, select, t }:
+   ModelSelectInjected & { locked: boolean } & PropsLocale<'model'>,
+ ) {
+   const state = useSyncExternalStore(
+@@ -240,7 +240,7 @@ export function ModelSelect(
+   }, [open, pane, state, query])
+   /* jscpd:ignore-end */
+ 
+-  if (!available) return null
++  if (!available) return label === undefined ? null : <span className={css.staticLabel} title={label}>{label}</span>
+ 
+   const show = (): void => {
+     setSelectionFocus(false)
+diff --git a/packages/client/ui-model-selection/src/client/index.ts b/packages/client/ui-model-selection/src/client/index.ts
+index 803ac72d06..506145df8d 100644
+--- a/packages/client/ui-model-selection/src/client/index.ts
++++ b/packages/client/ui-model-selection/src/client/index.ts
+@@ -145,7 +145,8 @@ export function apply(ctx: ClientContext): void {
+       label: () => t('command.label'),
+       description: () => t('command.description'),
+       icon: IconDataOutlineRegular,
+-      available: session => sessions.subagentAddress(session.sessionId) === undefined,
++      available: session => sessions.subagentAddress(session.sessionId) === undefined
++        && sessions.externalThread(session.sessionId) === undefined,
+       ui: {
+         kind: 'popupSelect',
+         searchMode: 'fuzzy-label',
+@@ -188,9 +189,13 @@ export function apply(ctx: ClientContext): void {
+       locale: NS,
+       inject: (sessionId): ModelSelectInjected => {
+         const directory = models.directoryFor(sessionId)
+-        const available = sessions.subagentAddress(sessionId) === undefined
++        // An external thread runs outside the Harness: it has no Agent whose model could be selected, and its
++        // list entry names what runs it instead.
++        const external = sessions.externalThread(sessionId)
++        const available = sessions.subagentAddress(sessionId) === undefined && external === undefined
+         return {
+           available,
++          ...(external?.label === undefined ? {} : { label: external.label }),
+           directory: directory.store,
+           load: () => {
+             if (available) directory.load().catch(() => { /* surfaced on the store */ })
+diff --git a/packages/client/ui-model-selection/src/client/slots.ts b/packages/client/ui-model-selection/src/client/slots.ts
+index 6d2cce3f64..df4fe80316 100644
+--- a/packages/client/ui-model-selection/src/client/slots.ts
++++ b/packages/client/ui-model-selection/src/client/slots.ts
+@@ -19,6 +19,8 @@ export type ModelCatalogModel = ModelProviderGroup['models'][number]
+ export interface ModelSelectInjected {
+   /** Whether this session supports Agent-bound model inspection and selection. */
+   available: boolean
++  /** What runs an external thread; shown in the seat in place of the picker while `available` is false. */
++  label?: string
+   /** The session's shared directory store (same instance the /model popup reads). */
+   directory: SnapshotStore<ModelDirectoryState>
+   /** Ensure the shared advisory catalog is loaded (errors land on the store). */
+diff --git a/packages/client/ui-model-selection/tests/browser-plugin.client.spec.ts b/packages/client/ui-model-selection/tests/browser-plugin.client.spec.ts
+index 0806b6cccc..4544081911 100644
+--- a/packages/client/ui-model-selection/tests/browser-plugin.client.spec.ts
++++ b/packages/client/ui-model-selection/tests/browser-plugin.client.spec.ts
+@@ -170,12 +170,14 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
+     ctx: Context
+   }>()
+   const addressed = new Set<SessionId>()
++  const external = new Map<SessionId, { label?: string }>()
+   ctx.provide('sessions', {
+     scope: (id: SessionId) => scopes.get(id),
+     binding: (id: SessionId) => bindings.get(id),
+     subagentAddress: (id: SessionId) => addressed.has(id)
+       ? { parentSessionId: sid('parent'), childSessionId: id, mode: 'continuable' as const }
+       : undefined,
++    externalThread: (id: SessionId) => external.get(id),
+   })
+   const track = vi.fn()
+   ctx.provide('productAnalytics', { enabled: true, track } as never)
+diff --git a/packages/client/ui-model-selection/tests/model-select.client.spec.tsx b/packages/client/ui-model-selection/tests/model-select.client.spec.tsx
+index 5e43f2a2f6..0c5b55ab24 100644
+--- a/packages/client/ui-model-selection/tests/model-select.client.spec.tsx
++++ b/packages/client/ui-model-selection/tests/model-select.client.spec.tsx
+@@ -463,6 +463,25 @@ describe('ModelSelect reasoning effort', () => {
+     expect(rememberEffort).not.toHaveBeenCalled()
+   })
+ 
++  it('names what runs an external thread in place of the picker', () => {
++    const load = vi.fn()
++    render(<ModelSelect
++      locked={false}
++      available={false}
++      label="Claude Code on mac"
++      directory={createSnapshotStore(state())}
++      load={load}
++      effortFor={defaultEffortFor}
++      rememberEffort={vi.fn()}
++      select={vi.fn().mockResolvedValue(undefined)}
++      t={t}
++    />)
++
++    expect(screen.getByText('Claude Code on mac')).toBeTruthy()
++    expect(screen.queryByRole('button')).toBeNull()
++    expect(load).not.toHaveBeenCalled()
++  })
++
+   it('renders no Agent-bound control for an addressed subagent session', () => {
+     const load = vi.fn()
+     render(<ModelSelect
+diff --git a/packages/client/ui-permission-presets/README.i18n.yaml b/packages/client/ui-permission-presets/README.i18n.yaml
+index f9ae7348ed..35d0c10f1b 100644
+--- a/packages/client/ui-permission-presets/README.i18n.yaml
++++ b/packages/client/ui-permission-presets/README.i18n.yaml
+@@ -36,8 +36,8 @@
+   en: f25206808c8d84c5
+   zh: 4fcbc876952d240d
+ /deepseek-ai-dsh-client-ui-permission-presets/known-limitations-and-deferred-work:
+-  en: 08cdc0ad196d12c1
+-  zh: 157bee9d5b29f470
++  en: 7801390a010d4276
++  zh: 4bce10f8539d782c
+ /deepseek-ai-dsh-client-ui-permission-presets/known-limitations-and-deferred-work/dev-note:
+   en: e67f633dc6fe7773
+   zh: 3bb0c20c93f16f98
+diff --git a/packages/client/ui-permission-presets/README.md b/packages/client/ui-permission-presets/README.md
+index 50d8b4918c..21a0b3845a 100644
+--- a/packages/client/ui-permission-presets/README.md
++++ b/packages/client/ui-permission-presets/README.md
+@@ -82,6 +82,7 @@ These limits define the current permission surfaces. They are current package co
+ - **The Settings row is Web-only** — non-Web clients may still switch the current session through `/permission`, but do not receive this browser contribution.
+ - **Auto review is current-session-only** — the General-settings row intentionally omits it, and only visible picker selection receives the experimental confirmation; an explicitly typed `/permission auto` is already explicit consent.
+ - **Preset descriptions come from the host** — localized built-in labels may therefore appear beside a description written in another language.
++- **No composer control for external threads** — a Session kept by an external-thread owner (`ctx.sessions.externalThread()`) is not run by an Agent of this Harness, so no preset of this Harness governs it and the `conversation.input.permission` control renders nothing.
+ 
+ <a id="dev-note"></a>
+ ### Dev Note
+diff --git a/packages/client/ui-permission-presets/README.zh.md b/packages/client/ui-permission-presets/README.zh.md
+index df37cea7ec..d579ccdac4 100644
+--- a/packages/client/ui-permission-presets/README.zh.md
++++ b/packages/client/ui-permission-presets/README.zh.md
+@@ -82,6 +82,7 @@ General Settings 行经 `ctx.configForms` 读取显式暴露的 `permission` Set
+ - **设置行仅限 Web**——非 Web 客户端仍可经 `/permission` 切换当前会话，但不会获得这项浏览器贡献。
+ - **自动审查仅限当前会话**——General Settings 行有意省略它，且只有通过可见选择器选择时才显示实验确认；显式键入 `/permission auto` 已经构成明确同意。
+ - **预设描述来自宿主**——本地化的内置标签旁边可能显示另一种语言编写的描述。
++- **外部线程没有 composer 控件**——由外部线程 owner 保留的 Session（`ctx.sessions.externalThread()`）不由本 Harness 的 Agent 运行，因此本 Harness 的预设不约束它，`conversation.input.permission` 控件不渲染任何内容。
+ 
+ <a id="dev-note"></a>
+ ### 开发备注
+diff --git a/packages/client/ui-permission-presets/src/client/PermissionSelect.tsx b/packages/client/ui-permission-presets/src/client/PermissionSelect.tsx
+index 0281c41a24..dbb14a5c70 100644
+--- a/packages/client/ui-permission-presets/src/client/PermissionSelect.tsx
++++ b/packages/client/ui-permission-presets/src/client/PermissionSelect.tsx
+@@ -60,6 +60,8 @@ function optionDescription(
+ 
+ /** Business face injected by the permission package's slot registration. */
+ export interface PermissionSelectInjected {
++  /** False for an external thread: no Agent of this Harness runs it, so no preset of this Harness governs it. */
++  available: boolean
+   hooks: {
+     /** One process catalog shared with the slash popup. */
+     permissionCatalog: HostObservable<PermissionCatalogState>
+@@ -75,7 +77,7 @@ export type PermissionSelectProps =
+   & PropsLocale<typeof PERMISSION_ACCESS_NS>
+ 
+ export function PermissionSelect({
+-  locked, select, usePermissionCatalog, useProjection, t,
++  locked, available, select, usePermissionCatalog, useProjection, t,
+ }: PermissionSelectProps) {
+   const selection = useProjection('permissions')
+   const catalog = usePermissionCatalog(state => state.value)
+@@ -92,7 +94,7 @@ export function PermissionSelect({
+     setConfirmation(null)
+   }, [catalog, confirmation, locked, selection])
+ 
+-  if (selection === undefined || catalog === null) return null
++  if (!available || selection === undefined || catalog === null) return null
+ 
+   const currentValue = pick !== null && catalog.options.some(option => option.value === pick)
+     ? pick : selection.currentValue
+diff --git a/packages/client/ui-permission-presets/src/client/index.ts b/packages/client/ui-permission-presets/src/client/index.ts
+index 4541718839..0ffafac07d 100644
+--- a/packages/client/ui-permission-presets/src/client/index.ts
++++ b/packages/client/ui-permission-presets/src/client/index.ts
+@@ -168,6 +168,7 @@ export function apply(ctx: ClientContext): void {
+     name: 'conversation.input.permission',
+     locale: PERMISSION_ACCESS_NS,
+     inject: (sessionId: SessionId): PermissionSelectInjected => ({
++      available: sessions.externalThread(sessionId) === undefined,
+       hooks: { permissionCatalog: catalog.store },
+       select: preset => submit(sessionId, preset),
+     }),
+diff --git a/packages/client/ui-permission-presets/tests/browser-plugin.client.spec.ts b/packages/client/ui-permission-presets/tests/browser-plugin.client.spec.ts
+index 916f4d5fcf..b700e3eb92 100644
+--- a/packages/client/ui-permission-presets/tests/browser-plugin.client.spec.ts
++++ b/packages/client/ui-permission-presets/tests/browser-plugin.client.spec.ts
+@@ -120,6 +120,7 @@ async function bench() {
+   })
+   ctx.provide('sessions', {
+     binding: (id: SessionId) => (values.has(id) ? { sessionId: id, session: session(id) } : undefined),
++    externalThread: () => undefined,
+   })
+   const fiber = ctx.plugin({ inject: [...inject], apply })
+   await fiber.await()
+diff --git a/packages/client/ui-permission-presets/tests/permission-select.client.spec.tsx b/packages/client/ui-permission-presets/tests/permission-select.client.spec.tsx
+index 78654aef56..542317a30f 100644
+--- a/packages/client/ui-permission-presets/tests/permission-select.client.spec.tsx
++++ b/packages/client/ui-permission-presets/tests/permission-select.client.spec.tsx
+@@ -34,6 +34,7 @@ function setup(options: {
+   selection?: PermissionSelection | undefined
+   catalog?: PermissionCatalog | null
+   locked?: boolean
++  available?: boolean
+   select?: (preset: string) => Promise<boolean>
+ } = {}) {
+   const selection = createSnapshotStore<{ value: PermissionSelection | undefined }>({
+@@ -47,6 +48,7 @@ function setup(options: {
+   const select = vi.fn(options.select ?? (() => Promise.resolve(true)))
+   const props = {
+     locked: options.locked ?? false,
++    available: options.available ?? true,
+     useProjection,
+     usePermissionCatalog: bindSnapshotSelector(catalog),
+     select,
+@@ -69,6 +71,11 @@ describe('PermissionSelect', () => {
+     expect(missingCatalog.view.container.innerHTML).toBe('')
+   })
+ 
++  it('renders nothing for an external thread, which no preset of this Harness governs', () => {
++    const external = setup({ available: false })
++    expect(external.view.container.innerHTML).toBe('')
++  })
++
+   it('renders process options and submits an ordinary choice optimistically', async () => {
+     const submitted = Promise.withResolvers<boolean>()
+     const { select } = setup({
+diff --git a/packages/client/ui-workspace/tests/workspaces-service.client.spec.ts b/packages/client/ui-workspace/tests/workspaces-service.client.spec.ts
+index 12de1f1947..33056f9394 100644
+--- a/packages/client/ui-workspace/tests/workspaces-service.client.spec.ts
++++ b/packages/client/ui-workspace/tests/workspaces-service.client.spec.ts
+@@ -156,6 +156,7 @@ class FakeSessions implements ISessions {
+     return reference
+   })
+   readonly subagentAddress = vi.fn<ISessions['subagentAddress']>()
++  readonly externalThread = vi.fn<ISessions['externalThread']>()
+   readonly binding = vi.fn<ISessions['binding']>(sessionId =>
+     this.retained.findLast(item => item.reference.sessionId === sessionId
+       && item.release.mock.calls.length === 0)?.reference.binding)
+diff --git a/packages/extensions/cordis-client-runner/src/client/api-catalog.ts b/packages/extensions/cordis-client-runner/src/client/api-catalog.ts
+index 1f2481d22c..a6c8331962 100644
+--- a/packages/extensions/cordis-client-runner/src/client/api-catalog.ts
++++ b/packages/extensions/cordis-client-runner/src/client/api-catalog.ts
+@@ -661,7 +661,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+   },
+   {
+     name: 'ISessions',
+-    declaration: 'export interface ISessions {\n    readonly list: ObservableSnapshot<SessionListState>;\n    retain(target: SessionTarget, options: SessionRetainOptions): SessionReference;\n    using<T>(target: SessionTarget, options: SessionRetainOptions, operation: (reference: SessionReference) => T | Promise<T>): Promise<T>;\n    retainInfo(id: SessionId): ObservableSnapshot<SessionRetainInfo>;\n    readonly searchResultLimit: number;\n    create(opts?: {\n        workspaceId?: WorkspaceId;\n        cwd?: string;\n        sessionId?: SessionId;\n        agentPreset?: string;\n    }): Promise<SessionId>;\n    subagentAddress(id: SessionId): SubagentAddress | undefined;\n    refreshProjections(sessionId: SessionId): Promise<void>;\n    setStepDetail(detail: SessionStepDetail): Promise<void>;\n    refresh(): Promise<void>;\n    search(query: string, signal: AbortSignal): Promise<RemoteResult<{\n        items: SessionSearchResultItem[];\n        hasMore: boolean;\n    }>>;\n    fork(opts: {\n        sessionId: SessionId;\n        atSeq?: number;\n        increaseTitle?: boolean;\n        onCreated?: (childId: SessionId) => void;\n        allowMigration?: boolean;\n    }): Promise<SessionId>;\n    scope(id: SessionId): AgentContext | undefined;\n    scopeOf(ctx: Context): SessionId | undefined;\n    sessionOf(ctx: Context): SessionFace | undefined;\n    binding(id: SessionId): SessionBinding | undefined;\n}',
++    declaration: 'export interface ISessions {\n    readonly list: ObservableSnapshot<SessionListState>;\n    retain(target: SessionTarget, options: SessionRetainOptions): SessionReference;\n    using<T>(target: SessionTarget, options: SessionRetainOptions, operation: (reference: SessionReference) => T | Promise<T>): Promise<T>;\n    retainInfo(id: SessionId): ObservableSnapshot<SessionRetainInfo>;\n    readonly searchResultLimit: number;\n    create(opts?: {\n        workspaceId?: WorkspaceId;\n        cwd?: string;\n        sessionId?: SessionId;\n        agentPreset?: string;\n    }): Promise<SessionId>;\n    subagentAddress(id: SessionId): SubagentAddress | undefined;\n    externalThread(id: SessionId): {\n        readonly label?: string;\n    } | undefined;\n    refreshProjections(sessionId: SessionId): Promise<void>;\n    setStepDetail(detail: SessionStepDetail): Promise<void>;\n    refresh(): Promise<void>;\n    search(query: string, signal: AbortSignal): Promise<RemoteResult<{\n        items: SessionSearchResultItem[];\n        hasMore: boolean;\n    }>>;\n    fork(opts: {\n        sessionId: SessionId;\n        atSeq?: number;\n        increaseTitle?: boolean;\n        onCreated?: (childId: SessionId) => void;\n        allowMigration?: boolean;\n    }): Promise<SessionId>;\n    scope(id: SessionId): AgentContext | undefined;\n    scopeOf(ctx: Context): SessionId | undefined;\n    sessionOf(ctx: Context): SessionFace | undefined;\n    binding(id: SessionId): SessionBinding | undefined;\n}',
+   },
+   {
+     name: 'KeyedHooksSources',
+diff --git a/packages/extensions/tool-cordis/src/api-catalog.ts b/packages/extensions/tool-cordis/src/api-catalog.ts
+index 2ce3d62858..00627d5796 100644
+--- a/packages/extensions/tool-cordis/src/api-catalog.ts
++++ b/packages/extensions/tool-cordis/src/api-catalog.ts
+@@ -5450,7 +5450,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+   },
+   {
+     name: 'ExternalThreadOwner',
+-    declaration: 'export interface ExternalThreadOwner {\n    owns(sessionId: SessionId): boolean;\n    prompt(request: SessionPromptRequest, signal: AbortSignal): Promise<void>;\n    cancel(sessionId: SessionId): void;\n    create?(request: ExternalThreadCreateRequest): Promise<SessionId | undefined>;\n    prepare?(sessionId: SessionId, signal: AbortSignal): Promise<void>;\n}',
++    declaration: 'export interface ExternalThreadOwner {\n    owns(sessionId: SessionId): boolean;\n    prompt(request: SessionPromptRequest, signal: AbortSignal): Promise<void>;\n    cancel(sessionId: SessionId): void;\n    label?(sessionId: SessionId): string | undefined;\n    create?(request: ExternalThreadCreateRequest): Promise<SessionId | undefined>;\n    prepare?(sessionId: SessionId, signal: AbortSignal): Promise<void>;\n}',
+   },
+   {
+     name: 'FeedbackCategory',
+@@ -7382,7 +7382,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+   },
+   {
+     name: 'SessionSummary',
+-    declaration: 'export interface SessionSummary {\n    readonly agentAvailable: boolean;\n    readonly formatStatus?: \'current\' | \'migration-required\';\n    readonly sessionId: SessionId;\n    readonly updatedAt: number;\n    readonly running: boolean;\n    readonly blank: boolean;\n    readonly parentSessionId?: SessionId;\n    readonly origin?: \'subagent\';\n    readonly cwd?: string;\n    readonly projections?: SessionProjectionHints;\n}',
++    declaration: 'export interface SessionSummary {\n    readonly agentAvailable: boolean;\n    readonly formatStatus?: \'current\' | \'migration-required\';\n    readonly sessionId: SessionId;\n    readonly updatedAt: number;\n    readonly running: boolean;\n    readonly blank: boolean;\n    readonly parentSessionId?: SessionId;\n    readonly origin?: \'subagent\';\n    readonly cwd?: string;\n    readonly projections?: SessionProjectionHints;\n    readonly external?: {\n        readonly label?: string;\n    };\n}',
+   },
+   {
+     name: 'SessionSurface',
+diff --git a/packages/test-support/client-runtime/src/sessions.ts b/packages/test-support/client-runtime/src/sessions.ts
+index 53a931b6e3..19865e0ec6 100644
+--- a/packages/test-support/client-runtime/src/sessions.ts
++++ b/packages/test-support/client-runtime/src/sessions.ts
+@@ -649,6 +649,14 @@ export class TestSessions implements ISessions {
+     return id
+   }
+ 
++  /** External-thread marks by Session, set by a test that renders one. */
++  readonly externalThreads = new Map<SessionId, { readonly label?: string }>()
++
++  /** Read the external-thread mark a test set for the Session. */
++  externalThread(id: SessionId): { readonly label?: string } | undefined {
++    return this.externalThreads.get(id)
++  }
++
+   /** Resolve a retained or catalog-derived address independently of a view. */
+   subagentAddress(id: SessionId): SubagentAddress | undefined {
+     const retained = this.addresses.get(id)
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,95 @@
+# Agent Hub: hub + Caddy (automatic HTTPS) [+ optional m_hub daemon container].
+#   cd deploy && cp .env.example .env && chmod 600 .env && $EDITOR .env
+#   docker compose up -d --build                    # hub + caddy; the hub boots LOCKED (sign in to unlock)
+#   docker compose --profile machine up -d --build  # also run the VPS as machine m_hub in a container
+#                                                   # (the host systemd unit agent-hub-machine.service is preferred)
+# No tokens anywhere: first-run setup, sign-in and machine pairing are described in deploy/README.md.
+name: agent-hub
+
+services:
+  hub:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: hub
+    image: agent-hub:latest
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HUB_PORT: "8787"
+      HUB_DATA_DIR: /data         # hub.db + blobs/ (encrypted at rest) + vault.json (data key wrapped by your password)
+      # The URL you open in the browser: passkeys are bound to its hostname, and it makes the session cookie Secure.
+      HUB_ORIGIN: ${HUB_ORIGIN:-https://${HUB_DOMAIN}}
+      HUB_PUBLIC_URL: https://${HUB_DOMAIN:?set HUB_DOMAIN in deploy/.env}
+      # Behind Caddy: per-IP sign-in/pairing rate limits use the client address from X-Forwarded-For.
+      HUB_TRUST_PROXY: "1"
+    volumes:
+      - hub-data:/data
+    ports:
+      # Loopback only (never public): first-run setup over an SSH tunnel, the host-side m_hub daemon, tailscale serve.
+      - "127.0.0.1:8787:8787"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ulimits:
+      core: 0                     # no core dumps: the unlocked hub holds the data key in memory
+    networks: [hubnet]
+
+  caddy:
+    image: caddy:2.8
+    restart: unless-stopped
+    depends_on: [hub]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      HUB_DOMAIN: ${HUB_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in deploy/.env}
+      # Caddy refuses POST /api/auth/setup from every other address (see Caddyfile).
+      SETUP_ALLOW_IPS: ${SETUP_ALLOW_IPS:-127.0.0.1/32}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [hubnet]
+
+  # The VPS as machine m_hub, in a container. Its HOME (plan logins, ~/.claude, ~/.codex, daemon.json with the
+  # machine key), TMPDIR and checkouts live in the gocryptfs plaintext view that the HOST mounts at
+  # /srv/agent-hub/work (sudo deploy/workdir-crypt.sh mount, with WORKDIR_OWNER=1000:1000 at init). The container
+  # needs no FUSE device and no SYS_ADMIN; it waits until the mount is up, then waits to be paired:
+  #   docker compose --profile machine exec machine hub-entrypoint hubd pair <code> --name hub   # -> machine id m_hub
+  machine:
+    profiles: ["machine"]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: machine
+    image: agent-hub-machine:latest
+    restart: unless-stopped
+    depends_on: [hub]
+    environment:
+      HUB_URL: http://hub:8787
+      HOME: /srv/agent-hub/work/home
+      TMPDIR: /srv/agent-hub/work/tmp
+      HUB_REQUIRE_WORKDIR: /srv/agent-hub/work
+      HUBD_WAIT_FOR_PAIRING: "1"
+    volumes:
+      # rslave: a mount the host makes after this container started still shows up inside it.
+      - type: bind
+        source: /srv/agent-hub
+        target: /srv/agent-hub
+        bind:
+          propagation: rslave
+    ulimits:
+      core: 0
+    networks: [hubnet]
+
+volumes:
+  hub-data:
+  caddy-data:
+  caddy-config:
+
+networks:
+  hubnet:

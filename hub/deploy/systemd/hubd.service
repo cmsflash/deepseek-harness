@@ -1,0 +1,37 @@
+# Agent Hub daemon (hubd) as a systemd *user* service on your own Linux machines.
+# (The VPS itself uses agent-hub-machine.service, whose work folder is encrypted.)
+# Install:
+#   1. PWA Settings -> "Pair a machine" (or hubctl pair-code): a 6-digit code, one use, 5 minutes.
+#   2. hubd pair 123456 --hub https://hub.example.com [--name laptop]
+#        saves the hub URL and this machine's key in ~/.config/agent-hub/daemon.json (mode 0600)
+#   3. mkdir -p ~/.config/systemd/user && cp deploy/systemd/hubd.service ~/.config/systemd/user/
+#      systemctl --user daemon-reload && systemctl --user enable --now hubd
+#      loginctl enable-linger "$USER"     # keep running when logged out
+# Revoke: PWA Settings -> "Machines" (DELETE /api/machines/:id/key); then delete daemon.json here.
+# Re-pair (after a revoke or a lost key): steps 1-2, then systemctl --user restart hubd.
+# After a hub restart the hub is locked; hubd keeps retrying and reconnects once the owner has signed in.
+# Runs as you so it sees ~/.claude, ~/.codex and local MCP servers.
+[Unit]
+Description=Agent Hub machine daemon (hubd)
+After=network-online.target
+Wants=network-online.target
+# Not paired yet: the unit is skipped instead of failing in a loop.
+ConditionPathExists=%h/.config/agent-hub/daemon.json
+
+[Service]
+Type=simple
+# Optional extra env (PATH, API keys for ACP agents); the leading '-' makes it optional.
+EnvironmentFile=-%h/.config/agent-hub/hubd.env
+WorkingDirectory=%h
+ExecStart=/usr/bin/env hubd run --config %h/.config/agent-hub/daemon.json
+Restart=always
+RestartSec=5
+# daemon.json holds the machine key: everything hubd writes stays private to you.
+UMask=0077
+LimitCORE=0
+# Light hardening that still lets agents work in your home directory.
+NoNewPrivileges=true
+PrivateTmp=false
+
+[Install]
+WantedBy=default.target

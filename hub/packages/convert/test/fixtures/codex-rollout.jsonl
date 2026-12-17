@@ -1,0 +1,21 @@
+{"timestamp": "2026-11-21T09:00:00.000Z", "type": "session_meta", "payload": {"id": "019abcde-0000-7000-8000-000000000001", "timestamp": "2026-11-21T09:00:00Z", "cwd": "/tmp/demo-project", "originator": "codex_cli_rs", "cli_version": "0.60.0", "model_provider": "openai", "base_instructions": {"text": "You are Codex."}}}
+{"timestamp": "2026-11-21T09:00:01.000Z", "type": "response_item", "payload": {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "<permissions instructions>sandbox</permissions instructions>"}]}}
+{"timestamp": "2026-11-21T09:00:01.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<environment_context>\n  <cwd>/tmp/demo-project</cwd>\n</environment_context>"}]}}
+{"timestamp": "2026-11-21T09:00:02.000Z", "type": "turn_context", "payload": {"turn_id": "turn-1", "cwd": "/tmp/demo-project", "model": "gpt-5.1-codex", "effort": "medium", "approval_policy": "on-request"}}
+{"timestamp": "2026-11-21T09:00:02.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "turn-1", "model_context_window": 200000}}
+{"timestamp": "2026-11-21T09:00:03.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Count lines in README.md"}]}}
+{"timestamp": "2026-11-21T09:00:03.000Z", "type": "event_msg", "payload": {"type": "user_message", "message": "Count lines in README.md", "images": []}}
+{"timestamp": "2026-11-21T09:00:04.000Z", "type": "response_item", "payload": {"type": "reasoning", "summary": [{"type": "summary_text", "text": "**Counting lines** with wc."}], "content": null, "encrypted_content": "gAAA"}}
+{"timestamp": "2026-11-21T09:00:05.000Z", "type": "response_item", "payload": {"type": "function_call", "name": "shell_command", "arguments": "{\"command\": \"wc -l README.md\", \"workdir\": \"/tmp/demo-project\"}", "call_id": "call_abc"}}
+{"timestamp": "2026-11-21T09:00:06.000Z", "type": "response_item", "payload": {"type": "function_call_output", "call_id": "call_abc", "output": "Exit code: 0\nOutput:\n42 README.md\n"}}
+{"timestamp": "2026-11-21T09:00:06.000Z", "type": "response_item", "payload": {"type": "custom_tool_call", "status": "completed", "call_id": "call_patch", "name": "apply_patch", "input": "*** Begin Patch\n*** End Patch"}}
+{"timestamp": "2026-11-21T09:00:06.000Z", "type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "call_patch", "output": "{\"output\": \"patch failed\", \"metadata\": {\"exit_code\": 1}}"}}
+{"timestamp": "2026-11-21T09:00:07.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "README.md has 42 lines."}]}}
+{"timestamp": "2026-11-21T09:00:07.000Z", "type": "event_msg", "payload": {"type": "agent_message", "message": "README.md has 42 lines."}}
+{"timestamp": "2026-11-21T09:00:08.000Z", "type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"input_tokens": 500, "cached_input_tokens": 100, "output_tokens": 20}}}}
+{"timestamp": "2026-11-21T09:00:08.000Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "turn-1", "last_agent_message": "README.md has 42 lines."}}
+{"timestamp": "2026-11-21T09:00:09.000Z", "type": "turn_context", "payload": {"turn_id": "turn-2", "cwd": "/tmp/demo-project", "model": "gpt-5.1-codex-max", "effort": "high"}}
+{"timestamp": "2026-11-21T09:00:09.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "turn-2"}}
+{"timestamp": "2026-11-21T09:00:10.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Stop"}]}}
+{"timestamp": "2026-11-21T09:00:11.000Z", "type": "event_msg", "payload": {"type": "turn_aborted", "turn_id": "turn-2", "reason": "interrupted"}}
+{"timestamp": "2026-11-21T09:00:12.000Z", "type": "response_item", "payload": {"type": "compaction", "encrypted_content": "xyz"}}

@@ -1,0 +1,244 @@
+From 6cfc706032c6db8349870ba73624d5aa1222a492 Mon Sep 17 00:00:00 2001
+From: cmsflash <cmsflash@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 16:39:16 -0800
+Subject: [PATCH 1/6] feat(session-controller): hand prompt and cancel for
+ outside threads to their owner
+
+Add registerExternalThreads(owner). A plugin that keeps live Sessions for
+threads running outside the Harness (native Claude Code or Codex sessions)
+registers as their owner; session.prompt and session.cancel for those
+Sessions then go to the owner instead of an Agent. List, history, follow and
+projections already serve such a live Session unchanged.
+
+Prompt content is validated before the owner sees it, an owner failure is
+reported as session/agent-busy, and no Agent is created or resumed.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../api/session-controller/README.i18n.yaml   |  4 +-
+ packages/api/session-controller/README.md     |  2 +
+ packages/api/session-controller/README.zh.md  |  2 +
+ packages/api/session-controller/src/index.ts  | 52 +++++++++++++
+ .../tests/external-threads.host.spec.ts       | 78 +++++++++++++++++++
+ 5 files changed, 136 insertions(+), 2 deletions(-)
+ create mode 100644 packages/api/session-controller/tests/external-threads.host.spec.ts
+
+diff --git a/packages/api/session-controller/README.i18n.yaml b/packages/api/session-controller/README.i18n.yaml
+index e74fd755bf..cddb94f09c 100644
+--- a/packages/api/session-controller/README.i18n.yaml
++++ b/packages/api/session-controller/README.i18n.yaml
+@@ -15,8 +15,8 @@
+   en: 1fdf707322fb6996
+   zh: 0204f7e9d4aa3cce
+ /session-controller/use-this-package:
+-  en: 109a3d71fa013d26
+-  zh: 3ed9af5ad60b7bab
++  en: 876db85f045f43cc
++  zh: 501889552507bdd0
+ /session-controller/client-references:
+   en: 41bdda1ac32df558
+   zh: aa5d0e325924066b
+diff --git a/packages/api/session-controller/README.md b/packages/api/session-controller/README.md
+index e008d1e2f9..b3b2eedcb1 100644
+--- a/packages/api/session-controller/README.md
++++ b/packages/api/session-controller/README.md
+@@ -55,6 +55,8 @@ Client list rows and resident Sessions use the current `sessionListMetadata` pro
+ 
+ Client list refreshes retain unchanged row objects and reuse the items array when order and values match. Each row's `retainedBy` contains positive local reference-source counts; Host metadata refreshes cannot overwrite them. Cache membership checks use a per-refresh ID set, so reconciliation grows linearly with the current list and retained cache sizes. Host summary updates replace running and Agent availability; local create/fork responses only fill missing metadata on existing rows. Removed ordinary Sessions retain projection stores only when their catalogs contain children.
+ 
++`registerExternalThreads(owner)` routes `session.prompt` and `session.cancel` for the owner's Sessions to the owner instead of an Agent. It serves threads that run outside the Harness, such as native Claude Code or Codex sessions: the owner keeps one live Session per thread in `ctx.sessions`, built from the outside transcript, which list, history, follow, and projections already serve like any live Session. Prompt content is validated before the owner sees it, an owner failure is reported as `session/agent-busy`, and no Agent is created or resumed. Queue edits, model selection, rename, fork, and attachments still address an Agent and therefore fail for such a Session.
++
+ Background-job rows and observation streams belong to [`dsh-api-job-controller`](../job-controller/README.md); the control stream carries projections only.
+ 
+ Projection reads retain loading and failure state independently of their values. Reconnect cancels reads from the previous connection and reloads previously requested projections; live membership updates arrive through the control stream. Parent availability comes from Host summaries and remains unknown until a summary or a successful list baseline establishes it. Address lookup resolves projected children without selecting them or creating scopes.
+diff --git a/packages/api/session-controller/README.zh.md b/packages/api/session-controller/README.zh.md
+index 1c230469f6..82b1c58e27 100644
+--- a/packages/api/session-controller/README.zh.md
++++ b/packages/api/session-controller/README.zh.md
+@@ -55,6 +55,8 @@ Client 列表行和驻留 Session 使用当前 `sessionListMetadata` 投影纠
+ 
+ Client 列表刷新保留未变化的行对象，并在顺序和值均相同时复用条目数组。每行的 `retainedBy` 包含正数的本地引用来源计数，Host 元数据刷新不能覆盖它们。缓存成员检查使用每次刷新构建的 ID 集合，因此对账成本随当前列表和保留缓存的规模线性增长。 Host 摘要更新会替换运行状态与 Agent 可用性；本地 create/fork 响应只补充已有行缺失的元数据。普通 Session 被移除后，仅在目录仍有子项时保留其投影 store。
+ 
++`registerExternalThreads(owner)` 把属于该 owner 的 Session 的 `session.prompt` 与 `session.cancel` 交给 owner 处理，而不是交给 Agent。它服务于在 Harness 之外运行的线程，例如原生的 Claude Code 或 Codex 会话：owner 为每个线程在 `ctx.sessions` 中保留一个由外部记录构建的 live Session，列表、历史、follow 与投影已经像对待任何 live Session 一样提供它。提示内容在 owner 看到之前完成校验，owner 的失败以 `session/agent-busy` 报告，并且不会创建或恢复任何 Agent。队列编辑、模型选择、重命名、fork 与附件仍然面向 Agent，因此对这类 Session 会失败。
++
+ 后台 job 的名册行与观测流属于 [`dsh-api-job-controller`](../job-controller/README.zh.md)；控制流只承载投影。
+ 
+ 投影读取独立于其值保留加载与失败状态。重连会取消上一连接的读取，并重新加载已请求的投影；实时成员更新通过 control stream 到达。父 Agent 可用性来自 Host 摘要，在收到对应摘要或成功的列表 baseline 前保持未知。地址查找直接解析投影中的子项，不会选择它们或创建 scope。
+diff --git a/packages/api/session-controller/src/index.ts b/packages/api/session-controller/src/index.ts
+index aa95210314..90fc102bb5 100644
+--- a/packages/api/session-controller/src/index.ts
++++ b/packages/api/session-controller/src/index.ts
+@@ -117,6 +117,23 @@ export interface SessionControllerInternals {
+   readonly canOpenPath?: () => boolean
+ }
+ 
++/**
++ * Owner of threads that live outside the Harness, such as native Claude Code or Codex sessions. The owner keeps one
++ * live Session per thread in `ctx.sessions`, built from the outside transcript; the Harness lists and displays it
++ * like any live Session but runs no Agent for it, so the calls that would reach an Agent go to the owner instead.
++ */
++export interface ExternalThreadOwner {
++  /** Whether this owner keeps the Session. Called on every prompt and cancel, so it must be cheap. */
++  owns(sessionId: SessionId): boolean
++  /**
++   * Hand one user message to the outside thread. Resolves once the thread accepted it; the resulting turn reaches
++   * Clients through the events the owner appends to its Session.
++   */
++  prompt(request: SessionPromptRequest, signal: AbortSignal): Promise<void>
++  /** Ask the outside thread to stop its running turn. */
++  cancel(sessionId: SessionId): void
++}
++
+ /** Host service backing the generated `ctx.remote.session` namespace. */
+ export class SessionController extends TypertRemoteService {
+   static inject = [
+@@ -150,6 +167,7 @@ export class SessionController extends TypertRemoteService {
+   private readonly revealPath: (path: string, signal: AbortSignal) => Promise<void>
+   private readonly canOpenPath: () => boolean
+   private readonly promotions = new Set<Promise<void>>()
++  private readonly externalOwners = new Set<ExternalThreadOwner>()
+ 
+   /**
+    * @param ctx - Host context containing the Session capability assembly.
+@@ -246,6 +264,26 @@ export class SessionController extends TypertRemoteService {
+     return this.agents.resolveAgent(sessionId)
+   }
+ 
++  /**
++   * Route prompt and cancel for the owner's Sessions to the owner instead of an Agent.
++   * @param owner - keeper of live Sessions for threads that run outside the Harness.
++   * @returns the disposer that removes the owner.
++   */
++  registerExternalThreads(owner: ExternalThreadOwner): () => void {
++    return this.ctx.effect(() => {
++      this.externalOwners.add(owner)
++      return () => { this.externalOwners.delete(owner) }
++    }, 'sessionController.registerExternalThreads()')
++  }
++
++  /** The owner keeping `sessionId` as an outside thread, when there is one. */
++  private externalOwner(sessionId: SessionId): ExternalThreadOwner | undefined {
++    for (const owner of this.externalOwners) {
++      if (owner.owns(sessionId)) return owner
++    }
++    return undefined
++  }
++
+   /**
+    * Inspect one attached or persisted Session without activating its Agent.
+    * @param sessionId - durable Session identity.
+@@ -476,6 +514,15 @@ export class SessionController extends TypertRemoteService {
+         { value: request.clientTimeZone },
+       )
+     }
++    const external = this.externalOwner(request.sessionId)
++    if (external !== undefined) {
++      try {
++        await external.prompt(request, signal)
++      } catch (error) {
++        throw new RemoteError('session/agent-busy', 'prompt rejected', { reason: String(error) })
++      }
++      return { accepted: true }
++    }
+     // The caller is recorded only when it is not the owner, so owner messages keep their exact source.
+     const principal = principalOf(this.ctx.invocation)
+     const source: MessageSource = {
+@@ -514,6 +561,11 @@ export class SessionController extends TypertRemoteService {
+    */
+   @Remote('cancel')
+   cancel(request: SessionCancelRequest): SessionCancelValue {
++    const external = this.externalOwner(request.sessionId)
++    if (external !== undefined) {
++      external.cancel(request.sessionId)
++      return { accepted: true }
++    }
+     return this.commands.cancel(request)
+   }
+ 
+diff --git a/packages/api/session-controller/tests/external-threads.host.spec.ts b/packages/api/session-controller/tests/external-threads.host.spec.ts
+new file mode 100644
+index 0000000000..67095cac31
+--- /dev/null
++++ b/packages/api/session-controller/tests/external-threads.host.spec.ts
+@@ -0,0 +1,78 @@
++import { Context } from '@deepseek-ai/cordis'
++import AgentRegistry from '@deepseek-ai/dsh-agent'
++import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
++import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
++import { describe, expect, it, vi } from 'vitest'
++import type { ExternalThreadOwner } from '../src/index.ts'
++import type { SessionPromptRequest, SessionRequestId } from '../src/types.ts'
++import { createSessionTestController, testSessionPersistence } from './test-remote.ts'
++
++const defaults = {
++  defaultModelSelection: () => ({ provider: 'fixture', model: 'fixture-model' }),
++  cwd: '/tmp',
++}
++
++async function setup() {
++  const ctx = new Context()
++  await ctx.plugin(SessionStore)
++  await ctx.plugin(AgentRegistry)
++  ctx.provide('sessionPersistence', testSessionPersistence(ctx, { list: () => Promise.resolve([]) }) as never)
++  ctx.provide('fileUploads', {
++    registerAgentResolver: () => () => {},
++    resolve: () => undefined,
++    bindPrompt: () => ({ commit: () => {}, [Symbol.dispose]: () => {} }),
++    retirePrompt: () => {},
++  } as never)
++  const controller = createSessionTestController(ctx, defaults)
++  const sessionId = SessionId('outside-thread')
++  ctx.sessions.create(sessionId, { meta: { cwd: '/workspace' } })
++  const owner = {
++    owns: vi.fn((id: SessionId) => id === sessionId),
++    prompt: vi.fn(() => Promise.resolve()),
++    cancel: vi.fn(),
++  } satisfies ExternalThreadOwner
++  const request = (text: string): SessionPromptRequest => ({
++    requestId: 'request-1' as SessionRequestId,
++    sessionId,
++    mode: 'queue',
++    content: [{ type: 'text', text }],
++  })
++  return { ctx, controller, sessionId, owner, request }
++}
++
++describe('SessionController external threads', () => {
++  it('hands prompt and cancel for an owned Session to its owner and runs no Agent', async () => {
++    const { ctx, controller, sessionId, owner, request } = await setup()
++    controller.registerExternalThreads(owner)
++    const signal = new AbortController().signal
++
++    await expect(controller.prompt(request('hello'), signal)).resolves.toEqual({ accepted: true })
++    expect(owner.prompt).toHaveBeenCalledExactlyOnceWith(request('hello'), signal)
++    expect(controller.cancel({ sessionId })).toEqual({ accepted: true })
++    expect(owner.cancel).toHaveBeenCalledExactlyOnceWith(sessionId)
++    expect(ctx.agents.get(sessionId)).toBeUndefined()
++  })
++
++  it('rejects empty content before the owner sees it, and reports an owner failure as a rejected prompt', async () => {
++    const { controller, owner, request } = await setup()
++    controller.registerExternalThreads(owner)
++    const signal = new AbortController().signal
++
++    await expect(controller.prompt(request('   '), signal)).rejects.toMatchObject({ code: 'gateway/bad-request' })
++    expect(owner.prompt).not.toHaveBeenCalled()
++
++    owner.prompt.mockRejectedValueOnce(new Error('machine offline'))
++    const failure = await controller.prompt(request('hello'), signal).catch((error: unknown) => error)
++    expect(failure).toBeInstanceOf(RemoteError)
++    expect(failure).toMatchObject({ code: 'session/agent-busy', details: { reason: 'Error: machine offline' } })
++  })
++
++  it('stops routing to an owner once its registration is disposed', async () => {
++    const { controller, sessionId, owner } = await setup()
++    const dispose = controller.registerExternalThreads(owner)
++    dispose()
++
++    expect(() => controller.cancel({ sessionId })).toThrowError(RemoteError)
++    expect(owner.cancel).not.toHaveBeenCalled()
++  })
++})
+-- 
+2.54.0 (Apple Git-157)
+

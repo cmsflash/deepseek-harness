@@ -1,0 +1,342 @@
+From 3216af0f9fb3bb4cee036e7300fd2d81c9a7b1d5 Mon Sep 17 00:00:00 2001
+From: cmsflash <cmsflash@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 17:20:37 -0800
+Subject: [PATCH 6/6] feat(session-controller): let an outside thread's owner
+ ask for approval
+
+Add requestExternalApproval(sessionId, request). It puts one action of an
+owned thread to the people who have the thread open, through the approval
+interface an Agent's sensitive tool calls use, and returns their decision.
+
+An outside thread has no Agent to carry the request, so a stand-in naming
+the Session addresses its Clients. Nothing is appended to the Session; the
+decision is the owner's to carry out. `unavailable` tells the owner that no
+Client presented the question, so it can ask again when the thread is opened.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ docs/config-catalog.md                        |  2 +-
+ docs/config-catalog.zh.md                     |  2 +-
+ docs/subsystems/session.md                    | 11 +++
+ docs/subsystems/session.zh.md                 | 11 +++
+ .../api/session-controller/README.i18n.yaml   |  4 +-
+ packages/api/session-controller/README.md     |  2 +-
+ packages/api/session-controller/README.zh.md  |  2 +-
+ packages/api/session-controller/src/index.ts  | 68 +++++++++++++++++++
+ .../tests/external-threads.host.spec.ts       | 42 ++++++++++++
+ .../extensions/tool-cordis/src/api-catalog.ts | 14 ++++
+ scripts/gen-cordis-catalog.ts                 |  2 +
+ 11 files changed, 154 insertions(+), 6 deletions(-)
+
+diff --git a/docs/config-catalog.md b/docs/config-catalog.md
+index 95c87730f7..e726a784b7 100644
+--- a/docs/config-catalog.md
++++ b/docs/config-catalog.md
+@@ -220,7 +220,7 @@ export interface Config {
+ ## `@deepseek-ai/dsh-api-session-controller`
+ 
+ - `inject`: `agentDefaultModel` · `agents` · `attachments` · `fileUploads` · `fs` · `llm` · `remoteAccess` · `sessions` · `sessionProjections` · `sessionQuery` · `typert` · `workspaceRegistry`
+-- `source`: [`packages/api/session-controller/src/index.ts:96`](../packages/api/session-controller/src/index.ts)
++- `source`: [`packages/api/session-controller/src/index.ts:97`](../packages/api/session-controller/src/index.ts)
+ 
+ ```ts config-catalog
+ /** Session Controller deployment policy. */
+diff --git a/docs/config-catalog.zh.md b/docs/config-catalog.zh.md
+index 52660353a6..c6568e744d 100644
+--- a/docs/config-catalog.zh.md
++++ b/docs/config-catalog.zh.md
+@@ -222,7 +222,7 @@ export interface Config {
+ ## `@deepseek-ai/dsh-api-session-controller`
+ 
+ - `inject`: `agentDefaultModel` · `agents` · `attachments` · `fileUploads` · `fs` · `llm` · `remoteAccess` · `sessions` · `sessionProjections` · `sessionQuery` · `typert` · `workspaceRegistry`
+-- `source`: [`packages/api/session-controller/src/index.ts:96`](../packages/api/session-controller/src/index.ts)
++- `source`: [`packages/api/session-controller/src/index.ts:97`](../packages/api/session-controller/src/index.ts)
+ 
+ ```ts config-catalog
+ /** Session Controller deployment policy. */
+diff --git a/docs/subsystems/session.md b/docs/subsystems/session.md
+index 754152271f..b658cdbc18 100644
+--- a/docs/subsystems/session.md
++++ b/docs/subsystems/session.md
+@@ -909,6 +909,17 @@ resolveAgent(sessionId: SessionId): Promise<ApiSessionAgentResult>
+  */
+ registerExternalThreads(owner: ExternalThreadOwner): () => void
+ 
++/**
++ * Put one action of an outside thread to the people who have that thread open, through the same approval
++ * interface an Agent's sensitive tool calls use. The decision is the owner's to carry out: nothing is appended
++ * to the Session and no Agent is involved.
++ * @param sessionId - live Session kept by a registered external-thread owner.
++ * @param request - the action, what it would do, and an optional withdrawal signal.
++ * @returns the person's decision; `cancelled` once `request.signal` aborts; `unavailable` when the Session is
++ *   not an owner's, or no Client presented the question.
++ */
++async requestExternalApproval(sessionId: SessionId, request: ExternalApprovalRequest): Promise<ExternalApprovalOutcome>
++
+ /**
+  * Inspect one attached or persisted Session without activating its Agent.
+  * @param sessionId - durable Session identity.
+diff --git a/docs/subsystems/session.zh.md b/docs/subsystems/session.zh.md
+index 46ce39918b..5f4a71b17f 100644
+--- a/docs/subsystems/session.zh.md
++++ b/docs/subsystems/session.zh.md
+@@ -913,6 +913,17 @@ resolveAgent(sessionId: SessionId): Promise<ApiSessionAgentResult>
+  */
+ registerExternalThreads(owner: ExternalThreadOwner): () => void
+ 
++/**
++ * Put one action of an outside thread to the people who have that thread open, through the same approval
++ * interface an Agent's sensitive tool calls use. The decision is the owner's to carry out: nothing is appended
++ * to the Session and no Agent is involved.
++ * @param sessionId - live Session kept by a registered external-thread owner.
++ * @param request - the action, what it would do, and an optional withdrawal signal.
++ * @returns the person's decision; `cancelled` once `request.signal` aborts; `unavailable` when the Session is
++ *   not an owner's, or no Client presented the question.
++ */
++async requestExternalApproval(sessionId: SessionId, request: ExternalApprovalRequest): Promise<ExternalApprovalOutcome>
++
+ /**
+  * Inspect one attached or persisted Session without activating its Agent.
+  * @param sessionId - durable Session identity.
+diff --git a/packages/api/session-controller/README.i18n.yaml b/packages/api/session-controller/README.i18n.yaml
+index 107b11b399..1cf592b7b7 100644
+--- a/packages/api/session-controller/README.i18n.yaml
++++ b/packages/api/session-controller/README.i18n.yaml
+@@ -15,8 +15,8 @@
+   en: 1fdf707322fb6996
+   zh: 0204f7e9d4aa3cce
+ /session-controller/use-this-package:
+-  en: 0f38a7e5738fa438
+-  zh: a6c2dc471c1dfcb5
++  en: a8f2c06711248db9
++  zh: e1468ce5f6ff75b6
+ /session-controller/client-references:
+   en: 41bdda1ac32df558
+   zh: aa5d0e325924066b
+diff --git a/packages/api/session-controller/README.md b/packages/api/session-controller/README.md
+index c793f96f2a..3ba2da3f15 100644
+--- a/packages/api/session-controller/README.md
++++ b/packages/api/session-controller/README.md
+@@ -55,7 +55,7 @@ Client list rows and resident Sessions use the current `sessionListMetadata` pro
+ 
+ Client list refreshes retain unchanged row objects and reuse the items array when order and values match. Each row's `retainedBy` contains positive local reference-source counts; Host metadata refreshes cannot overwrite them. Cache membership checks use a per-refresh ID set, so reconciliation grows linearly with the current list and retained cache sizes. Host summary updates replace running and Agent availability; local create/fork responses only fill missing metadata on existing rows. Removed ordinary Sessions retain projection stores only when their catalogs contain children.
+ 
+-`registerExternalThreads(owner)` routes `session.prompt` and `session.cancel` for the owner's Sessions to the owner instead of an Agent. It serves threads that run outside the Harness, such as native Claude Code or Codex sessions: the owner keeps one live Session per thread in `ctx.sessions`, built from the outside transcript, which list, history, follow, and projections already serve like any live Session. Prompt content is validated before the owner sees it, an owner failure is reported as `session/agent-busy`, and no Agent is created or resumed. An owner with `create` is also offered every `session.create` call: when it serves the request's directory it returns a live Session it placed in `ctx.sessions`, which the controller attaches to the request's Workspace without creating an Agent; when it returns `undefined` the ordinary path runs. An owner with `prepare` is awaited before `session.page`, `session.expandSteps`, and `session.follow` read an owned Session, so it can list a thread with part of its transcript and load the rest when a Client opens it; when it replaces the Session under the same id during that call, Clients are not told the Session was removed. Every list entry of an owned Session carries `external`, with the owner's optional `label` for what runs the thread; Clients read it through `ctx.sessions.externalThread()` to leave out controls that address an Agent. Queue edits, model selection, rename, fork, and attachments still address an Agent and therefore fail for such a Session.
++`registerExternalThreads(owner)` routes `session.prompt` and `session.cancel` for the owner's Sessions to the owner instead of an Agent. It serves threads that run outside the Harness, such as native Claude Code or Codex sessions: the owner keeps one live Session per thread in `ctx.sessions`, built from the outside transcript, which list, history, follow, and projections already serve like any live Session. Prompt content is validated before the owner sees it, an owner failure is reported as `session/agent-busy`, and no Agent is created or resumed. An owner with `create` is also offered every `session.create` call: when it serves the request's directory it returns a live Session it placed in `ctx.sessions`, which the controller attaches to the request's Workspace without creating an Agent; when it returns `undefined` the ordinary path runs. An owner with `prepare` is awaited before `session.page`, `session.expandSteps`, and `session.follow` read an owned Session, so it can list a thread with part of its transcript and load the rest when a Client opens it; when it replaces the Session under the same id during that call, Clients are not told the Session was removed. Every list entry of an owned Session carries `external`, with the owner's optional `label` for what runs the thread; Clients read it through `ctx.sessions.externalThread()` to leave out controls that address an Agent. `requestExternalApproval(sessionId, request)` puts one action of an owned thread to the people who have it open, through the approval interface Agents use, and returns their decision; it appends nothing to the Session, and resolves `unavailable` when no Client presented the question, so the owner can ask again when the thread is next opened. Queue edits, model selection, rename, fork, and attachments still address an Agent and therefore fail for such a Session.
+ 
+ Background-job rows and observation streams belong to [`dsh-api-job-controller`](../job-controller/README.md); the control stream carries projections only.
+ 
+diff --git a/packages/api/session-controller/README.zh.md b/packages/api/session-controller/README.zh.md
+index 60d6472129..032f9cbc44 100644
+--- a/packages/api/session-controller/README.zh.md
++++ b/packages/api/session-controller/README.zh.md
+@@ -55,7 +55,7 @@ Client 列表行和驻留 Session 使用当前 `sessionListMetadata` 投影纠
+ 
+ Client 列表刷新保留未变化的行对象，并在顺序和值均相同时复用条目数组。每行的 `retainedBy` 包含正数的本地引用来源计数，Host 元数据刷新不能覆盖它们。缓存成员检查使用每次刷新构建的 ID 集合，因此对账成本随当前列表和保留缓存的规模线性增长。 Host 摘要更新会替换运行状态与 Agent 可用性；本地 create/fork 响应只补充已有行缺失的元数据。普通 Session 被移除后，仅在目录仍有子项时保留其投影 store。
+ 
+-`registerExternalThreads(owner)` 把属于该 owner 的 Session 的 `session.prompt` 与 `session.cancel` 交给 owner 处理，而不是交给 Agent。它服务于在 Harness 之外运行的线程，例如原生的 Claude Code 或 Codex 会话：owner 为每个线程在 `ctx.sessions` 中保留一个由外部记录构建的 live Session，列表、历史、follow 与投影已经像对待任何 live Session 一样提供它。提示内容在 owner 看到之前完成校验，owner 的失败以 `session/agent-busy` 报告，并且不会创建或恢复任何 Agent。带有 `create` 的 owner 还会收到每一次 `session.create` 调用：当请求的目录由它服务时，它返回一个已放入 `ctx.sessions` 的 live Session，控制器将其挂接到请求的 Workspace 而不创建 Agent；当它返回 `undefined` 时，走普通路径。带有 `prepare` 的 owner 会在 `session.page`、`session.expandSteps` 与 `session.follow` 读取其 Session 之前被等待，因此它可以先以部分记录列出线程，并在 Client 打开时加载其余部分；如果它在该调用期间以相同 id 替换了 Session，Client 不会被告知该 Session 已被移除。owner 所保留的 Session 的每个列表条目都带有 `external`，其中可含 owner 给出的运行方 `label`；Client 通过 `ctx.sessions.externalThread()` 读取它，以省去面向 Agent 的控件。队列编辑、模型选择、重命名、fork 与附件仍然面向 Agent，因此对这类 Session 会失败。
++`registerExternalThreads(owner)` 把属于该 owner 的 Session 的 `session.prompt` 与 `session.cancel` 交给 owner 处理，而不是交给 Agent。它服务于在 Harness 之外运行的线程，例如原生的 Claude Code 或 Codex 会话：owner 为每个线程在 `ctx.sessions` 中保留一个由外部记录构建的 live Session，列表、历史、follow 与投影已经像对待任何 live Session 一样提供它。提示内容在 owner 看到之前完成校验，owner 的失败以 `session/agent-busy` 报告，并且不会创建或恢复任何 Agent。带有 `create` 的 owner 还会收到每一次 `session.create` 调用：当请求的目录由它服务时，它返回一个已放入 `ctx.sessions` 的 live Session，控制器将其挂接到请求的 Workspace 而不创建 Agent；当它返回 `undefined` 时，走普通路径。带有 `prepare` 的 owner 会在 `session.page`、`session.expandSteps` 与 `session.follow` 读取其 Session 之前被等待，因此它可以先以部分记录列出线程，并在 Client 打开时加载其余部分；如果它在该调用期间以相同 id 替换了 Session，Client 不会被告知该 Session 已被移除。owner 所保留的 Session 的每个列表条目都带有 `external`，其中可含 owner 给出的运行方 `label`；Client 通过 `ctx.sessions.externalThread()` 读取它，以省去面向 Agent 的控件。`requestExternalApproval(sessionId, request)` 通过 Agent 所用的审批界面，把 owner 线程的一个动作交给打开该线程的人决定，并返回其决定；它不向 Session 追加任何内容，在没有 Client 呈现该问题时以 `unavailable` 结束，owner 可以在线程下次被打开时再次询问。队列编辑、模型选择、重命名、fork 与附件仍然面向 Agent，因此对这类 Session 会失败。
+ 
+ 后台 job 的名册行与观测流属于 [`dsh-api-job-controller`](../job-controller/README.zh.md)；控制流只承载投影。
+ 
+diff --git a/packages/api/session-controller/src/index.ts b/packages/api/session-controller/src/index.ts
+index 784657522d..41208e3bb4 100644
+--- a/packages/api/session-controller/src/index.ts
++++ b/packages/api/session-controller/src/index.ts
+@@ -9,6 +9,7 @@ import z from '@deepseek-ai/schemastery'
+ import { errorChain, ReasoningEffortId, type MessageSource } from '@deepseek-ai/dsh-llm'
+ import type {} from '@deepseek-ai/dsh-client-file-upload'
+ import { canOpenNativePath, nativeFileManager, nativeFileApplications, openNativeFileApplication, openNativeAssociatedPath, revealNativePath } from '@deepseek-ai/dsh-native-command'
++import { scopeTarget } from '@deepseek-ai/dsh-scope'
+ import type { SessionId } from '@deepseek-ai/dsh-session'
+ import type { SessionInspection } from '@deepseek-ai/dsh-session-persistence'
+ import type {} from '@deepseek-ai/dsh-session-projection-cache'
+@@ -155,6 +156,24 @@ export interface ExternalThreadOwner {
+   prepare?(sessionId: SessionId, signal: AbortSignal): Promise<void>
+ }
+ 
++/** One action of an outside thread put to the people watching it. */
++export interface ExternalApprovalRequest {
++  /** Name of the tool or action the thread wants to run, as the thread names it. */
++  readonly toolName: string
++  /** What the action would do, in the thread's own terms; shown beside the tool name. */
++  readonly reason?: string
++  /** Withdraws the question, for example when it was answered elsewhere. */
++  readonly signal?: AbortSignal
++}
++
++/**
++ * How an {@link ExternalApprovalRequest} ended. `unavailable` means that no Client presented it: nobody had the
++ * thread open, or no approval interface is mounted.
++ */
++export type ExternalApprovalOutcome = 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'
++
++const EXTERNAL_APPROVAL_OUTCOMES: readonly unknown[] = ['allowed-once', 'rejected', 'cancelled', 'unavailable']
++
+ /** One `session.create` call offered to an {@link ExternalThreadOwner}. */
+ export interface ExternalThreadCreateRequest {
+   /** Canonical directory of the request's Workspace, or the directory the request named. */
+@@ -319,6 +338,55 @@ export class SessionController extends TypertRemoteService {
+     }, 'sessionController.registerExternalThreads()')
+   }
+ 
++  /**
++   * Put one action of an outside thread to the people who have that thread open, through the same approval
++   * interface an Agent's sensitive tool calls use. The decision is the owner's to carry out: nothing is appended
++   * to the Session and no Agent is involved.
++   * @param sessionId - live Session kept by a registered external-thread owner.
++   * @param request - the action, what it would do, and an optional withdrawal signal.
++   * @returns the person's decision; `cancelled` once `request.signal` aborts; `unavailable` when the Session is
++   *   not an owner's, or no Client presented the question.
++   */
++  async requestExternalApproval(sessionId: SessionId, request: ExternalApprovalRequest): Promise<ExternalApprovalOutcome> {
++    const session = this.ctx.sessions.get(sessionId)
++    if (session === undefined || this.externalOwner(sessionId) === undefined) return 'unavailable'
++    const { signal } = request
++    if (signal?.aborted === true) return 'cancelled'
++    // Approval requests reach Clients as a waterfall addressed through the Agent that carries them. An outside
++    // thread has no Agent, so a stand-in carrying the Session's identity addresses its Clients instead.
++    const standIn = { id: sessionId, session, ctx: this.ctx }
++    // The event is declared by the approval package, which this package does not depend on; the call is therefore
++    // made through an untyped face of the same dispatcher.
++    const waterfall = this.ctx.waterfall as unknown as
++      (this: Context, target: object, name: string, request: object, next: () => Promise<unknown>) => Promise<unknown>
++    const answer = Promise.resolve().then(() => waterfall.call(
++      this.ctx,
++      scopeTarget(standIn, standIn),
++      'approval/request',
++      {
++        agent: standIn,
++        toolName: request.toolName,
++        ...(request.reason === undefined ? {} : { reason: request.reason }),
++        ...(signal === undefined ? {} : { signal }),
++      },
++      () => Promise.resolve('unavailable'),
++    )).then(
++      (outcome): ExternalApprovalOutcome => EXTERNAL_APPROVAL_OUTCOMES.includes(outcome)
++        ? outcome as ExternalApprovalOutcome
++        : 'unavailable',
++      (): ExternalApprovalOutcome => signal?.aborted === true ? 'cancelled' : 'unavailable',
++    )
++    if (signal === undefined) return await answer
++    return await new Promise<ExternalApprovalOutcome>((resolve) => {
++      const onAbort = (): void => { resolve('cancelled') }
++      signal.addEventListener('abort', onAbort, { once: true })
++      void answer.then((outcome) => {
++        signal.removeEventListener('abort', onAbort)
++        resolve(signal.aborted ? 'cancelled' : outcome)
++      })
++    })
++  }
++
+   /** Let the owner of an outside thread complete, and possibly replace, its Session before history is read. */
+   private prepareExternal(sessionId: SessionId, signal: AbortSignal): Promise<void> | undefined {
+     const owner = this.externalOwner(sessionId)
+diff --git a/packages/api/session-controller/tests/external-threads.host.spec.ts b/packages/api/session-controller/tests/external-threads.host.spec.ts
+index 4af0c4636e..75bc779944 100644
+--- a/packages/api/session-controller/tests/external-threads.host.spec.ts
++++ b/packages/api/session-controller/tests/external-threads.host.spec.ts
+@@ -1,6 +1,7 @@
+ import { Context } from '@deepseek-ai/cordis'
+ import AgentRegistry from '@deepseek-ai/dsh-agent'
+ import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
++import { carrierKeyOf } from '@deepseek-ai/dsh-scope'
+ import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+ import { describe, expect, it, vi } from 'vitest'
+ import type { ExternalThreadCreateRequest, ExternalThreadOwner } from '../src/index.ts'
+@@ -199,6 +200,47 @@ describe('SessionController external threads', () => {
+     expect(after.items.find(item => item.sessionId === ordinary)).toMatchObject({ external: {} })
+   })
+ 
++  it('puts an outside thread\'s action to the people watching it and returns their decision', async () => {
++    const { ctx, controller, sessionId, owner } = await setup()
++    controller.registerExternalThreads(owner)
++    const seen: { carrier: unknown; request: { agent: { id: SessionId }; toolName: string; reason?: string } }[] = []
++    let decision: unknown = 'allowed-once'
++    ctx.on('approval/request' as never, (function (this: unknown, request: never) {
++      seen.push({ carrier: carrierKeyOf(this), request })
++      return Promise.resolve(decision)
++    }) as never)
++
++    await expect(controller.requestExternalApproval(sessionId, { toolName: 'Bash', reason: 'echo hi' })).resolves.toBe('allowed-once')
++    expect(seen).toHaveLength(1)
++    // The request is addressed through a stand-in that names the Session, as an Agent's request names its Agent.
++    expect(seen[0]!.request).toMatchObject({ agent: { id: sessionId }, toolName: 'Bash', reason: 'echo hi' })
++    expect(seen[0]!.carrier).toBe(seen[0]!.request.agent)
++    expect(ctx.agents.get(sessionId)).toBeUndefined()
++
++    decision = 'rejected'
++    await expect(controller.requestExternalApproval(sessionId, { toolName: 'Bash' })).resolves.toBe('rejected')
++    decision = 'something-else'
++    await expect(controller.requestExternalApproval(sessionId, { toolName: 'Bash' })).resolves.toBe('unavailable')
++  })
++
++  it('answers unavailable or cancelled without a decision', async () => {
++    const { ctx, controller, sessionId, owner } = await setup()
++    // Not an owner's Session, and an owned one that nobody answers.
++    await expect(controller.requestExternalApproval(sessionId, { toolName: 'Bash' })).resolves.toBe('unavailable')
++    controller.registerExternalThreads(owner)
++    await expect(controller.requestExternalApproval(sessionId, { toolName: 'Bash' })).resolves.toBe('unavailable')
++
++    const never = vi.fn(() => new Promise<never>(() => {}))
++    ctx.on('approval/request' as never, never as never)
++    const withdrawn = new AbortController()
++    const pending = controller.requestExternalApproval(sessionId, { toolName: 'Bash', signal: withdrawn.signal })
++    await vi.waitFor(() => { expect(never).toHaveBeenCalledTimes(1) })
++    withdrawn.abort()
++    await expect(pending).resolves.toBe('cancelled')
++    await expect(controller.requestExternalApproval(sessionId, { toolName: 'Bash', signal: withdrawn.signal })).resolves.toBe('cancelled')
++    expect(never).toHaveBeenCalledTimes(1)
++  })
++
+   it('stops routing to an owner once its registration is disposed', async () => {
+     const { controller, sessionId, owner } = await setup()
+     const dispose = controller.registerExternalThreads(owner)
+diff --git a/packages/extensions/tool-cordis/src/api-catalog.ts b/packages/extensions/tool-cordis/src/api-catalog.ts
+index 00627d5796..7a5a90aa29 100644
+--- a/packages/extensions/tool-cordis/src/api-catalog.ts
++++ b/packages/extensions/tool-cordis/src/api-catalog.ts
+@@ -2037,6 +2037,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
+         parameters: [{ name: 'owner', description: 'keeper of live Sessions for threads that run outside the Harness.' }],
+         returns: 'the disposer that removes the owner.',
+       },
++      {
++        signature: 'async requestExternalApproval(sessionId: SessionId, request: ExternalApprovalRequest): Promise<ExternalApprovalOutcome>',
++        description: 'Put one action of an outside thread to the people who have that thread open, through the same approval interface an Agent\'s sensitive tool calls use. The decision is the owner\'s to carry out: nothing is appended to the Session and no Agent is involved.',
++        parameters: [{ name: 'sessionId', description: 'live Session kept by a registered external-thread owner.' }, { name: 'request', description: 'the action, what it would do, and an optional withdrawal signal.' }],
++        returns: 'the person\'s decision; `cancelled` once `request.signal` aborts; `unavailable` when the Session is not an owner\'s, or no Client presented the question.',
++      },
+       {
+         signature: 'inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspection>',
+         description: 'Inspect one attached or persisted Session without activating its Agent.',
+@@ -5444,6 +5450,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+     name: 'EveryScheduleRecord',
+     declaration: 'export interface EveryScheduleRecord {\n    readonly id: ScheduleId;\n    readonly kind: \'every\';\n    readonly title: string;\n    readonly prompt: string;\n    readonly everySeconds: number;\n    readonly scheduledAt: string;\n}',
+   },
++  {
++    name: 'ExternalApprovalOutcome',
++    declaration: 'export type ExternalApprovalOutcome = \'allowed-once\' | \'rejected\' | \'cancelled\' | \'unavailable\';',
++  },
++  {
++    name: 'ExternalApprovalRequest',
++    declaration: 'export interface ExternalApprovalRequest {\n    readonly toolName: string;\n    readonly reason?: string;\n    readonly signal?: AbortSignal;\n}',
++  },
+   {
+     name: 'ExternalThreadCreateRequest',
+     declaration: 'export interface ExternalThreadCreateRequest {\n    readonly cwd: string;\n    readonly sessionId?: SessionId;\n}',
+diff --git a/scripts/gen-cordis-catalog.ts b/scripts/gen-cordis-catalog.ts
+index 52fe39d0ae..94d26c9076 100644
+--- a/scripts/gen-cordis-catalog.ts
++++ b/scripts/gen-cordis-catalog.ts
+@@ -866,6 +866,8 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
+ /** Project types deliberately documented outside the subsystems catalog. */
+ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
+   ExternalThreadOwner: 'the external-thread hand-over is owned by packages/api/session-controller/README.md',
++  ExternalApprovalRequest: 'external-thread approval requests are owned by packages/api/session-controller/README.md',
++  ExternalApprovalOutcome: 'external-thread approval outcomes are owned by packages/api/session-controller/README.md',
+   ProductEvent: 'Desktop event fields are owned by packages/client/product-analytics/README.md and src/events.ts',
+   ConnectionFetchHandler: 'shared Fetch dispatch is owned by packages/client/connection/src/rpc.ts',
+   ConnectionRequestRejection: 'transport rejection status is owned by packages/client/connection/src/rpc.ts',
+-- 
+2.54.0 (Apple Git-157)
+
