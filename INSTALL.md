@@ -1,14 +1,12 @@
 # Install the DeepSeek Harness fork
 
-Give this guide to a coding agent on macOS or Linux. It sets up [the `zhuoran` branch](https://github.com/cmsflash/deepseek-harness/tree/zhuoran), seven Web plugins, seven skills and an eighth plugin for Creator Micro owners. The [fork overview](README.md#what-this-fork-adds) describes the UI. A full install needs the portable companion sources below; the fork alone does not contain them.
+Give this guide to a coding agent on macOS or Linux. It sets up [the `zhuoran` branch](https://github.com/cmsflash/deepseek-harness/tree/zhuoran), seven Web plugins, seven skills and an eighth plugin for Creator Micro owners. The [fork overview](README.md#what-this-fork-adds) describes the UI.
 
 ## Prepare the installation
 
 Use Git, Node `^24.22.3 || >=26.13.1`, the checkout's pinned pnpm 11, Python 3.10+, `lsof` and the native build tools described in [development](docs/development.md). Use `~/dsh-fork` as the install root. Reserve `deepseek-harness/`, `plugins/` and `skills/` beneath it. Never build over a running checkout. On updates, preserve the service's port, home and local changes; stage a clean replacement if the branch has been rebased. Do not reset a user's checkout.
 
 Use a fresh `DSH_HOME` such as `~/.dsh-fork` and export its absolute path for every profile command and the service. Never point two servers at the same home. Choose a free loopback port (try 3080); check the actual listener before starting. Do not stop another process. Keep files private with `umask 077`. Skills in `~/.agents/skills` are shared across installations, even with separate DSH homes. Confirm before adding links there.
-
-Obtain the reviewed **portable companion** from the maintainer: `skills/decisions-md-skill`, `skills/work-memory-skill`, `skills/dev-servers-skill` and `plugins/dsh-creator-micro`. Place these source directories under the install root, not personal checkouts or a copy of someone else's home. No hardware is needed to install the skills. If any source is missing, identify it before proceeding; do not guess private URLs. Offer a partial install and explicitly list omissions. Skip Decisions and Creator Micro without `decisions-md`; skip Creator Micro unless the owner opts in with compatible hardware.
 
 From a new install root:
 
@@ -26,15 +24,15 @@ Wait for the complete build before installing bundles. For each GitHub source be
 |---|---|---|
 | `deepseek-harness-thread-management` | `deepseek-harness-thread-management-skill` | `cmsflash/deepseek-harness-thread-management-skill` at `690facc1dc9f8a993cb9511524d02fcf5ebb5ed0` |
 | `thread-organization` | `thread-organization-skill` | `cmsflash/thread-organization-skill` at `a7676dd3279ed3348c9cd119c1661ed6debf0f2f` |
-| `decisions-md` | `decisions-md-skill` | Portable companion, paired with Decisions |
-| `work-memory` | `work-memory-skill` | Portable companion, private notes only |
-| `dev-servers` | `dev-servers-skill` | Portable companion, local port registry |
+| `decisions-md` | `dsh-decisions-skill` | `cmsflash/dsh-decisions-skill` at `df778dc313e9a58b4528a3979fe462a6bf645585` |
+| `work-memory` | `dsh-work-memory-skill` | `cmsflash/dsh-work-memory-skill` at `6ab9344b59e4b2609e63716c5a95b01267ed5d7d` |
+| `dev-servers` | `dsh-dev-servers-skill` | `cmsflash/dsh-dev-servers-skill` at `4d1a68f2e9f4dfb1c81326ba31be331979fa00e7` |
 | `review-loop` | `review-loop-skill` | `cmsflash/review-loop-skill` at `8e9c59ac61dccd9d40575124732811647700a9fb` |
 | `chrome-agent` | `agent-browser-mcp/skills/chrome-agent` | `cmsflash/agent-browser-mcp` at `13fb67983660a486b53aace8a68cc7faa53d37a8`; clone at `skills/agent-browser-mcp` |
 
 Review the skills with the owner before activation. The thread-management examples include the author's delegation policy; do not assume it authorizes messaging, approvals or writes for another user. Check which models the owner can use before delegating. For each row, verify `SKILL.md` declares the name in column one, then symlink its containing directory by absolute path to `~/.agents/skills/<name>`. Create the parent if missing. Reuse an identical link; never overwrite a directory, another link or a dangling link.
 
-- For memory, follow the companion's README to initialize an empty local Git repository with just a `MEMORY.md` index. Do not add a remote or import history. Leave existing memory intact. For the port registry run `python3 ~/.agents/skills/dev-servers/scripts/dev_servers.py next --bare`.
+- For memory, follow `skills/dsh-work-memory-skill/README.md` to initialize an empty local Git repository with just a `MEMORY.md` index. Do not add a remote or import history. Leave existing memory intact. For the port registry run `python3 ~/.agents/skills/dev-servers/scripts/dev_servers.py next --bare`.
 - For thread control, follow the thread-management skill's `references/rpc.md` for the owner's own Host after startup. Verify a read-only listing first. Review-loop also needs the owner's GitHub CLI access; do not create or merge a PR to test it.
 - The Chrome skill alone cannot drive a browser. Only with permission, on the Chrome machine run `npm ci --ignore-scripts` in `skills/agent-browser-mcp/server`, have the owner load that checkout's `extension/` in Chrome and configure a DSH stdio MCP client named `chrome-agent` with command `node` and the absolute `server/index.mjs` path as its argument. See [MCP configuration](packages/mcp/mcp-client/README.md). Verify with `list_connected_browsers` and let the owner select a profile. For a remote Host use an already authorized bridge or leave browser access unconfigured.
 
@@ -51,7 +49,7 @@ Clone each repository under `plugins/` using its repository name as the director
 | Voice calls | `cmsflash/dsh-voice-call` at `1e100077f303e1c4f03a8000960b2699c635a3c8` | Build |
 | Web preview panel | `cmsflash/dsh-web-preview-panel` at `35fe03131c41d3e821f333894846b521b6f71a57` | Use committed bundle |
 | Automation tasks | `titanwings/dsh-automation` at `f8f43b2873a3f9dd57d86d61eb401770b2bc9ca5` | Runtime dependencies and compatibility adjustment below |
-| Creator Micro | Portable companion, `plugins/dsh-creator-micro` | Only for owners: `pnpm install --frozen-lockfile && pnpm check` |
+| Creator Micro | `cmsflash/dsh-creator-micro` at `030a9aa3081cbeca6831631fe3454c4d3213e871` | Only for hardware owners: `pnpm install --frozen-lockfile && pnpm check` |
 
 **Build:** `pnpm install --frozen-lockfile && pnpm run build`. **Runtime dependencies:** `pnpm install --prod --ignore-scripts --frozen-lockfile`.
 
@@ -85,7 +83,7 @@ JS
 +      for (const agent of ctx.agents.list()) mountTools(agent);
 ```
 
-From `deepseek-harness/`, run `node apps/cli/lib/bin.js plugin --profile web add "link:$PWD/../plugins/<directory>"` for each prepared bundle in table order, substituting its directory. Check `node apps/cli/lib/bin.js plugin --profile web list` before adding on reruns. Do not duplicate packages. For Creator Micro, leave dictation off by default; follow its README to configure the owner's Mac and grant WebHID access only on a trusted origin. No device means no hardware activation.
+From `deepseek-harness/`, run `node apps/cli/lib/bin.js plugin --profile web add "link:$PWD/../plugins/<directory>"` for each prepared bundle in table order, substituting its directory. Check `node apps/cli/lib/bin.js plugin --profile web list` before adding on reruns. Do not duplicate packages. Skip Creator Micro unless the owner opts in with compatible hardware; leave dictation off by default, follow its README to configure the owner's Mac and grant WebHID access only on a trusted origin.
 
 ## Configure a model
 
