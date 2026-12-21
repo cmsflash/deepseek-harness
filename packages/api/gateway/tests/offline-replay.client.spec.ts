@@ -324,15 +324,20 @@ describe('OfflineReplay', () => {
     const replay = new OfflineReplay(store, fakeConnection(), fakeEnvironment(false))
     const replayed = await collect(
       replay.stream('session/control', { args: { request: { known: [] } } }, signal, () => items()),
-      3,
+      2,
     )
     expect(replayed).toEqual([
       {
         type: 'baseline',
-        value: { projections: { idle, busy: changed, quiet: { asOfSeq: 2, values: { title: 'Quieter', todos: [] } } } },
+        value: {
+          projections: {
+            idle: { asOfSeq: 8, values: { sessionStats: { turns: 4 }, todos: ['a', 'c'] } },
+            busy: changed,
+            quiet: { asOfSeq: 2, values: { title: 'Quieter', todos: [] } },
+          },
+        },
       },
       { type: 'projection', sessionId: 'later', seq: 1, changes: [{ key: 'todos', val: ['b'] }] },
-      frame,
     ])
     replay.dispose()
   })
@@ -541,15 +546,14 @@ describe('OfflineReplay', () => {
         value: {
           projections: {
             run: {
-              asOfSeq: 9,
-              values: { title: 'Run', turnOutline: ['a', 'b'], sessionStats: { turns: 2 }, todos: ['t', 'u'] },
-              link: link(9),
+              asOfSeq: 11,
+              values: { title: 'Run', turnOutline: ['a', 'b', 'c'], sessionStats: { turns: 2 }, todos: ['t', 'u'] },
+              link: link(11),
             },
             steady: { asOfSeq: 7, values: { title: 'Steady' } },
           },
         },
       },
-      later,
     ])
   })
 
@@ -587,12 +591,11 @@ describe('OfflineReplay', () => {
         type: 'baseline',
         value: {
           projections: {
-            run: { asOfSeq: 6, values: { turnOutline: ['a', 'b'], todos: [] }, link: link(6) },
+            run: { asOfSeq: 8, values: { turnOutline: ['a', 'b'], todos: ['t'] }, link: link(8) },
             open: { asOfSeq: 8, values: { turnOutline: ['a', 'b'], todos: ['t'] } },
           },
         },
       },
-      { type: 'projection', sessionId: 'run', seq: 8, changes: [{ key: 'todos', val: ['t'] }], link: link(8) },
     ])
     // The second reconnect's block keeps its link: the record still holds the version the page names.
     expect(await open([{ sessionId: 'run', asOfSeq: 8, link: link(8) }], [{
@@ -695,12 +698,18 @@ describe('OfflineReplay', () => {
     const replay = new OfflineReplay(store, fakeConnection(), fakeEnvironment(false))
     const replayed = await collect(
       replay.stream('session/control', { args: { request: { known: [], delta: true } } }, signal, () => items()),
-      4,
+      2,
     )
     expect(replayed).toEqual([
-      { type: 'baseline', value: { projections: { fork: block, partial } } },
-      { type: 'projection', sessionId: 'fork', seq: 3, changes: [{ key: 'title', val: 'Renamed' }], link: link(3) },
-      { type: 'projection', sessionId: 'fork', seq: 4, changes: [{ key: 'turnOutline', base: 2, length: 1, start: 1, items: ['b'] }], link: link(4) },
+      {
+        type: 'baseline',
+        value: {
+          projections: {
+            fork: { asOfSeq: 4, values: { title: 'Renamed', turnOutline: ['a', 'b'] }, link: link(4) },
+            partial,
+          },
+        },
+      },
       { type: 'other' },
     ])
     replay.dispose()
@@ -917,14 +926,237 @@ describe('OfflineReplay failure paths', () => {
     await expect(replay.call('session/list', {}, () => Promise.reject(remote), live)).rejects.toBe(remote)
   })
 
-  it('stops a stream log at its item limit', async () => {
+  it('keeps only the latest frame for job/list and compacts legacy job/list logs on read', async () => {
     const store = memoryStore()
     const replay = new OfflineReplay(store, fakeConnection(), fakeEnvironment())
-    const values = Array.from({ length: 20_001 }, (_, index) => index)
+    const values = Array.from({ length: 200 }, (_, index) => ({ type: 'rows', jobs: [{ id: `j-${String(index)}` }] }))
     await collect(replay.stream('job/list', { args: {} }, new AbortController().signal, () => items(...values)), values.length)
     await vi.advanceTimersByTimeAsync(1_000)
-    expect(store.data.get('stream job/list {"args":{}}')).toHaveLength(20_000)
+    expect(store.data.get('stream job/list {"args":{}}')).toEqual([values.at(-1)])
     replay.dispose()
+
+    store.data.set('stream job/list {"args":{}}', [values[0], values[1], values.at(-1)])
+    const restored = new OfflineReplay(store, fakeConnection(), fakeEnvironment(false))
+    expect(await collect(restored.stream('job/list', { args: {} }, new AbortController().signal, () => items()), 1))
+      .toEqual([values.at(-1)])
+    restored.dispose()
+  })
+
+  it('compacts high-volume session/control logs in memory, preserves summary/retained flags, and compacts legacy logs on read', async () => {
+    const store = memoryStore()
+    const signal = new AbortController().signal
+    const recorder = new OfflineReplay(store, fakeConnection(), fakeEnvironment())
+    const opening = {
+      type: 'baseline',
+      value: {
+        projections: {
+          busy: { asOfSeq: 0, values: { title: 'Init' }, summary: true },
+          partial: { asOfSeq: 0, values: {}, retained: ['title', 'todos'] },
+          invalid: 'kept-as-is',
+        },
+      },
+    }
+    const burst = [
+      opening,
+      ...Array.from({ length: 100 }, (_, index) => ({
+        type: 'projection', sessionId: 'busy', seq: index + 1, changes: [{ key: 'title', val: `Turn ${String(index + 1)}` }],
+      })),
+      { type: 'projection', sessionId: 'partial', seq: 1, changes: [{ key: 'title', val: 'Filled' }] },
+      ...Array.from({ length: 10 }, (_, index) => ({
+        type: 'projection', sessionId: 'unbaselined', seq: index + 1, changes: [{ key: 'todos', val: [index] }],
+      })),
+    ]
+    await collect(recorder.stream('session/control', { args: { request: { known: [] } } }, signal, () => items(...burst)), burst.length)
+    await vi.advanceTimersByTimeAsync(1_000)
+    recorder.dispose()
+
+    const stored = store.data.get('stream session/control {"args":{"request":{}}}')
+    expect(stored).toEqual([
+      {
+        type: 'baseline',
+        value: {
+          projections: {
+            invalid: 'kept-as-is',
+            busy: { asOfSeq: 100, values: { title: 'Turn 100' }, summary: true },
+            partial: { asOfSeq: 1, values: { title: 'Filled' }, retained: ['todos'] },
+          },
+        },
+      },
+      { type: 'projection', sessionId: 'unbaselined', seq: 10, changes: [{ key: 'todos', val: [9] }] },
+    ])
+  })
+
+  it('folds workspace/follow increments into one baseline frame and compacts legacy logs on read', async () => {
+    const store = memoryStore()
+    const signal = new AbortController().signal
+    const recorder = new OfflineReplay(store, fakeConnection(), fakeEnvironment())
+    const w1 = { workspaceId: 'w1', path: '/a', title: 'A', sessionIds: ['s1'], createdAt: '1', updatedAt: '1' }
+    const w2 = { workspaceId: 'w2', path: '/b', title: 'B', sessionIds: [], createdAt: '2', updatedAt: '2' }
+    const w1Renamed = { ...w1, title: 'A2', updatedAt: '3' }
+    const frames = [
+      { type: 'baseline', value: { items: [w1], archivedSessionIds: [], pinnedSessionIds: [], sessionParents: {}, detachedSessionIds: [] } },
+      { type: 'upsert', workspace: w2 },
+      { type: 'upsert', workspace: w1Renamed },
+      { type: 'order', workspaceIds: ['w1', 'w2'] },
+      { type: 'archived', archivedSessionIds: ['s1'] },
+      { type: 'pinned', pinnedSessionIds: ['s2'] },
+      { type: 'parents', sessionParents: { s2: 's1' } },
+      {
+        type: 'registry',
+        value: {
+          workspaceIds: ['w2', 'w1'],
+          archivedSessionIds: ['s3'],
+          pinnedSessionIds: ['s4'],
+          sessionParents: { s4: 's3' },
+          detachedSessionIds: ['s4'],
+        },
+      },
+      { type: 'remove', workspaceId: 'w2' },
+      { type: 'replace', value: { items: [w1Renamed], archivedSessionIds: ['s9'], pinnedSessionIds: [], sessionParents: {}, detachedSessionIds: [] } },
+    ]
+    await collect(recorder.stream('workspace/follow', { args: {} }, signal, () => items(...frames)), frames.length)
+    await vi.advanceTimersByTimeAsync(1_000)
+    recorder.dispose()
+
+    const key = 'stream workspace/follow {"args":{}}'
+    expect(store.data.get(key)).toEqual([
+      { type: 'baseline', value: { items: [w1Renamed], archivedSessionIds: ['s9'], pinnedSessionIds: [], sessionParents: {}, detachedSessionIds: [] } },
+    ])
+
+    // Legacy uncompacted log in IndexedDB folds on read, preserving unrecognized trailing frames.
+    store.data.set(key, [
+      frames[0],
+      frames[1],
+      { type: 'unknown' },
+      { type: 'replace', value: null },
+      { type: 'registry', value: null },
+      { type: 'upsert', workspace: null },
+      { type: 'remove', workspaceId: 7 },
+      { type: 'order', workspaceIds: 'bad' },
+      { type: 'archived', archivedSessionIds: 'bad' },
+      { type: 'pinned', pinnedSessionIds: 'bad' },
+      { type: 'parents', sessionParents: null },
+      { type: 'order', workspaceIds: ['other'] },
+    ])
+    const restored = new OfflineReplay(store, fakeConnection(), fakeEnvironment(false))
+    expect(await collect(restored.stream('workspace/follow', { args: {} }, signal, () => items()), 10)).toEqual([
+      { type: 'baseline', value: { items: [w2, w1], archivedSessionIds: [], pinnedSessionIds: [], sessionParents: {}, detachedSessionIds: [] } },
+      { type: 'unknown' },
+      { type: 'replace', value: null },
+      { type: 'registry', value: null },
+      { type: 'upsert', workspace: null },
+      { type: 'remove', workspaceId: 7 },
+      { type: 'order', workspaceIds: 'bad' },
+      { type: 'archived', archivedSessionIds: 'bad' },
+      { type: 'pinned', pinnedSessionIds: 'bad' },
+      { type: 'parents', sessionParents: null },
+    ])
+    restored.dispose()
+
+    // Unrecognized workspace stream logs cap at STREAM_LOG_LIMIT and stay verbatim on read.
+    const cappedStore = memoryStore()
+    const capped = new OfflineReplay(cappedStore, fakeConnection(), fakeEnvironment())
+    const rawValues = Array.from({ length: 20_001 }, (_, index) => index)
+    await collect(capped.stream('workspace/follow', { args: {} }, signal, () => items(...rawValues)), rawValues.length)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(cappedStore.data.get(key)).toHaveLength(20_000)
+    capped.dispose()
+    const rawRestored = new OfflineReplay(cappedStore, fakeConnection(), fakeEnvironment(false))
+    expect(await collect(rawRestored.stream('workspace/follow', { args: {} }, signal, () => items()), 2)).toEqual([0, 1])
+    rawRestored.dispose()
+  })
+
+  it('leaves non-baseline control logs verbatim and handles flush with settled timers', async () => {
+    const store = memoryStore()
+    const signal = new AbortController().signal
+    const recorder = new OfflineReplay(store, fakeConnection(), fakeEnvironment())
+    await collect(recorder.stream('session/control', { args: {} }, signal, () => items('not-a-baseline', 'second')), 2)
+    await vi.advanceTimersByTimeAsync(1_000)
+    // Already flushed by timer; a second flush skips settled timers cleanly.
+    recorder.flush()
+    recorder.dispose()
+
+    const replay = new OfflineReplay(store, fakeConnection(), fakeEnvironment(false))
+    expect(await collect(replay.stream('session/control', { args: {} }, signal, () => items()), 2))
+      .toEqual(['not-a-baseline', 'second'])
+    replay.dispose()
+
+    // Reconnecting before the 1s persist timer folds uncompacted earlier frames directly.
+    const hex = (seq: number): string => seq.toString(16).padStart(64, '0')
+    const quickStore = memoryStore()
+    const quick = new OfflineReplay(quickStore, fakeConnection(), fakeEnvironment())
+    const base = { type: 'baseline', value: { projections: { s1: { asOfSeq: 1, values: { title: 'A' }, link: hex(1) } } } }
+    await collect(quick.stream('session/control', { args: { request: { known: [], delta: true } } }, signal, () => items(
+      base,
+      { type: 'projection', sessionId: 's1', seq: 2, changes: [{ key: 'title', val: 'B' }], link: hex(2) },
+      { type: 'projection', sessionId: 'unseen', seq: 1, changes: [{ key: 'title' }] },
+    )), 3)
+    await collect(quick.stream('session/control', { args: { request: { known: [{ sessionId: 's1', asOfSeq: 2, link: hex(2) }], delta: true } } }, signal, () => items(
+      { type: 'baseline', value: { projections: {}, retained: ['s1'] } },
+    )), 1)
+    await vi.advanceTimersByTimeAsync(1_000)
+    quick.dispose()
+    expect(quickStore.data.get('stream session/control {"args":{"request":{"delta":true}}}')).toEqual([
+      { type: 'baseline', value: { projections: { s1: { asOfSeq: 2, values: { title: 'B' }, link: hex(2) } } } },
+    ])
+  })
+
+  it('holds unrecorded follow/watch streams while offline and rejects job/follow and unresumed session/follow', async () => {
+    const environment = fakeEnvironment(false)
+    environment.reachable = false
+    const replay = new OfflineReplay(memoryStore(), fakeConnection(), environment)
+    const signal = new AbortController().signal
+    const heldIterators = [
+      replay.stream('remoteAccess/follow', { args: {} }, signal, () => items())[Symbol.asyncIterator](),
+      replay.stream('sessionStatus/follow', { args: {} }, signal, () => items())[Symbol.asyncIterator](),
+      replay.stream('workspaceFiles/watch', { args: {} }, signal, () => items())[Symbol.asyncIterator](),
+    ]
+    const settled = heldIterators.map(iterator => expect(iterator.next()).rejects.toThrow('the Host is reachable again'))
+    await expect(collect(replay.stream('job/follow', { args: {} }, signal, () => items()), 1))
+      .rejects.toBeInstanceOf(RemoteStreamCarrierError)
+    await expect(collect(replay.stream('terminal/attach', { args: {} }, signal, () => items()), 1))
+      .rejects.toBeInstanceOf(RemoteStreamCarrierError)
+
+    environment.reachable = true
+    replay.probeNow()
+    await vi.advanceTimersByTimeAsync(0)
+    await Promise.all(settled)
+    replay.dispose()
+  })
+
+  it('falls back to recorded reads on HTTP 502/503/504 and TimeoutError, and flushes pending logs on demand', async () => {
+    const store = memoryStore()
+    const connection = fakeConnection()
+    const environment = fakeEnvironment()
+    const replay = new OfflineReplay(store, connection, environment)
+    const signal = new AbortController().signal
+    await replay.call('session/list', {}, () => Promise.resolve(ok(['cached'])), signal)
+    await collect(replay.stream('job/list', { args: {} }, signal, () => items({ type: 'rows', jobs: [] })), 1)
+    replay.flush()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.data.get('stream job/list {"args":{}}')).toEqual([{ type: 'rows', jobs: [] }])
+
+    environment.reachable = false
+    const gatewayError = new Error('transport failure for /api/session/list: HTTP 502')
+    await expect(replay.call('session/list', {}, () => Promise.reject(gatewayError), signal))
+      .resolves.toEqual(ok(['cached']))
+    expect(replay.active).toBe(true)
+    expect(replay.consumeInternalReconnect()).toBe(true)
+    expect(replay.consumeInternalReconnect()).toBe(false)
+
+    environment.reachable = true
+    replay.probeNow()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(replay.active).toBe(false)
+
+    environment.reachable = false
+    const timeout = new DOMException('The operation timed out.', 'TimeoutError')
+    await expect(replay.call('session/list', {}, () => Promise.reject(timeout), signal))
+      .resolves.toEqual(ok(['cached']))
+    replay.dispose()
+    // probeNow and flush are inert after disposal.
+    replay.probeNow()
+    replay.flush()
   })
 
   it('shares one probe, treats a failed probe as unreachable, and does nothing once disposed', async () => {

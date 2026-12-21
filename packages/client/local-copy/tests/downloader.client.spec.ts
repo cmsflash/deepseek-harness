@@ -1631,6 +1631,29 @@ describe('local copy downloader, queue scans', () => {
     warn.mockRestore()
     downloader.dispose()
   })
+
+  it('delays background downloads briefly after a hidden phone page resumes', async () => {
+    const route = new FakeRoute()
+    const id = sessionId('phone-resume')
+    route.serve(await fixture(['{"seq":0}'], 'phone-resume'), id)
+    const store = new LocalCopyStore({ indexedDB: new IDBFactory(), keyRange: IDBKeyRange })
+    const { downloader, notifications } = harness({ fetch: route.fetch, store, init: { phone: true } })
+    downloader.setHidden(true)
+    downloader.schedule([{ sessionId: id, activityAt: 1, activitySeq: -1, running: false }])
+    await vi.advanceTimersByTimeAsync(3_000)
+    await flush()
+    expect(route.fetched).toEqual([])
+
+    downloader.setHidden(false)
+    await vi.advanceTimersByTimeAsync(1_500)
+    await flush()
+    expect(route.fetched).toEqual([])
+
+    await vi.advanceTimersByTimeAsync(600)
+    await drain(() => notifications.some(entry => entry.sessionId === id && entry.state === 'complete'))
+    expect(route.fetched).toEqual([id])
+    downloader.dispose()
+  })
 })
 
 /** Overwrite one thread record directly in the database, as a tab with another schema would leave it. */

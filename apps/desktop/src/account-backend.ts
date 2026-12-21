@@ -110,6 +110,7 @@ export function desktopAccountBackend(origin: string, invoke: AccountInvoke, coo
           try {
             const bytes = Array.isArray(data) ? Buffer.concat(data) : Buffer.isBuffer(data) ? data : Buffer.from(data)
             const frame = parseRemoteStreamServerMessage(bytes.toString('utf8'))
+            if (frame.type === 'pong') return
             if (frame.streamId === analyticsPolicyStreamId) {
               if (frame.type === 'item' && typeof frame.value === 'boolean') onAnalyticsEnabledChanged?.(frame.value)
               else onAnalyticsEnabledChanged?.(false)

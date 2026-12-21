@@ -24,29 +24,37 @@ interface RecordedWorker {
     postMessage(message: unknown): void
     terminate(): void
     onmessage: ((event: { readonly data: unknown }) => void) | null
+    onerror?: ((event: { readonly message?: string }) => void) | null
   }
   posted: unknown[]
   terminated: boolean
 }
 
 /** Build one runtime with its worker, observables, and logger recorded. */
-function harness(): {
+function harness(overrides: { readonly scheduleDebounceMs?: number | undefined; readonly requestTimeoutMs?: number | undefined } = {}): {
   runtime: LocalCopyRuntime
   worker: RecordedWorker
+  workers: RecordedWorker[]
   infos: string[]
   emitList: (rows?: readonly ListedRow[]) => void
   emitOffline: () => void
   emitVisibility: () => void
   persistResults: Array<boolean | Error>
 } {
-  const worker: RecordedWorker = {
-    handle: {
-      postMessage: (message: unknown): void => { worker.posted.push(message) },
-      terminate: (): void => { worker.terminated = true },
-      onmessage: null,
-    },
-    posted: [],
-    terminated: false,
+  const workers: RecordedWorker[] = []
+  const spawn = (): RecordedWorker['handle'] => {
+    const created: RecordedWorker = {
+      handle: {
+        postMessage: (message: unknown): void => { created.posted.push(message) },
+        terminate: (): void => { created.terminated = true },
+        onmessage: null,
+        onerror: null,
+      },
+      posted: [],
+      terminated: false,
+    }
+    workers.push(created)
+    return created.handle
   }
   const infos: string[] = []
   const persistResults: Array<boolean | Error> = []
@@ -79,7 +87,11 @@ function harness(): {
       readerLoadGraceMs: 30_000,
       tailEvents: 1_000,
     },
-    spawn: () => worker.handle,
+    spawn,
+    ...('scheduleDebounceMs' in overrides
+      ? (overrides.scheduleDebounceMs === undefined ? {} : { scheduleDebounceMs: overrides.scheduleDebounceMs })
+      : { scheduleDebounceMs: 0 }),
+    ...(overrides.requestTimeoutMs === undefined ? {} : { requestTimeoutMs: overrides.requestTimeoutMs }),
     list: {
       getSnapshot: () => state.list,
       subscribe: (listener: () => void) => {
@@ -121,9 +133,11 @@ function harness(): {
     },
     logger: { info: (message: string) => { infos.push(message) } },
   }
+  const runtime = new LocalCopyRuntime(options)
   return {
-    runtime: new LocalCopyRuntime(options),
-    worker,
+    runtime,
+    worker: workers[0]!,
+    workers,
     infos,
     persistResults,
     emitList: (rows?: readonly ListedRow[]) => {
@@ -397,5 +411,81 @@ describe('local copy runtime', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(h.infos).toEqual([])
+  })
+
+  it('coalesces rapid list updates into one schedule post and skips identical schedules', () => {
+    vi.useFakeTimers()
+    try {
+      const h = harness({ scheduleDebounceMs: undefined })
+      h.runtime.start()
+      const initial = h.worker.posted.length
+      h.emitList([{ id: brandString<SessionId>('s1'), updatedAt: 1 }])
+      h.emitList([{ id: brandString<SessionId>('s1'), updatedAt: 2 }])
+      expect(h.worker.posted).toHaveLength(initial)
+      vi.advanceTimersByTime(250)
+      expect(h.worker.posted).toHaveLength(initial + 1)
+      expect((h.worker.posted.at(-1) as { params: { listed: unknown[] } }).params.listed)
+        .toEqual([{ sessionId: 's1', activityAt: 2, activitySeq: -1, running: false }])
+      // Identical schedule emits nothing.
+      h.emitList([{ id: brandString<SessionId>('s1'), updatedAt: 2 }])
+      vi.advanceTimersByTime(250)
+      expect(h.worker.posted).toHaveLength(initial + 1)
+      // Different length emits again.
+      h.emitList([{ id: brandString<SessionId>('s1'), updatedAt: 2 }, { id: brandString<SessionId>('s2'), updatedAt: 3 }])
+      vi.advanceTimersByTime(250)
+      expect(h.worker.posted).toHaveLength(initial + 2)
+      h.runtime.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('restarts the worker and rejects pending reads on crash or request timeout', async () => {
+    vi.useFakeTimers()
+    try {
+      const h = harness({ requestTimeoutMs: 500 })
+      // Crash before start() respawns cleanly without posting bootstrap yet.
+      const zero = h.workers[0]!
+      zero.handle.onerror?.({})
+      expect(zero.terminated).toBe(true)
+      expect(h.workers).toHaveLength(2)
+      h.runtime.start()
+      const first = h.workers[1]!
+      const staleOnMessage = first.handle.onmessage
+      const staleOnError = first.handle.onerror
+      const crashed = h.runtime.source.opening(brandString<SessionId>('s1'), { maxMessages: 10, full: false })
+      first.handle.onerror?.({ message: 'out of memory' })
+      await expect(crashed).rejects.toMatchObject({ code: 'WorkerError', message: 'local copy: the worker request failed (WorkerError): out of memory' })
+      expect(first.terminated).toBe(true)
+      expect(h.workers).toHaveLength(3)
+      // Late events from a replaced worker are ignored.
+      staleOnMessage?.({ data: { type: 'thread', sessionId: 's1', state: 'complete', head: 1, cursorSeen: 1 } })
+      staleOnError?.({ message: 'late' })
+      const second = h.workers[2]!
+      expect(second.posted.map(methodOf)).toEqual(['init', 'schedule', 'state'])
+
+      // A stalled request times out and respawns the worker.
+      const stalled = h.runtime.source.opening(brandString<SessionId>('s2'), { maxMessages: 10, full: false })
+      vi.advanceTimersByTime(500)
+      await expect(stalled).rejects.toMatchObject({ code: 'TimeoutError' })
+      expect(second.terminated).toBe(true)
+      expect(h.workers).toHaveLength(4)
+      const third = h.workers[3]!
+      const recovered = h.runtime.source.opening(brandString<SessionId>('s3'), { maxMessages: 10, full: false })
+      reply(third, { records: [], hasMore: false })
+      await expect(recovered).resolves.toEqual({ records: [], hasMore: false })
+      h.runtime.dispose()
+
+      // requestTimeoutMs: 0 disables request timeouts cleanly.
+      const unlimited = harness({ requestTimeoutMs: 0 })
+      unlimited.runtime.start()
+      const pending = unlimited.runtime.source.opening(brandString<SessionId>('s4'), { maxMessages: 10, full: false })
+      vi.advanceTimersByTime(60_000)
+      reply(unlimited.worker, { records: [], hasMore: false })
+      await expect(pending).resolves.toEqual({ records: [], hasMore: false })
+      unlimited.runtime.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

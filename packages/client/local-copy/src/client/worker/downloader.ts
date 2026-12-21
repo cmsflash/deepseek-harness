@@ -33,6 +33,9 @@ export type NotifyThread = (notification: LocalCopyThreadNotification) => void
 /** Delay before the first chunk so startup requests never compete (§2.5). */
 const START_DELAY_MS = 3_000
 
+/** Delay after a hidden phone page resumes before background downloads compete with reconnects. */
+const PHONE_RESUME_DELAY_MS = 2_000
+
 /** Idle poll that lets paused and unverifiable threads come due. */
 const IDLE_POLL_MS = 60_000
 
@@ -69,6 +72,7 @@ export class LocalCopyDownloader {
   private disposed = false
   private offline = false
   private hidden = false
+  private resumeAt = 0
   private readonly listed = new Map<SessionId, LocalCopyListedThread>()
   private openedInTab: SessionId[] = []
   private resolvers: readonly (() => void)[] = []
@@ -144,6 +148,9 @@ export class LocalCopyDownloader {
    * @param hidden - whether the page is hidden.
    */
   setHidden(hidden: boolean): void {
+    if (this.hidden && !hidden && this.initialized?.phone === true) {
+      this.resumeAt = this.env.now() + PHONE_RESUME_DELAY_MS
+    }
     this.hidden = hidden
     this.wake()
   }
@@ -267,6 +274,11 @@ export class LocalCopyDownloader {
     await new Promise<void>((resolve) => { setTimeout(resolve, START_DELAY_MS) })
     while (!this.disposed) {
       while (this.paused()) await this.wait(undefined)
+      const resumeWait = this.resumeAt - this.env.now()
+      if (resumeWait > 0) {
+        await this.wait(resumeWait)
+        continue
+      }
       const round = async (): Promise<void> => {
         while (!this.disposed && !this.paused()) {
           const next = await this.nextThread(init)

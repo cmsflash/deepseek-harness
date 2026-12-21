@@ -544,9 +544,14 @@ describe('local copy page half', () => {
 
   it('forwards worker frames and keeps storage after the first complete thread', async () => {
     const remoteService: Record<string, unknown> = { $offline: { getSnapshot: () => false, subscribe: () => () => {} } }
-    const instances: Array<{ onmessage: ((event: { readonly data: unknown }) => void) | null; terminated: boolean }> = []
+    const instances: Array<{
+      onmessage: ((event: { readonly data: unknown }) => void) | null
+      onerror: ((event: { readonly message?: string }) => void) | null
+      terminated: boolean
+    }> = []
     class WorkerCapture {
       onmessage: ((event: { readonly data: unknown }) => void) | null = null
+      onerror: ((event: { readonly message?: string }) => void) | null = null
       terminated = false
       constructor() { instances.push(this) }
       postMessage(): void {}
@@ -577,9 +582,12 @@ describe('local copy page half', () => {
       expect(persist).toHaveBeenCalledTimes(1)
     })
     expect(info).toHaveBeenCalledWith('local copy: navigator.storage.persist() -> true')
+    instances[0]?.onerror?.({ message: 'crash' })
+    expect(instances).toHaveLength(2)
+    expect(instances[0]?.terminated).toBe(true)
     await fiber.dispose()
     await vi.waitFor(() => {
-      expect(instances[0]?.terminated).toBe(true)
+      expect(instances[1]?.terminated).toBe(true)
     })
     persist.mockRestore()
     info.mockRestore()

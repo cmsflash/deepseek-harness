@@ -418,7 +418,7 @@ describe('Typert Remote streams', () => {
 
   it('validates the WebSocket heartbeat timer range, the stream inbox and outbox bounds, and the compression mode', () => {
     expect(TypertGatewayService.Config({})).toEqual({
-      websocketHeartbeatIntervalMs: 2_000,
+      websocketHeartbeatIntervalMs: 10_000,
       streamInboxBytes: 262_144,
       streamOutboxBytes: 1_048_576,
       websocketCompression: 'deflate',

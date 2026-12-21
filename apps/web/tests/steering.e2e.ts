@@ -392,6 +392,7 @@ describe.each(['reconnect', 'delayed-inbox'] as const)('web e2e: composer shortc
       const server = route.connectToServer()
       server.onMessage((message) => {
         const frame = parseRemoteStreamServerMessage(String(message))
+        if (frame.type === 'pong') { route.send(message); return }
         if (holdInbox && frame.type === 'item') {
           const value = frame.value as { type?: string; changes?: readonly { key: string }[] }
           if (value.type === 'projection' && value.changes?.some(change => change.key === 'inbox') === true) heldStream = frame.streamId

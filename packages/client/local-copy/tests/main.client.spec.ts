@@ -452,6 +452,24 @@ describe('local copy worker main', () => {
     stop.stop()
     expect(scope.onmessage).toBe(replaced)
   })
+
+  it('dispatches in-memory control messages immediately after init without waiting behind IndexedDB queue work', async () => {
+    const from = await script([SCRIPT0])
+    const scope = new Scope(route(from))
+    const stop = localCopyWorkerMain(scope)
+    await scope.call('init', {
+      linesUrl: 'http://harness.test/api/session/lines',
+      phone: false,
+      scope: 'opened',
+      chunkBytes: 1_048_576,
+      minPauseMs: 50,
+      diskBudgetBytes: 0,
+    })
+    await expect(scope.call('schedule', { listed: [] })).resolves.toBeUndefined()
+    await expect(scope.call('state', { offline: false, hidden: false })).resolves.toBeUndefined()
+    await expect(scope.call('advanced', { sessionId, seq: 3 })).resolves.toBeUndefined()
+    stop.stop()
+  })
 })
 
 /** A stored fixture parsed back into lines the store accepts. */

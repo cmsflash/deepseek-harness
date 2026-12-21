@@ -232,7 +232,7 @@ export function isRemoteEventAgentId(value: unknown): value is RemoteEventAgentI
   return typeof value === 'string' && value.length > 0
 }
 
-/** One logical stream request sent from the browser: open, one uplink item, uplink half-close, or cancel. */
+/** One logical stream request sent from the browser: open, one uplink item, uplink half-close, cancel, or liveness ping. */
 export type RemoteStreamClientMessage =
   | {
     readonly type: 'open'
@@ -243,6 +243,7 @@ export type RemoteStreamClientMessage =
   | { readonly type: 'item'; readonly streamId: string; readonly value?: unknown }
   | { readonly type: 'end'; readonly streamId: string }
   | { readonly type: 'cancel'; readonly streamId: string }
+  | { readonly type: 'ping' }
 
 /** Carrier-safe failure delivered by the Host. */
 export interface RemoteStreamFailure {
@@ -256,6 +257,7 @@ export type RemoteStreamServerMessage =
   | { readonly type: 'item'; readonly streamId: string; readonly value?: unknown }
   | { readonly type: 'error'; readonly streamId: string; readonly error: RemoteStreamFailure }
   | { readonly type: 'end'; readonly streamId: string }
+  | { readonly type: 'pong' }
 
 /**
  * Parse and validate one browser-to-Host text message.
@@ -264,6 +266,9 @@ export type RemoteStreamServerMessage =
  */
 export function parseRemoteStreamClientMessage(text: string): RemoteStreamClientMessage {
   return parseMessage(text, (value) => {
+    if (value.type === 'ping' && exactKeys(value, ['type'])) {
+      return { type: 'ping' }
+    }
     if ((value.type === 'cancel' || value.type === 'end')
       && exactKeys(value, ['type', 'streamId'])
       && validId(value.streamId)) {
@@ -293,6 +298,9 @@ export function parseRemoteStreamClientMessage(text: string): RemoteStreamClient
  */
 export function parseRemoteStreamServerMessage(text: string): RemoteStreamServerMessage {
   return parseMessage(text, (value) => {
+    if (value.type === 'pong' && exactKeys(value, ['type'])) {
+      return { type: 'pong' }
+    }
     if (value.type === 'item'
       && (exactKeys(value, ['type', 'streamId']) || exactKeys(value, ['type', 'streamId', 'value']))
       && validId(value.streamId)) {

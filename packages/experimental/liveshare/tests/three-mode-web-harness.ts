@@ -267,6 +267,7 @@ export async function openStream(options: OpenStreamOptions): Promise<StreamObse
             + ` ${String(error)} raw=${redact(String(data)).slice(0, 300)}`))
           return
         }
+        if (parsed.type === 'pong') return
         // Every server frame carries its stream id, and this socket opened exactly one stream.
         if (parsed.streamId !== streamId) {
           settle(new Error(`stream ${options.endpoint} received a frame for ${parsed.streamId}`))

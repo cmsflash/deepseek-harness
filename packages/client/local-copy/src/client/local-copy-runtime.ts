@@ -21,6 +21,7 @@ export interface WorkerHandle {
   postMessage(message: unknown): void
   terminate(): void
   onmessage: ((event: { readonly data: unknown }) => void) | null
+  onerror?: ((event: { readonly message?: string }) => void) | null
 }
 
 /** Creates the dedicated worker from the embedded IIFE source. */
@@ -60,7 +61,14 @@ export interface LocalCopyRuntimeOptions {
   readonly visibility: VisibilitySource
   readonly persist: () => Promise<boolean> | boolean
   readonly logger: RuntimeLogger
+  /** Coalescing delay for session-list schedule posts in ms; defaults to 250. */
+  readonly scheduleDebounceMs?: number
+  /** Deadline for one worker read request in ms before restarting the worker; defaults to 10000. */
+  readonly requestTimeoutMs?: number
 }
+
+const DEFAULT_SCHEDULE_DEBOUNCE_MS = 250
+const DEFAULT_REQUEST_TIMEOUT_MS = 10_000
 
 /** A request the worker answered with a failure, carrying the worker's error code. */
 export class LocalCopyRequestError extends Error {
@@ -78,6 +86,7 @@ export class LocalCopyRequestError extends Error {
 interface Pending {
   readonly resolve: (value: unknown) => void
   readonly reject: (error: unknown) => void
+  readonly timer: ReturnType<typeof setTimeout> | undefined
 }
 
 /**
@@ -85,13 +94,15 @@ interface Pending {
  * itself, and implements the `SessionHistorySource` the Sessions service reads.
  */
 export class LocalCopyRuntime {
-  private readonly worker: WorkerHandle
+  private worker: WorkerHandle
   private nextId: LocalCopyRequestId = 0
   private readonly pending = new Map<LocalCopyRequestId, Pending>()
   private readonly unsubscribes: (() => void)[] = []
   private persistLogged = false
   private disposed = false
   private started = false
+  private scheduleTimer: ReturnType<typeof setTimeout> | undefined
+  private lastSchedule: readonly LocalCopyListedThread[] | undefined
   private readonly headListeners = new Set<(sessionId: SessionId, head: number) => void>()
 
   /** The copy Sessions read before asking the Host (§3 C6). */
@@ -116,13 +127,54 @@ export class LocalCopyRuntime {
    */
   constructor(private readonly options: LocalCopyRuntimeOptions) {
     this.worker = this.options.spawn()
-    this.worker.onmessage = (event) => { this.receive(event.data) }
+    this.bindWorker(this.worker)
   }
 
   /** Send `init`, the schedule, the page state, and start observing both. */
   start(): void {
     if (this.started || this.disposed) return
     this.started = true
+    this.postBootstrap()
+    const sendState = () => { this.sendState() }
+    this.unsubscribes.push(
+      this.options.list.subscribe(() => { this.queueSchedule() }),
+      this.options.offline.subscribe(sendState),
+      this.options.visibility.subscribe(sendState),
+    )
+  }
+
+  /** Terminate the worker and stop observing; in-flight requests reject. */
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    clearTimeout(this.scheduleTimer)
+    this.scheduleTimer = undefined
+    for (const unsubscribe of this.unsubscribes) unsubscribe()
+    this.worker.onmessage = null
+    this.worker.onerror = null
+    this.worker.terminate()
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timer)
+      pending.reject(new Error('local copy: the worker was terminated'))
+    }
+    this.pending.clear()
+    this.headListeners.clear()
+  }
+
+  /** Bind message and crash handlers onto the active worker handle. */
+  private bindWorker(worker: WorkerHandle): void {
+    worker.onmessage = (event) => {
+      if (this.worker === worker) this.receive(event.data)
+    }
+    worker.onerror = (event) => {
+      if (this.worker !== worker) return
+      const detail = typeof event.message === 'string' && event.message !== '' ? event.message : 'worker crashed'
+      this.restartWorker(new LocalCopyRequestError('WorkerError', detail))
+    }
+  }
+
+  /** Send `init`, the current schedule, and the current page state to the active worker. */
+  private postBootstrap(): void {
     this.post('init', {
       linesUrl: this.options.linesUrl,
       phone: this.options.device === 'phone',
@@ -131,30 +183,45 @@ export class LocalCopyRuntime {
       minPauseMs: this.options.settings.minPauseMs,
       diskBudgetBytes: this.options.settings.diskBudgetBytes,
     })
-    const sendState = () => {
-      this.post('state', { offline: this.options.offline.getSnapshot(), hidden: this.options.visibility.hidden() })
-    }
-    this.unsubscribes.push(
-      this.options.list.subscribe(() => { this.sendSchedule() }),
-      this.options.offline.subscribe(sendState),
-      this.options.visibility.subscribe(sendState),
-    )
+    this.lastSchedule = undefined
     this.sendSchedule()
-    sendState()
+    this.sendState()
   }
 
-  /** Terminate the worker and stop observing; in-flight requests reject. */
-  dispose(): void {
+  private sendState(): void {
+    this.post('state', { offline: this.options.offline.getSnapshot(), hidden: this.options.visibility.hidden() })
+  }
+
+  /** Terminate a crashed or stalled worker, reject its pending reads, and start a fresh one. */
+  private restartWorker(reason: Error): void {
+    /* v8 ignore next -- dispose() clears worker handlers and request timers before restartWorker can fire */
     if (this.disposed) return
-    this.disposed = true
-    for (const unsubscribe of this.unsubscribes) unsubscribe()
-    this.worker.onmessage = null
-    this.worker.terminate()
+    const stale = this.worker
+    stale.onmessage = null
+    stale.onerror = null
+    stale.terminate()
     for (const pending of this.pending.values()) {
-      pending.reject(new Error('local copy: the worker was terminated'))
+      clearTimeout(pending.timer)
+      pending.reject(reason)
     }
     this.pending.clear()
-    this.headListeners.clear()
+    this.worker = this.options.spawn()
+    this.bindWorker(this.worker)
+    if (this.started) this.postBootstrap()
+  }
+
+  /** Coalesce bursts of session-list updates before cloning the full list to the worker. */
+  private queueSchedule(): void {
+    const debounceMs = this.options.scheduleDebounceMs ?? DEFAULT_SCHEDULE_DEBOUNCE_MS
+    if (debounceMs <= 0) {
+      this.sendSchedule()
+      return
+    }
+    if (this.scheduleTimer !== undefined) return
+    this.scheduleTimer = setTimeout(() => {
+      this.scheduleTimer = undefined
+      this.sendSchedule()
+    }, debounceMs)
   }
 
   /** Send the currently listed ordinary, unarchived threads with their Host activity: the download scope and the refresh trigger. */
@@ -166,6 +233,8 @@ export class LocalCopyRuntime {
         ? []
         : [{ sessionId: id, activityAt: summary.updatedAt, activitySeq: summary.projectionsAsOfSeq ?? -1, running: summary.running }]
     })
+    if (this.lastSchedule !== undefined && sameSchedule(this.lastSchedule, listed)) return
+    this.lastSchedule = listed
     this.post('schedule', { listed })
   }
 
@@ -189,7 +258,17 @@ export class LocalCopyRuntime {
     const id = this.nextId
     const request = { id, method, params } as LocalCopyRequest
     return new Promise<LocalCopyValue[M]>((resolve, reject) => {
-      this.pending.set(id, { resolve: (value) => { resolve(value as LocalCopyValue[M]) }, reject })
+      const timeoutMs = this.options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
+      const timer = timeoutMs > 0
+        ? setTimeout(() => {
+          /* v8 ignore next -- replies and disposal clear this timer before it can fire */
+          if (!this.pending.delete(id)) return
+          const error = new LocalCopyRequestError('TimeoutError', 'the worker did not answer in time')
+          reject(error)
+          this.restartWorker(error)
+        }, timeoutMs)
+        : undefined
+      this.pending.set(id, { resolve: (value) => { resolve(value as LocalCopyValue[M]) }, reject, timer })
       this.worker.postMessage(request)
     })
   }
@@ -209,6 +288,7 @@ export class LocalCopyRuntime {
     const pending = this.pending.get(received['id'])
     if (pending === undefined) return
     this.pending.delete(received['id'])
+    clearTimeout(pending.timer)
     if (!received['ok']) {
       pending.reject(requestError(received['error']))
       return
@@ -249,4 +329,17 @@ function requestError(error: unknown): LocalCopyRequestError {
     if (typeof code === 'string' && typeof message === 'string') return new LocalCopyRequestError(code, message)
   }
   return new LocalCopyRequestError('error', 'the reply carried no error detail')
+}
+
+function sameSchedule(left: readonly LocalCopyListedThread[], right: readonly LocalCopyListedThread[]): boolean {
+  if (left.length !== right.length) return false
+  for (let index = 0; index < left.length; index++) {
+    const a = left[index]
+    const b = right[index]
+    /* v8 ignore next -- index stays within both equal lengths */
+    if (a === undefined || b === undefined) return false
+    if (a.sessionId !== b.sessionId || a.activityAt !== b.activityAt
+      || a.activitySeq !== b.activitySeq || a.running !== b.running) return false
+  }
+  return true
 }

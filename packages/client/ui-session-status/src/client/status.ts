@@ -57,6 +57,7 @@ export class UiSessionStatus extends Service implements HostObservable<SessionSt
   private statusSnapshot: SessionStatusSnapshot = new Map()
   private viewedBinding: SessionBinding | undefined
   private viewedOpenState: string | undefined
+  private lastViewing: SessionId | undefined
   private releaseViewed = (): void => {}
   private readonly statusListeners = new Set<() => void>()
   /**
@@ -94,7 +95,7 @@ export class UiSessionStatus extends Service implements HostObservable<SessionSt
       const disposePending = pendingInteractions.subscribe(() => { this.publishStatus() })
       const disposeWaits = dependencyWaits.subscribe(() => { this.publishStatus() })
       const disposeReading = reading.state.subscribe(() => { this.publishStatus() })
-      const disposeView = watchViewVisibility(() => { this.publishStatus() })
+      const disposeView = watchViewVisibility(() => { this.visibilityChanged() })
       this.reconcileStatus()
       return () => {
         disposeStatus()
@@ -182,6 +183,22 @@ export class UiSessionStatus extends Service implements HostObservable<SessionSt
     }) ?? (() => {})
   }
 
+  private visibilityChanged(): void {
+    const viewing = viewVisible() && this.viewedOpenState === 'open' ? this.viewedBinding?.sessionId : undefined
+    if (viewing === this.lastViewing) return
+    const reading = this.reading.state.getSnapshot().items
+    const affects = (id: SessionId | undefined): boolean => {
+      if (id === undefined) return false
+      const record = reading[id]
+      return record !== undefined && !record.manualUnread && record.completedTurn > record.readTurn
+    }
+    if (!affects(viewing) && !affects(this.lastViewing)) {
+      this.lastViewing = viewing
+      return
+    }
+    this.publishStatus()
+  }
+
   private publishStatus(): void {
     const pending = this.pendingInteractions.getSnapshot()
     const waits = this.dependencyWaits.getSnapshot()
@@ -189,6 +206,7 @@ export class UiSessionStatus extends Service implements HostObservable<SessionSt
     const list = this.sessions.list.getSnapshot()
     // The visible, focused main view acknowledges its open Session's completions; hiding them meanwhile avoids a flash.
     const viewing = viewVisible() && this.viewedOpenState === 'open' ? this.viewedBinding?.sessionId : undefined
+    this.lastViewing = viewing
     const next = new Map<SessionId, SessionStatus>()
     const add = (id: SessionId): void => {
       if (next.has(id)) return

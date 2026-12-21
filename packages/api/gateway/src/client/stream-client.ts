@@ -79,6 +79,7 @@ export class RemoteStreamMuxClient {
   private socket: ConnectionWebSocket | undefined
   private cancelCandidate: ((error: Error) => void) | undefined
   private keepAlive: Promise<void> | undefined
+  private livenessTimer: ReturnType<typeof setTimeout> | undefined
   private revision = 0
   private readonly streams = new Map<string, LogicalStream>()
   private readonly waiters = new Set<SocketWaiter>()
@@ -109,6 +110,7 @@ export class RemoteStreamMuxClient {
   /** Cancel the current socket or retry wait and start a fresh attempt immediately. */
   reconnect(): void {
     if (!this.running || this.disposed) return
+    this.clearLivenessTimer()
     const failure = new RemoteStreamCarrierError('api gateway: Remote stream reconnect requested')
     const pending = this.keepAlive
     this.revision++
@@ -122,6 +124,36 @@ export class RemoteStreamMuxClient {
     }
     if (pending === undefined) this.maintain()
     else void pending.then(() => { this.maintain() })
+  }
+
+  /**
+   * Probe the active physical WebSocket with a `ping` frame and drop it if no
+   * frame arrives within `timeoutMs`. A live socket answers `pong` without
+   * disrupting open streams; a silently dead socket is closed so the caller can
+   * reconnect immediately.
+   * @param timeoutMs - deadline before declaring the socket dead.
+   * @param onTimeout - invoked once when the probe fails or times out.
+   */
+  checkLiveness(timeoutMs: number, onTimeout?: () => void): void {
+    if (this.disposed || this.livenessTimer !== undefined) return
+    const socket = this.socket
+    if (socket === undefined || socket.readyState !== 1) return
+    try {
+      this.send(socket, { type: 'ping' })
+    } catch (error) {
+      const failure = new RemoteStreamCarrierError('api gateway: Remote stream WebSocket ping failed', { cause: error })
+      this.lost(socket, failure)
+      socket.close()
+      onTimeout?.()
+      return
+    }
+    this.livenessTimer = setTimeout(() => {
+      this.livenessTimer = undefined
+      const failure = new RemoteStreamCarrierError('api gateway: Remote stream WebSocket timed out')
+      this.lost(socket, failure)
+      socket.close(4001, 'liveness timeout')
+      onTimeout?.()
+    }, timeoutMs)
   }
 
   /**
@@ -252,6 +284,7 @@ export class RemoteStreamMuxClient {
     if (!this.disposed) {
       this.disposed = true
       this.running = false
+      this.clearLivenessTimer()
       const error = new Error('api gateway: Remote stream client disposed')
       this.failAll(error)
       for (const waiter of [...this.waiters]) waiter.reject(error)
@@ -353,9 +386,11 @@ export class RemoteStreamMuxClient {
 
   private receive(socket: ConnectionWebSocket, data: unknown): void {
     if (socket !== this.socket) return
+    this.clearLivenessTimer()
     try {
       if (typeof data !== 'string') throw new Error('api gateway: Remote stream WebSocket requires text messages')
       const frame = parseRemoteStreamServerMessage(data)
+      if (frame.type === 'pong') return
       const stream = this.streams.get(frame.streamId)
       if (stream === undefined) return
       stream.inbox.push(frame)
@@ -376,6 +411,7 @@ export class RemoteStreamMuxClient {
     ),
   ): void {
     if (this.socket !== socket) return
+    this.clearLivenessTimer()
     this.socket = undefined
     if (!this.waitForReconnect) this.failure = error
     this.failAll(error)
@@ -416,6 +452,12 @@ export class RemoteStreamMuxClient {
 
   private send(socket: ConnectionWebSocket, message: RemoteStreamClientMessage): void {
     socket.send(JSON.stringify(message))
+  }
+
+  private clearLivenessTimer(): void {
+    if (this.livenessTimer === undefined) return
+    clearTimeout(this.livenessTimer)
+    this.livenessTimer = undefined
   }
 }
 

@@ -244,7 +244,12 @@ class RemoteStreamMuxConnection {
         this.streams.get(message.streamId)?.stop(new Error('Remote stream cancelled'))
         return
       }
-      /* v8 ignore next 4 -- parseRemoteStreamClientMessage admits only the four frame types above. */
+      case 'ping': {
+        /* v8 ignore next -- pong write rejection only happens if the socket closes between ping receipt and flush */
+        void this.send({ type: 'pong' }).catch(() => undefined)
+        return
+      }
+      /* v8 ignore next 4 -- parseRemoteStreamClientMessage admits only the five frame types above. */
       default: {
         const unknown: never = message
         throw new Error(`api gateway: unknown Remote stream client message ${JSON.stringify(unknown)}`)

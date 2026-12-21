@@ -23,10 +23,12 @@ export interface OfflineReplayStore {
 }
 
 /**
- * Whether a stream records only its opening item or its complete item log since
- * that opening (see {@link REPLAYED_STREAMS}).
+ * How one recorded stream stores its state for offline replay (see {@link REPLAYED_STREAMS}):
+ * `opening` keeps only the opening frame, `latest` keeps only the newest frame,
+ * `workspace` folds Workspace increments into one baseline frame, and `control`
+ * folds Session control frames into a compact baseline plus latest unbaselined frames.
  */
-type StreamRecording = 'opening' | 'log'
+type StreamRecording = 'opening' | 'latest' | 'workspace' | 'control'
 
 /**
  * Unary endpoints whose successful results are recorded and replayed. Only
@@ -65,24 +67,28 @@ const REPLAYED_CALLS: ReadonlySet<string> = new Set([
  */
 const REPLAYED_STREAMS: ReadonlyMap<string, StreamRecording> = new Map([
   ['$events', 'opening'],
-  ['job/list', 'log'],
-  ['session/control', 'log'],
-  ['workspace/follow', 'log'],
+  ['job/list', 'latest'],
+  ['session/control', 'control'],
+  ['workspace/follow', 'workspace'],
 ])
 
 /**
- * Unrecorded streams that stay open without items while replaying. Their
- * consumer follows them for the page's life, and a consumer whose opening fails
- * twice on the recorded generation ends for good. Like a replayed stream, each
- * fails as a carrier failure once the Host is reachable again.
+ * Explicit unrecorded streams held open without items while replaying, in
+ * addition to any other unrecorded `\/follow` or `\/watch` subscription (except
+ * unresumed `session/follow` and `job/follow`). Holding them keeps background
+ * consumers alive until the Host returns, when each fails as a carrier failure
+ * and reopens live.
  */
 const HELD_STREAMS: ReadonlySet<string> = new Set(['pluginEvents/follow'])
 
-/** Upper bound on one stream log; later items of the same opening are not recorded. */
+/** Upper bound on raw items for an uncompacted stream log. */
 const STREAM_LOG_LIMIT = 20_000
+/** Compact a `session/control` log in memory once this many raw frames accumulate. */
+const CONTROL_COMPACT_THRESHOLD = 64
 const STREAM_PERSIST_DELAY_MS = 1_000
 /** One stream's items since its latest opening, with its pending persistence and fold. */
 interface StreamLog {
+  readonly recording: StreamRecording
   readonly items: unknown[]
   timer: ReturnType<typeof setTimeout> | undefined
   /** Settles once the opening item holds the earlier record's folded blocks. */
@@ -92,6 +98,7 @@ interface StreamLog {
 const PROBE_TIMEOUT_MS = 4_000
 const PROBE_INTERVAL_MS = 5_000
 const SLOW_CONNECT_MS = 3_000
+const LIVE_READ_TIMEOUT_MS = 10_000
 
 /** Connection controls the replay drives. */
 export type OfflineReplayConnection = Pick<ConnectionHandle, 'state' | 'generation' | 'holdNetworkAvailable' | 'reconnect'>
@@ -124,6 +131,7 @@ export class OfflineReplay {
   /** Present while calls are answered from the record; aborting it ends every stream served from the record. */
   private episode: AbortController | undefined
   private disposed = false
+  private suppressNextManualProbe = false
   private probing: Promise<void> | undefined
   private probeTimer: ReturnType<typeof setTimeout> | undefined
   private readonly listeners = new Set<() => void>()
@@ -167,6 +175,16 @@ export class OfflineReplay {
     return this.episode !== undefined
   }
 
+  /**
+   * Consume the one-shot marker set when `enter()` triggers `connection.reconnect()`.
+   * @returns true once for the reconnect triggered by `enter()`, false for any manual reconnect.
+   */
+  consumeInternalReconnect(): boolean {
+    if (!this.suppressNextManualProbe) return false
+    this.suppressNextManualProbe = false
+    return true
+  }
+
   /** Observable form of {@link OfflineReplay.active}; the object keeps its identity and notifies on `enter` and `leave`. */
   readonly offline: OfflineReplayObservable = {
     getSnapshot: () => this.active,
@@ -187,7 +205,7 @@ export class OfflineReplay {
   async call(
     endpoint: string,
     args: Readonly<Record<string, unknown>>,
-    live: () => Promise<ConnectionRpcResult<unknown>>,
+    live: (signal: AbortSignal) => Promise<ConnectionRpcResult<unknown>>,
     signal: AbortSignal,
   ): Promise<ConnectionRpcResult<unknown>> {
     const recorded = REPLAYED_CALLS.has(endpoint)
@@ -196,22 +214,24 @@ export class OfflineReplay {
       if (value === undefined) throw new Error('the Host is unreachable')
       return value as ConnectionRpcResult<unknown>
     }
+    const callSignal = (): AbortSignal => (recorded ? AbortSignal.any([signal, AbortSignal.timeout(LIVE_READ_TIMEOUT_MS)]) : signal)
     let result: ConnectionRpcResult<unknown>
     try {
-      result = await live()
+      result = await live(callSignal())
     } catch (error) {
       if (signal.aborted) throw error
       this.check()
-      // fetch rejects with TypeError when the request never reached the Host. The probe decides who
-      // answers: the record once the Host is found unreachable, otherwise the Host, asked once more,
-      // so a recorded answer never stands in for one the Host can still give.
-      if (!recorded || !(error instanceof TypeError)) throw error
+      // fetch rejects with TypeError on network loss, TimeoutError on our read
+      // deadline, or HTTP 502/503/504 from a proxy in front of a stopped Host.
+      // The probe decides who answers: the record once the Host is unreachable,
+      // otherwise the Host, asked once more.
+      if (!recorded || !isUnreachableCallError(error)) throw error
       if (!await this.probed()) {
         const value = await this.read(callKey(endpoint, args))
         if (value === undefined) throw error
         return value as ConnectionRpcResult<unknown>
       }
-      result = await live()
+      result = await live(callSignal())
     }
     if (recorded && result.ok) this.write(callKey(endpoint, args), result)
     return result
@@ -242,10 +262,28 @@ export class OfflineReplay {
     const key = streamKey(endpoint, payload)
     const episode = this.episode
     if (episode !== undefined) {
-      const held = HELD_STREAMS.has(endpoint) || resumesHeldWindow(endpoint, payload)
+      const held = isHeldStream(endpoint, payload)
       return this.replay(recording, key, held, signal, episode.signal)
     }
     return this.record(recording, key, signal, live(), endpoint === 'session/control' ? knownOf(payload) : [])
+  }
+
+  /** Probe Host reachability immediately, cancelling any scheduled probe wait. */
+  probeNow(): void {
+    if (this.disposed) return
+    clearTimeout(this.probeTimer)
+    this.check()
+  }
+
+  /** Persist any pending stream logs immediately without waiting for their debounce timer. */
+  flush(): void {
+    if (this.disposed) return
+    for (const [key, log] of this.logs) {
+      if (log.timer === undefined) continue
+      clearTimeout(log.timer)
+      log.timer = undefined
+      this.persist(key, log)
+    }
   }
 
   /** Stop probing and flush pending stream logs. */
@@ -257,6 +295,7 @@ export class OfflineReplay {
     for (const [key, log] of this.logs) {
       if (log.timer === undefined) continue
       clearTimeout(log.timer)
+      log.timer = undefined
       this.persist(key, log)
     }
     this.logs.clear()
@@ -294,9 +333,9 @@ export class OfflineReplay {
       for await (const item of source) {
         if (!opened) {
           opened = true
-          if (recording !== undefined) this.restartLog(key, item, known)
-        } else if (recording === 'log') {
-          this.appendLog(key, item)
+          if (recording !== undefined) this.restartLog(recording, key, item, known)
+        } else if (recording !== undefined && recording !== 'opening') {
+          this.appendLog(recording, key, item)
         }
         yield item
       }
@@ -315,10 +354,10 @@ export class OfflineReplay {
    *   folded into it (see {@link foldControlBaseline}) so the record still describes
    *   every Session with whole values.
    */
-  private restartLog(key: string, item: unknown, known: readonly unknown[]): void {
+  private restartLog(recording: StreamRecording, key: string, item: unknown, known: readonly unknown[]): void {
     const previous = this.logs.get(key)
     clearTimeout(previous?.timer)
-    const log: StreamLog = { items: [item], timer: undefined, folding: undefined }
+    const log: StreamLog = { recording, items: [item], timer: undefined, folding: undefined }
     if (known.length > 0) {
       const earlier = previous === undefined
         ? this.read(key).then((stored): readonly unknown[] => Array.isArray(stored) ? stored as readonly unknown[] : [])
@@ -329,10 +368,29 @@ export class OfflineReplay {
     this.schedulePersist(key)
   }
 
-  private appendLog(key: string, item: unknown): void {
+  private appendLog(recording: Exclude<StreamRecording, 'opening'>, key: string, item: unknown): void {
     const log = this.logs.get(key)
-    if (log === undefined || log.items.length >= STREAM_LOG_LIMIT) return
+    /* v8 ignore next -- record() always calls restartLog() before appendLog() */
+    if (log === undefined) return
+    if (recording === 'latest') {
+      log.items.splice(0, log.items.length, item)
+      this.schedulePersist(key)
+      return
+    }
+    if (recording === 'workspace') {
+      const folded = applyWorkspaceIncrement(log.items[0], item)
+      if (folded !== undefined) {
+        log.items.splice(0, log.items.length, folded)
+        this.schedulePersist(key)
+        return
+      }
+    }
+    if (log.items.length >= STREAM_LOG_LIMIT) return
     log.items.push(item)
+    if (recording === 'control' && log.folding === undefined && log.items.length >= CONTROL_COMPACT_THRESHOLD) {
+      const compacted = compactControlItems(log.items)
+      log.items.splice(0, log.items.length, ...compacted)
+    }
     this.schedulePersist(key)
   }
 
@@ -346,8 +404,15 @@ export class OfflineReplay {
   }
 
   private persist(key: string, log: StreamLog): void {
-    if (log.folding === undefined) this.write(key, log.items)
-    else void log.folding.then(() => { this.write(key, log.items) })
+    const flushItems = (): void => {
+      if (log.recording === 'control' && log.items.length > 1) {
+        const compacted = compactControlItems(log.items)
+        log.items.splice(0, log.items.length, ...compacted)
+      }
+      this.write(key, log.items)
+    }
+    if (log.folding === undefined) flushItems()
+    else void log.folding.then(flushItems)
   }
 
   /** Replay while the Host is unreachable; the next generation attempt opens the recorded one. */
@@ -357,6 +422,7 @@ export class OfflineReplay {
     console.warn('[offline-replay] Host unreachable; showing recorded data')
     this.notify()
     this.connection.holdNetworkAvailable(true)
+    this.suppressNextManualProbe = true
     this.connection.reconnect()
     this.scheduleProbe()
   }
@@ -366,6 +432,7 @@ export class OfflineReplay {
     const episode = this.episode
     if (episode === undefined || this.disposed) return
     this.episode = undefined
+    this.suppressNextManualProbe = false
     clearTimeout(this.probeTimer)
     console.warn('[offline-replay] Host reachable; reconnecting')
     this.notify()
@@ -405,7 +472,18 @@ export class OfflineReplay {
   private async read(key: string): Promise<unknown> {
     try {
       const stored = await this.store.get(key)
-      return Array.isArray(stored) && key.startsWith(CONTROL_RECORD_KEY) ? stored.map(translateRecordedItem) : stored
+      if (!Array.isArray(stored)) return stored
+      if (key.startsWith(CONTROL_RECORD_KEY)) {
+        const translated = stored.map(translateRecordedItem)
+        return translated.length > 1 ? compactControlItems(translated) : translated
+      }
+      if (key.startsWith(WORKSPACE_RECORD_KEY) && stored.length > 1) {
+        return compactWorkspaceItems(stored)
+      }
+      if (key.startsWith(JOB_LIST_RECORD_KEY) && stored.length > 1 && isJobListFrame(stored.at(-1))) {
+        return [stored.at(-1)]
+      }
+      return stored
     } catch (error) {
       console.warn('[offline-replay] read failed:', error)
       return undefined
@@ -421,6 +499,8 @@ export class OfflineReplay {
 
 /** Start of every `session/control` record key, whatever the opening's request. */
 const CONTROL_RECORD_KEY = 'stream session/control '
+const WORKSPACE_RECORD_KEY = 'stream workspace/follow '
+const JOB_LIST_RECORD_KEY = 'stream job/list '
 
 function callKey(endpoint: string, args: unknown): string {
   return `call ${endpoint} ${stableJson(args)}`
@@ -512,11 +592,18 @@ function foldControlBaseline(earlier: readonly unknown[], opening: unknown, know
   }
   if (sessions.size === 0 && frames.size === 0 && partial.size === 0) return [opening]
   const blocks = [...sessions].map(([sessionId, session]) => [sessionId, recordedBlock(session)] as const)
+  const knownById = new Map<string, { readonly asOfSeq: number; readonly link: string }>()
+  for (const entry of known) {
+    if (isRecord(entry) && typeof entry.sessionId === 'string' && typeof entry.asOfSeq === 'number' && typeof entry.link === 'string') {
+      knownById.set(entry.sessionId, { asOfSeq: entry.asOfSeq, link: entry.link })
+    }
+  }
   const completed = [...partial].map(([sessionId, block]) => {
     const session = sessions.get(sessionId)
     const version = session?.version
-    const vouched = version !== undefined && known.some(entry => isRecord(entry) && entry.sessionId === sessionId
-      && entry.asOfSeq === version.asOfSeq && entry.link === version.link)
+    const knownEntry = knownById.get(sessionId)
+    const vouched = version !== undefined && knownEntry !== undefined
+      && knownEntry.asOfSeq === version.asOfSeq && knownEntry.link === version.link
     const held = session === undefined
       ? (key: string): HeldValue | undefined => heldOfFrame(frames.get(frameKey(sessionId, key)))
       : (key: string): HeldValue | undefined => session.rows.get(key)
@@ -547,6 +634,8 @@ interface RecordedSession {
   /** The block's cut: the seq a key the block does not carry is absent at. */
   readonly cut: number
   readonly rows: Map<string, HeldValue>
+  readonly summary: boolean
+  readonly retained: Set<unknown> | undefined
   version: { readonly asOfSeq: number; readonly link: string } | undefined
   changed: boolean
 }
@@ -653,6 +742,8 @@ function recordedSession(block: Readonly<Record<string, unknown>>): RecordedSess
     block,
     cut,
     rows: new Map(Object.entries(values).map(([key, value]) => [key, { value, seq: cut }])),
+    summary: block.summary === true,
+    retained: Array.isArray(block.retained) && block.retained.length > 0 ? new Set(block.retained) : undefined,
     version: typeof block.asOfSeq === 'number' && typeof block.link === 'string' ? { asOfSeq: cut, link: block.link } : undefined,
     changed: false,
   }
@@ -667,6 +758,7 @@ function recordedSession(block: Readonly<Record<string, unknown>>): RecordedSess
 function heldOfFrame(frame: ProjectionFrame | undefined): HeldValue | undefined {
   if (frame === undefined) return undefined
   const entry = frame.changes[0]
+  /* v8 ignore next -- foldFrameEntry only stores single-entry whole frames carrying `val` */
   return entry !== undefined && 'val' in entry ? { value: entry.val, seq: frame.seq } : undefined
 }
 
@@ -704,6 +796,7 @@ function foldChangeSession(session: RecordedSession, frame: ProjectionFrame): vo
     // An entry without `val` is neither a whole value nor a splice: the record cannot state it.
     if (!('val' in change)) continue
     session.changed = true
+    session.retained?.delete(change.key)
     session.rows.set(change.key, { value: change.val, seq: frame.seq })
   }
   if (session.version !== undefined && typeof frame.link === 'string' && frame.seq > session.version.asOfSeq) {
@@ -750,7 +843,173 @@ function recordedBlock(session: RecordedSession): Readonly<Record<string, unknow
     asOfSeq = Math.max(asOfSeq, row.seq)
   }
   // A value above the version's cut belongs to an event whose last frame the record lacks.
-  return { asOfSeq, values, ...(session.version?.asOfSeq === asOfSeq ? { link: session.version.link } : {}) }
+  return {
+    asOfSeq,
+    values,
+    ...(session.summary ? { summary: true } : {}),
+    ...(session.retained !== undefined && session.retained.size > 0 ? { retained: [...session.retained] } : {}),
+    ...(session.version?.asOfSeq === asOfSeq ? { link: session.version.link } : {}),
+  }
+}
+
+/**
+ * Compact a `session/control` item log into one baseline (folding frames of
+ * baselined Sessions into their blocks) plus at most one newest whole frame per
+ * `(sessionId, key)` for Sessions absent from the baseline, preserving any
+ * unrecognized trailing frames verbatim.
+ */
+function compactControlItems(items: readonly unknown[]): unknown[] {
+  const opening = items[0]
+  if (!isBaselineFrame(opening) || !isRecord(opening.value.projections)) return [...items]
+  const sessions = new Map<string, RecordedSession>()
+  const preserved = new Map<string, unknown>()
+  for (const [sessionId, block] of Object.entries(opening.value.projections)) {
+    if (isRecord(block)) sessions.set(sessionId, recordedSession(block))
+    else preserved.set(sessionId, block)
+  }
+  const frames = new Map<string, ProjectionFrame>()
+  const extras: unknown[] = []
+  for (let index = 1; index < items.length; index++) {
+    const item = items[index]
+    if (!isProjectionFrame(item)) {
+      extras.push(item)
+      continue
+    }
+    const session = sessions.get(item.sessionId)
+    if (session === undefined) {
+      for (const entry of item.changes) foldFrameEntry(frames, item.sessionId, entry, item.seq, item.link)
+    } else {
+      foldChangeSession(session, item)
+    }
+  }
+  const projections: Record<string, unknown> = {}
+  for (const [sessionId, value] of preserved) projections[sessionId] = value
+  for (const [sessionId, session] of sessions) projections[sessionId] = recordedBlock(session)
+  return [{ ...opening, value: { ...opening.value, projections } }, ...frames.values(), ...extras]
+}
+
+interface WorkspaceBaselineValue {
+  readonly items: readonly Readonly<Record<string, unknown>>[]
+  readonly archivedSessionIds: readonly unknown[]
+  readonly pinnedSessionIds: readonly unknown[]
+  readonly sessionParents?: Readonly<Record<string, unknown>>
+  readonly detachedSessionIds?: readonly unknown[]
+}
+
+function isWorkspaceBaselineValue(value: unknown): value is WorkspaceBaselineValue {
+  return isRecord(value)
+    && Array.isArray(value.items)
+    && Array.isArray(value.archivedSessionIds)
+    && Array.isArray(value.pinnedSessionIds)
+}
+
+function isWorkspaceBaselineFrame(item: unknown): item is { readonly type: 'baseline'; readonly value: WorkspaceBaselineValue } {
+  return isRecord(item) && item.type === 'baseline' && isWorkspaceBaselineValue(item.value)
+}
+
+function isWorkspaceViewRecord(value: unknown): value is Readonly<Record<string, unknown>> & { readonly workspaceId: string } {
+  return isRecord(value) && typeof value.workspaceId === 'string'
+}
+
+/** Fold one `workspace/follow` increment into the current baseline frame; returns `undefined` when either item is unrecognized. */
+function applyWorkspaceIncrement(current: unknown, increment: unknown): { readonly type: 'baseline'; readonly value: WorkspaceBaselineValue } | undefined {
+  if (!isWorkspaceBaselineFrame(current) || !isRecord(increment) || typeof increment.type !== 'string') return undefined
+  const base = current.value
+  switch (increment.type) {
+    case 'replace':
+      return isWorkspaceBaselineValue(increment.value)
+        ? { type: 'baseline', value: increment.value }
+        : undefined
+    case 'registry': {
+      if (!isRecord(increment.value) || !Array.isArray(increment.value.workspaceIds)
+        || !Array.isArray(increment.value.archivedSessionIds) || !Array.isArray(increment.value.pinnedSessionIds)
+        || !isRecord(increment.value.sessionParents) || !Array.isArray(increment.value.detachedSessionIds)) return undefined
+      return {
+        type: 'baseline',
+        value: {
+          items: orderWorkspaceItems(base.items, increment.value.workspaceIds),
+          archivedSessionIds: increment.value.archivedSessionIds,
+          pinnedSessionIds: increment.value.pinnedSessionIds,
+          sessionParents: increment.value.sessionParents,
+          detachedSessionIds: increment.value.detachedSessionIds,
+        },
+      }
+    }
+    case 'upsert': {
+      if (!isWorkspaceViewRecord(increment.workspace)) return undefined
+      const workspace = increment.workspace
+      const index = base.items.findIndex(entry => isWorkspaceViewRecord(entry) && entry.workspaceId === workspace.workspaceId)
+      const items = index === -1
+        ? [workspace, ...base.items]
+        : base.items.map((entry, position) => position === index ? workspace : entry)
+      return { type: 'baseline', value: { ...base, items } }
+    }
+    case 'remove': {
+      if (typeof increment.workspaceId !== 'string') return undefined
+      const items = base.items.filter(entry => !isWorkspaceViewRecord(entry) || entry.workspaceId !== increment.workspaceId)
+      return { type: 'baseline', value: { ...base, items } }
+    }
+    case 'order': {
+      if (!Array.isArray(increment.workspaceIds)) return undefined
+      return { type: 'baseline', value: { ...base, items: orderWorkspaceItems(base.items, increment.workspaceIds) } }
+    }
+    case 'archived': {
+      if (!Array.isArray(increment.archivedSessionIds)) return undefined
+      return { type: 'baseline', value: { ...base, archivedSessionIds: increment.archivedSessionIds } }
+    }
+    case 'pinned': {
+      if (!Array.isArray(increment.pinnedSessionIds)) return undefined
+      return { type: 'baseline', value: { ...base, pinnedSessionIds: increment.pinnedSessionIds } }
+    }
+    case 'parents': {
+      if (!isRecord(increment.sessionParents)) return undefined
+      return { type: 'baseline', value: { ...base, sessionParents: increment.sessionParents } }
+    }
+    default:
+      return undefined
+  }
+}
+
+function orderWorkspaceItems(
+  items: readonly Readonly<Record<string, unknown>>[],
+  workspaceIds: readonly unknown[],
+): readonly Readonly<Record<string, unknown>>[] {
+  const rank = new Map<unknown, number>()
+  workspaceIds.forEach((id, index) => { rank.set(id, index) })
+  return [...items].sort((left, right) =>
+    (rank.get(left.workspaceId) ?? Number.MAX_SAFE_INTEGER)
+    - (rank.get(right.workspaceId) ?? Number.MAX_SAFE_INTEGER))
+}
+
+/** Fold a stored `workspace/follow` log into one baseline frame when its items are structured Workspace frames. */
+function compactWorkspaceItems(items: readonly unknown[]): unknown[] {
+  let current = items[0]
+  if (!isWorkspaceBaselineFrame(current)) return [...items]
+  const trailing: unknown[] = []
+  for (let index = 1; index < items.length; index++) {
+    const next = applyWorkspaceIncrement(current, items[index])
+    if (next !== undefined) current = next
+    else trailing.push(items[index])
+  }
+  return [current, ...trailing]
+}
+
+function isJobListFrame(item: unknown): boolean {
+  return isRecord(item) && item.type === 'rows' && Array.isArray(item.jobs)
+}
+
+/** Whether an unrecorded stream should stay open without items during offline replay instead of failing terminally. */
+function isHeldStream(endpoint: string, payload: unknown): boolean {
+  if (HELD_STREAMS.has(endpoint) || resumesHeldWindow(endpoint, payload)) return true
+  if (REPLAYED_STREAMS.has(endpoint) || endpoint === 'session/follow' || endpoint === 'job/follow') return false
+  return endpoint.endsWith('/follow') || endpoint.endsWith('/watch')
+}
+
+/** Whether a unary call failure indicates an unreachable Host (network error, read timeout, or proxy 502/503/504). */
+function isUnreachableCallError(error: unknown): boolean {
+  if (error instanceof TypeError) return true
+  if (error instanceof Error && error.name === 'TimeoutError') return true
+  return error instanceof Error && /\bHTTP (502|503|504)\b/.test(error.message)
 }
 
 /**

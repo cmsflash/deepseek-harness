@@ -3512,6 +3512,202 @@ describe('Remote result decoders', () => {
       await client.dispose()
     }
   })
+
+  it('probes socket liveness with ping/pong and drops unresponsive sockets on timeout or send failure', async () => {
+    await withFakeWebSocket('https://harness.example', async () => {
+      const client = new RemoteStreamMuxClient()
+      client.start()
+      const socket = FakeWebSocket.sockets[0]!
+      // Calling checkLiveness before the socket is open is a no-op.
+      const early = vi.fn()
+      client.checkLiveness(20, early)
+      expect(early).not.toHaveBeenCalled()
+      await vi.waitFor(() => { expect(socket.readyState).toBe(1) })
+      const onTimeout = vi.fn()
+      client.checkLiveness(20, onTimeout)
+      expect(socket.sent.map(parseRemoteStreamClientMessage)).toEqual([{ type: 'ping' }])
+      // A second call while one probe is in flight is ignored.
+      client.checkLiveness(20, onTimeout)
+      expect(socket.sent).toHaveLength(1)
+      socket.receive({ type: 'pong' })
+      await new Promise<void>((resolve) => { setTimeout(resolve, 40) })
+      expect(onTimeout).not.toHaveBeenCalled()
+      expect(socket.readyState).toBe(1)
+
+      // Without a response, the probe closes the socket and invokes onTimeout.
+      client.checkLiveness(15, onTimeout)
+      await vi.waitFor(() => { expect(onTimeout).toHaveBeenCalledTimes(1) })
+      expect(socket.readyState).toBe(3)
+
+      // A send failure drops the socket immediately.
+      client.reconnect()
+      const second = FakeWebSocket.sockets[1]!
+      await vi.waitFor(() => { expect(second.readyState).toBe(1) })
+      second.send = () => {
+        second.drop()
+        throw new Error('broken pipe')
+      }
+      const onSendFail = vi.fn()
+      client.checkLiveness(50, onSendFail)
+      expect(onSendFail).toHaveBeenCalledTimes(1)
+      expect(second.readyState).toBe(3)
+      // A send failure while the socket is still open closes it too.
+      client.reconnect()
+      const third = FakeWebSocket.sockets[2]!
+      await vi.waitFor(() => { expect(third.readyState).toBe(1) })
+      third.send = () => { throw new Error('still open error') }
+      const onOpenSendFail = vi.fn()
+      client.checkLiveness(50, onOpenSendFail)
+      expect(onOpenSendFail).toHaveBeenCalledTimes(1)
+      expect(third.readyState).toBe(3)
+      await client.close()
+      // Calling checkLiveness after close is a no-op.
+      client.checkLiveness(10, onSendFail)
+      expect(onSendFail).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it('flushes offline replay on hide, probes on resume or manual reconnect while offline, and checks socket liveness on resume', async () => {
+    await withFakeWebSocket('https://harness.example/', async () => {
+      const docTarget = new EventTarget()
+      const winTarget = new EventTarget()
+      let hidden = false
+      let online = true
+      let probeOk = true
+      const probeCalls: string[] = []
+      const prevDoc = globalThis.document
+      const prevWin = globalThis.window
+      const prevNav = globalThis.navigator
+      const prevIdb = globalThis.indexedDB
+      const prevFetch = globalThis.fetch
+      const idb = await import('fake-indexeddb').then(m => new m.IDBFactory())
+      Object.defineProperties(docTarget, {
+        baseURI: { value: 'https://harness.example/', configurable: true },
+        visibilityState: { get: () => (hidden ? 'hidden' : 'visible'), configurable: true },
+      })
+      const nav = { get onLine() { return online } }
+      Object.defineProperty(winTarget, 'navigator', { value: nav, configurable: true })
+      vi.stubGlobal('document', docTarget)
+      vi.stubGlobal('window', winTarget)
+      vi.stubGlobal('navigator', nav)
+      vi.stubGlobal('indexedDB', idb)
+      vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+        probeCalls.push(String(input))
+        return new Response(null, { status: probeOk ? 404 : 502 })
+      }))
+      const ctx = new Context()
+      try {
+        await ctx.plugin(TypertRegistry)
+        installConnection(ctx, {
+          interactions: 'answer',
+          location: { hostname: 'harness.example' },
+          recovery: { backoffBaseMs: 500 },
+          transport: {
+            fetch: async (_input, init) => {
+              const req = JSON.parse(typeof init.body === 'string' ? init.body : '') as { rpcId: string }
+              return new Response(JSON.stringify({ type: 'server-response', rpcId: req.rpcId, result: { ok: true, value: [] } }), {
+                status: 200, headers: { 'content-type': 'application/json' },
+              })
+            },
+          },
+        })
+        await ctx.plugin({ apply, inject })
+        const unmount = await ctx.remote.$mount({
+          package: '@fixture/replay-call',
+          descriptors: [{
+            ...descriptor,
+            namespace: 'session',
+            method: 'list',
+            result: { mode: 'strict', typeSymbol: '@fixture#List', create: () => z.array(z.string()) },
+          }],
+        })
+        const sessionRemote = ctx.remote as ClientRemote & { session: { list(): Promise<unknown> } }
+        await expect(sessionRemote.session.list()).resolves.toEqual({ ok: true, value: [] })
+        const connection = ctx.get('connection') as ConnectionHandle
+        const socket = FakeWebSocket.sockets[0]!
+        await vi.waitFor(() => { expect(socket.sent.length).toBeGreaterThanOrEqual(1) })
+        const openFrame = parseRemoteStreamClientMessage(socket.sent[0]!)
+        if (openFrame.type !== 'open') throw new Error('expected $events open')
+        socket.receive({
+          type: 'item',
+          streamId: openFrame.streamId,
+          value: { type: 'ready', clientId: 'c1', host: { home: '/home/me' } },
+        })
+        await vi.waitFor(() => { expect(connection.state.getSnapshot()).toBe('connected') })
+
+        // Non-persisted pageshow is ignored; persisted pageshow probes liveness on a live socket.
+        docTarget.dispatchEvent(new Event('visibilitychange'))
+        winTarget.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: false }))
+        expect(socket.sent.map(parseRemoteStreamClientMessage).filter(f => f.type === 'ping')).toHaveLength(0)
+        winTarget.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+        expect(socket.sent.map(parseRemoteStreamClientMessage).filter(f => f.type === 'ping')).toHaveLength(1)
+        socket.receive({ type: 'pong' })
+
+        // Hiding for < 1s does not ping; hiding via pagehide and resuming after >= 1s pings.
+        const nowSpy = vi.spyOn(Date, 'now')
+        nowSpy.mockReturnValue(10_000)
+        hidden = true
+        docTarget.dispatchEvent(new Event('visibilitychange'))
+        nowSpy.mockReturnValue(10_200)
+        hidden = false
+        docTarget.dispatchEvent(new Event('visibilitychange'))
+        expect(socket.sent.map(parseRemoteStreamClientMessage).filter(f => f.type === 'ping')).toHaveLength(1)
+
+        nowSpy.mockReturnValue(20_000)
+        winTarget.dispatchEvent(new Event('pagehide'))
+        nowSpy.mockReturnValue(22_000)
+        hidden = false
+        docTarget.dispatchEvent(new Event('visibilitychange'))
+        expect(socket.sent.map(parseRemoteStreamClientMessage).filter(f => f.type === 'ping')).toHaveLength(2)
+        socket.receive({ type: 'pong' })
+
+        // Going offline enters offline replay; manual reconnect and visibility resume probe immediately.
+        probeOk = false
+        online = false
+        winTarget.dispatchEvent(new Event('offline'))
+        expect(ctx.remote.$offline.getSnapshot()).toBe(true)
+        await new Promise<void>((resolve) => { setImmediate(resolve) })
+        const probesBefore = probeCalls.length
+        connection.reconnect()
+        await vi.waitFor(() => { expect(probeCalls.length).toBeGreaterThan(probesBefore) })
+
+        probeOk = true
+        online = true
+        hidden = true
+        docTarget.dispatchEvent(new Event('visibilitychange'))
+        hidden = false
+        docTarget.dispatchEvent(new Event('visibilitychange'))
+        await vi.waitFor(() => { expect(ctx.remote.$offline.getSnapshot()).toBe(false) })
+
+        // When disconnected/connecting on resume, visibilitychange reconnects immediately.
+        const current = FakeWebSocket.sockets.at(-1)!
+        const countBefore = FakeWebSocket.sockets.length
+        current.drop()
+        await vi.waitFor(() => { expect(connection.state.getSnapshot()).toBe('connecting') })
+        hidden = true
+        docTarget.dispatchEvent(new Event('visibilitychange'))
+        hidden = false
+        docTarget.dispatchEvent(new Event('visibilitychange'))
+        await vi.waitFor(() => { expect(FakeWebSocket.sockets.length).toBeGreaterThan(countBefore) })
+        await unmount()
+        nowSpy.mockRestore()
+        // Starting while already hidden initializes hiddenAt without throwing.
+        hidden = true
+        const hiddenCtx = new Context()
+        await hiddenCtx.plugin(TypertRegistry)
+        installConnection(hiddenCtx, { interactions: 'answer', location: { hostname: 'harness.example' } })
+        await hiddenCtx.plugin({ apply, inject })
+        await hiddenCtx.fiber.dispose()
+      } finally {
+        await ctx.fiber.dispose()
+        vi.stubGlobal('document', prevDoc)
+        vi.stubGlobal('window', prevWin)
+        vi.stubGlobal('navigator', prevNav)
+        vi.stubGlobal('indexedDB', prevIdb)
+        vi.stubGlobal('fetch', prevFetch)
+      }
+    })
+  })
 })
 
 async function drainStream(source: AsyncIterable<unknown>): Promise<unknown[]> {

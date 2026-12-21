@@ -115,8 +115,10 @@ function spawnWorker(): WorkerHandle {
       postMessage: (message: unknown) => { worker.postMessage(message) },
       terminate: () => { worker.terminate() },
       onmessage: null as ((event: { readonly data: unknown }) => void) | null,
+      onerror: null as ((event: { readonly message?: string }) => void) | null,
     }
     worker.onmessage = (event) => { handle.onmessage?.(event) }
+    worker.onerror = (event) => { handle.onerror?.(event) }
     return handle
   } finally {
     URL.revokeObjectURL(url)

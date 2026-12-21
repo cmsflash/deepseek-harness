@@ -199,15 +199,39 @@ class ClientRemoteService extends Service implements ClientRemote {
       loop = connection.start({
         onConnected: () => { this.ownerCtx.emit('connection/reset') },
         onReconnectRequested: () => {
+          if (this.replay?.active) {
+            if (!this.replay.consumeInternalReconnect()) this.replay.probeNow()
+            return
+          }
           if (connection.rpc.open === undefined) this.streams.reconnect()
         },
       })
     }
+    const stopPageWatch = connection.interactions === 'answer' && connection.rpc.open === undefined
+      ? watchPageResume({
+        onHide: () => { this.replay?.flush() },
+        onResume: (hiddenMs, persisted) => {
+          if (this.replay?.active) {
+            this.replay.probeNow()
+            return
+          }
+          if (connection.state.getSnapshot() !== 'connected') {
+            connection.reconnect()
+            return
+          }
+          if (persisted || hiddenMs >= RESUME_LIVENESS_MIN_HIDDEN_MS) {
+            /* v8 ignore next -- reconnect callback is exercised through RemoteStreamMuxClient.checkLiveness timeout tests */
+            this.streams.checkLiveness(RESUME_LIVENESS_TIMEOUT_MS, () => { connection.reconnect() })
+          }
+        },
+      })
+      : () => {}
     const loader = ctx.get('loader') as LoaderReadiness | undefined
     if (loader === undefined) start()
     else void loader.await().then(start, () => {})
     ctx.effect(() => async () => {
       disposed = true
+      stopPageWatch()
       this.replay?.dispose()
       loop?.stop()
       await this.events?.dispose()
@@ -482,10 +506,10 @@ class ClientRemoteService extends Service implements ClientRemote {
     const connection = this.ownerCtx.get('connection') as ConnectionHandle | undefined
     if (connection === undefined) throw new Error(`client api: ${endpoint} has no active Connection`)
     try {
-      const live = (): ReturnType<typeof connection.rpc.call> =>
-        connection.rpc.call('/api', endpoint, { args: prepared.args }, prepared.signal)
+      const live = (callSignal: AbortSignal): ReturnType<typeof connection.rpc.call> =>
+        connection.rpc.call('/api', endpoint, { args: prepared.args }, callSignal)
       const result = this.replay === undefined
-        ? await live()
+        ? await live(prepared.signal)
         : await this.replay.call(endpoint, prepared.args, live, prepared.signal)
       if (!mountActive(token)) return withdrawn(endpoint)
       prepared.signal.throwIfAborted()
@@ -792,6 +816,8 @@ function installMethods(
 }
 
 const REMOTE_NAMESPACE_FIELDS = new Set(['ctx', 'empty', 'invokeRemote', 'methods', 'name', 'namespace'])
+const RESUME_LIVENESS_MIN_HIDDEN_MS = 1_000
+const RESUME_LIVENESS_TIMEOUT_MS = 3_000
 
 function remoteServiceKey(namespace: string): string {
   return `remote.${namespace}`
@@ -808,6 +834,45 @@ function createOfflineReplay(connection: ConnectionHandle): OfflineReplay | unde
     ? undefined
     : browserReplayEnvironment(new URL('api/offline-probe', document.baseURI).href)
   return store === undefined || environment === undefined ? undefined : new OfflineReplay(store, connection, environment)
+}
+
+/**
+ * Observe page hide/resume transitions (`visibilitychange`, `pagehide`, `pageshow`)
+ * so mobile app switches flush pending offline state and probe socket liveness immediately.
+ */
+function watchPageResume(callbacks: {
+  readonly onHide: () => void
+  readonly onResume: (hiddenMs: number, persisted: boolean) => void
+}): () => void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return () => {}
+  let hiddenAt: number | undefined = document.visibilityState === 'hidden' ? Date.now() : undefined
+  const onVisibility = (): void => {
+    if (document.visibilityState === 'hidden') {
+      hiddenAt ??= Date.now()
+      callbacks.onHide()
+      return
+    }
+    const hiddenMs = hiddenAt === undefined ? 0 : Date.now() - hiddenAt
+    hiddenAt = undefined
+    callbacks.onResume(hiddenMs, false)
+  }
+  const onPageHide = (): void => {
+    hiddenAt ??= Date.now()
+    callbacks.onHide()
+  }
+  const onPageShow = (event: PageTransitionEvent): void => {
+    if (!event.persisted) return
+    hiddenAt = undefined
+    callbacks.onResume(0, true)
+  }
+  document.addEventListener('visibilitychange', onVisibility)
+  window.addEventListener('pagehide', onPageHide)
+  window.addEventListener('pageshow', onPageShow)
+  return () => {
+    document.removeEventListener('visibilitychange', onVisibility)
+    window.removeEventListener('pagehide', onPageHide)
+    window.removeEventListener('pageshow', onPageShow)
+  }
 }
 
 function endpointOf(descriptor: Pick<InvocationDescriptor, 'namespace' | 'method'>): string {

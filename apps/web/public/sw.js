@@ -10,7 +10,7 @@
 // a question or approval through the `webPush/answer` Remote method. Subscriptions
 // at Apple's push service get declarative messages, which the system shows itself.
 const CACHE = 'dsh-shell-v1'
-const NETWORK_TIMEOUT_MS = 4000
+const NETWORK_TIMEOUT_MS = 2500
 // A proxy in front of a stopped Host answers with these instead of failing the request.
 const GATEWAY_FAILURES = new Set([502, 503, 504])
 // The page reads this query parameter on boot and opens that thread.
@@ -31,28 +31,45 @@ self.addEventListener('fetch', (event) => {
   const path = url.pathname.slice(scope.pathname.length)
   if (path.startsWith('api/') && path !== 'api/file') return
   if (request.mode === 'navigate') {
+    // A sign-in token redirect must reach the Host directly without cache intervention.
+    if (url.searchParams.has('token')) return
     // The index is the only page; its query (a sign-in token or a thread to open) never selects content.
     if (path !== '' && path !== 'index.html') return
-    event.respondWith(respond(event, request, scope.href))
+    event.respondWith(respond(event, request, scope.href, false))
     return
   }
-  event.respondWith(respond(event, request, request.url))
+  event.respondWith(respond(event, request, request.url, isImmutableAsset(path, url)))
 })
 
-async function respond(event, request, key) {
+// Vite content-hashed assets and revision-keyed plugin bundles never change at a given URL.
+function isImmutableAsset(path, url) {
+  if (path.startsWith('assets/')) return true
+  return path.startsWith('plugins/') && url.searchParams.has('rev')
+}
+
+async function respond(event, request, key, immutable) {
   const cache = await caches.open(CACHE)
-  const network = fetch(request)
-  // The page reads the response while the copy is written, not after.
-  event.waitUntil(network.then(async (response) => {
-    if (response.ok && response.type === 'basic' && !/\bno-store\b/i.test(response.headers.get('cache-control') ?? '')) await cache.put(key, response.clone())
-  }).catch(() => {}))
   const cached = await cache.match(key)
-  if (cached === undefined) return network
-  // An unreachable Host over a VPN can hang instead of failing, so a cached copy
-  // wins after a bounded wait.
-  const timeout = new Promise((resolve) => { setTimeout(() => { resolve(cached) }, NETWORK_TIMEOUT_MS) })
-  const live = network.then(response => (GATEWAY_FAILURES.has(response.status) ? cached : response), () => cached)
-  return Promise.race([live, timeout])
+  if (immutable && cached !== undefined) return cached
+  // Abort timed-out fetches when a cached fallback exists so blackholed VPN/Host
+  // connections cannot pile up and exhaust the browser's per-origin connection pool.
+  const controller = cached === undefined ? undefined : new AbortController()
+  const timer = controller === undefined ? undefined : setTimeout(() => { controller.abort() }, NETWORK_TIMEOUT_MS)
+  try {
+    const response = request.mode === 'navigate'
+      ? await fetch(request.url, { credentials: 'same-origin', ...(controller === undefined ? {} : { signal: controller.signal }) })
+      : await fetch(request, controller === undefined ? undefined : { signal: controller.signal })
+    if (response.ok && response.type === 'basic' && !/\bno-store\b/i.test(response.headers.get('cache-control') ?? '')) {
+      event.waitUntil(cache.put(key, response.clone()).catch(() => {}))
+    }
+    if (cached !== undefined && GATEWAY_FAILURES.has(response.status)) return cached
+    return response
+  } catch (error) {
+    if (cached !== undefined) return cached
+    throw error
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
 }
 
 self.addEventListener('push', (event) => { event.waitUntil(receive(event.data)) })

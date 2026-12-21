@@ -23,6 +23,9 @@ describe('Remote stream wire protocol', () => {
     expect(parseRemoteStreamClientMessage(JSON.stringify({
       type: 'end', streamId: 'stream-1',
     }))).toEqual({ type: 'end', streamId: 'stream-1' })
+    expect(parseRemoteStreamClientMessage(JSON.stringify({
+      type: 'ping',
+    }))).toEqual({ type: 'ping' })
   })
 
   it.each([
@@ -35,6 +38,7 @@ describe('Remote stream wire protocol', () => {
     { type: 'item', streamId: 'stream-1', endpoint: 'feed/follow' },
     { type: 'end', streamId: '' },
     { type: 'end', streamId: 'stream-1', value: 'line' },
+    { type: 'ping', extra: true },
     { type: 'unknown', streamId: 'stream-1' },
   ])('rejects an invalid client message: %j', (message) => {
     expect(() => parseRemoteStreamClientMessage(JSON.stringify(message)))
@@ -65,6 +69,9 @@ describe('Remote stream wire protocol', () => {
     expect(parseRemoteStreamServerMessage(JSON.stringify({
       type: 'end', streamId: 'stream-1',
     }))).toEqual({ type: 'end', streamId: 'stream-1' })
+    expect(parseRemoteStreamServerMessage(JSON.stringify({
+      type: 'pong',
+    }))).toEqual({ type: 'pong' })
   })
 
   it.each([
@@ -75,6 +82,7 @@ describe('Remote stream wire protocol', () => {
     { type: 'error', streamId: 'stream-1', error: { code: 1, message: 'failure', details: {} } },
     { type: 'error', streamId: 'stream-1', error: { code: 'failed', message: 1, details: {} } },
     { type: 'error', streamId: 'stream-1', error: { code: 'failed', message: 'failure', details: [] } },
+    { type: 'pong', extra: true },
     { type: 'unknown', streamId: 'stream-1' },
   ])('rejects an invalid server message: %j', (message) => {
     expect(() => parseRemoteStreamServerMessage(JSON.stringify(message)))

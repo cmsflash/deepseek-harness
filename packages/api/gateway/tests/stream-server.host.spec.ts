@@ -67,6 +67,15 @@ describe('Remote stream mux server carrier lifecycle', () => {
     await closed
   })
 
+  it('answers a client liveness ping frame with a pong frame', async () => {
+    const entry = await startMux(async (_endpoint, _payload, _uplink, _peer, control) => waitForAbort(control.signal))
+    const client = await connect(entry.url)
+    const reply = once(client, 'message')
+    client.send(JSON.stringify({ type: 'ping' }))
+    const [raw] = await reply as [Buffer]
+    expect(JSON.parse(raw.toString('utf8'))).toEqual({ type: 'pong' })
+  })
+
   it('counts inbound frames as liveness while Pong is delayed', async () => {
     const entry = await startMux(async (_endpoint, _payload, _uplink, _peer, control) => waitForAbort(control.signal), 20)
     const client = await connect(entry.url, false)

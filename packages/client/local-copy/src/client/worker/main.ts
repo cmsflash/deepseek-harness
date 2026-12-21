@@ -99,11 +99,20 @@ export function localCopyWorkerMain(scope: WorkerScope): { readonly stop: () => 
 
   // One ordered queue keeps per-session append order and durable reads deterministic.
   let queue: Promise<void> = Promise.resolve()
+  let initialized = false
   const handle = (event: { readonly data: unknown }) => {
     const message = event.data
     if (!isRequest(message)) return
     const requested = message
-    queue = queue.then(() => accept(requested))
+    // In-memory control messages do not touch IndexedDB and must not stall behind or delay interactive reads.
+    if (initialized && (requested.method === 'schedule' || requested.method === 'state' || requested.method === 'advanced')) {
+      void accept(requested)
+      return
+    }
+    queue = queue.then(async () => {
+      await accept(requested)
+      if (requested.method === 'init') initialized = true
+    })
   }
   scope.onmessage = handle
   return {

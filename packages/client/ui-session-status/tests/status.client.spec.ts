@@ -304,6 +304,67 @@ describe('Session status pending interactions', () => {
     b.reading.set({ ready: true, items: { [sessionId('later')]: b.record(sessionId('later'), { completedTurn: 1 }) } })
     expect(service.getSnapshot()).toBe(before)
   })
+
+  it('skips full status rebuilds on visibility changes that affect no unread open Session', () => {
+    const b = bench()
+    const id = sessionId('open-clean')
+    const listeners = new Map<string, Set<() => void>>()
+    let hidden = false
+    let focused = true
+    const add = (target: string, listener: () => void) => {
+      const set = listeners.get(target) ?? new Set()
+      set.add(listener)
+      listeners.set(target, set)
+    }
+    const remove = (target: string, listener: () => void) => { listeners.get(target)?.delete(listener) }
+    vi.stubGlobal('document', {
+      get visibilityState() { return hidden ? 'hidden' : 'visible' },
+      hasFocus: () => focused,
+      addEventListener: (_t: string, l: () => void) => { add('doc', l) },
+      removeEventListener: (_t: string, l: () => void) => { remove('doc', l) },
+    })
+    vi.stubGlobal('window', {
+      addEventListener: (t: string, l: () => void) => { add(`win:${t}`, l) },
+      removeEventListener: (t: string, l: () => void) => { remove(`win:${t}`, l) },
+    })
+    try {
+      b.row(id)
+      b.setMainView(id, 1)
+      const binding = {
+        sessionId: id,
+        session: {
+          getSnapshot: () => ({ openState: 'open' }),
+          subscribe: () => () => {},
+        },
+      } as never
+      const service = b.create(b.ctx, { list: b.list, binding: target => target === id ? binding : undefined })
+      const notify = vi.fn()
+      service.subscribe(notify)
+      const fire = (target: string) => { for (const fn of listeners.get(target) ?? []) fn() }
+
+      // Same viewing state (already visible & focused): no-op.
+      fire('win:focus')
+      // Hide/show with no unread record on the viewed Session: no-op.
+      hidden = true
+      fire('doc')
+      hidden = false
+      focused = true
+      fire('doc')
+      expect(notify).not.toHaveBeenCalled()
+
+      // With an unread record, hiding reveals the reminder and showing hides it again.
+      b.reading.set({ ready: true, items: { [id]: b.record(id, { completedTurn: 2, readTurn: 1 }) } })
+      expect(service.getSnapshot().get(id)?.completionUnread).toBe(false)
+      hidden = true
+      fire('doc')
+      expect(service.getSnapshot().get(id)?.completionUnread).toBe(true)
+      hidden = false
+      fire('doc')
+      expect(service.getSnapshot().get(id)?.completionUnread).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })
 
 describe('session-status apply', () => {
