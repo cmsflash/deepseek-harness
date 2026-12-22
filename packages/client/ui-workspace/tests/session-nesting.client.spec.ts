@@ -6,7 +6,7 @@ import {
 } from '../src/client/session-nesting.ts'
 
 const sid = (id: string) => id as SessionId
-const row = (id: string, blank = false): NestableRow => ({ id: sid(id), blank })
+const row = (id: string, blank = false, pinned = false): NestableRow => ({ id: sid(id), blank, pinned })
 const rowsOf = (...ids: string[]) => ids.map(id => row(id))
 const links = (pairs: Record<string, string>) => pairs as SessionParents
 const ids = (entries: readonly NestedSession<NestableRow>[]) => entries.map(entry => entry.row.id)
@@ -99,6 +99,54 @@ describe('nestSessions', () => {
     expect(outline(nestSessions(rows, sessionParents, expansion).roots)).toEqual(['p', '  c'])
     expect(rows.map(entry => entry.id)).toEqual(['c', 'p'])
     expect(sessionParents).toEqual({ c: 'p' })
+  })
+
+  it('sorts detached children ahead of attached siblings within each pin partition and leaves roots in list order', () => {
+    const rows = [
+      row('root-attached'),
+      row('root-detached'),
+      row('parent'),
+      row('pa', false, true),
+      row('pd1', false, true),
+      row('pd2', false, true),
+      row('ua1'),
+      row('ud1'),
+      row('ua2'),
+      row('ud2'),
+    ]
+    const parents = links({
+      'root-detached': 'missing',
+      pa: 'parent',
+      pd1: 'parent',
+      pd2: 'parent',
+      ua1: 'parent',
+      ud1: 'parent',
+      ua2: 'parent',
+      ud2: 'parent',
+    })
+    const detached = new Set([sid('root-detached'), sid('pd1'), sid('pd2'), sid('ud1'), sid('ud2')])
+    const nesting = nestSessions(rows, parents, {}, detached)
+    expect(outline(nesting.roots)).toEqual([
+      'root-attached',
+      'root-detached',
+      'parent',
+      '  pd1',
+      '  pd2',
+      '  pa',
+      '  ud1',
+      '  ud2',
+      '  ua1',
+      '  ua2',
+    ])
+  })
+
+  it('sorts detached children ahead of attached siblings at every nesting depth and ignores an empty set', () => {
+    const rows = rowsOf('p', 'a1', 'd1', 'ga', 'gd')
+    const parents = links({ a1: 'p', d1: 'p', ga: 'd1', gd: 'd1' })
+    expect(outline(nestSessions(rows, parents, {}, new Set()).roots)).toEqual(['p', '  a1', '  d1', '    ga', '    gd'])
+    expect(outline(nestSessions(rows, parents, {}, new Set([sid('d1'), sid('gd')])).roots)).toEqual([
+      'p', '  d1', '    gd', '    ga', '  a1',
+    ])
   })
 })
 

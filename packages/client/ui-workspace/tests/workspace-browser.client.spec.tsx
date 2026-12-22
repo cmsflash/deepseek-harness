@@ -2997,6 +2997,7 @@ describe('nested Session rows', () => {
     options: {
       archived?: readonly string[]
       pinned?: readonly string[]
+      detached?: readonly string[]
       collapsed?: readonly string[]
       overrides?: Partial<WorkspaceBrowserProps>
     } = {},
@@ -3006,7 +3007,7 @@ describe('nested Session rows', () => {
     for (const id of options.collapsed ?? []) preferences.actions.setSessionExpanded(id, false)
     return mount({
       useSessions: sessions(ids),
-      useWorkspaces: nested(ids, sessionParents, options.archived, options.pinned),
+      useWorkspaces: nested(ids, sessionParents, options.archived, options.pinned, options.detached),
       ...options.overrides,
     })
   }
@@ -3015,7 +3016,11 @@ describe('nested Session rows', () => {
     sessionParents: Readonly<Record<string, string>>,
     archived: readonly string[] = [],
     pinned: readonly string[] = [],
-  ) => hook(workspaceState([workspace('alpha', [...ids])], archived.map(sid), pinned.map(sid), sessionParents))
+    detached: readonly string[] = [],
+  ) => hook({
+    ...workspaceState([workspace('alpha', [...ids])], archived.map(sid), pinned.map(sid), sessionParents),
+    ...detached.length > 0 ? { detachedSessionIds: detached.map(sid) } : {},
+  })
 
   it('renders a parent chain as indented rows inside nested groups', () => {
     mountNested(['top', 'mid', 'leaf', 'other'], CHAIN)
@@ -3161,6 +3166,54 @@ describe('nested Session rows', () => {
     expect(indent('c2')).toBe('12px')
     expect(within(row('c2')).getByRole('img', { name: zh['row.pinned'] })).toBeTruthy()
     expect(within(row('c1')).queryByRole('img', { name: zh['row.pinned'] })).toBeNull()
+  })
+
+  it('sorts detached nested reports ahead of attached siblings within each pin partition and updates live', () => {
+    const ids = ['top', 'pa', 'pd', 'ua', 'ud1', 'ud2']
+    const links = { pa: 'top', pd: 'top', ua: 'top', ud1: 'top', ud2: 'top' }
+    const b = mountNested(ids, links, { pinned: ['pa', 'pd'], detached: ['pd', 'ud1', 'ud2'] })
+    expect(titles()).toEqual(['alpha', 'top', 'pd', 'pa', 'ud1', 'ud2', 'ua'])
+    rerender(b, { useWorkspaces: nested(ids, links, [], ['pa', 'pd'], ['ud2']) })
+    expect(titles()).toEqual(['alpha', 'top', 'pa', 'pd', 'ud2', 'ua', 'ud1'])
+  })
+
+  it('keeps detached reports in normal order at the top level and in the flat list', () => {
+    const b = mountNested(['manager', 'other', 'report'], { report: 'manager' }, {
+      archived: ['manager'],
+      detached: ['report'],
+    })
+    expect(titles()).toEqual(['alpha', 'other', 'report'])
+    const target = row('other')
+    target.getBoundingClientRect = () => rect
+    fireEvent.dragStart(row('report'), { dataTransfer: dragData() })
+    fireDrag(target, 'drop', 102)
+    expect(titles()).toEqual(['alpha', 'report', 'other'])
+    act(() => { b.store.actions.setGroupBy('flat') })
+    expect(titles()).toEqual(['other', 'report'])
+  })
+
+  it('reorders nested detached reports among detached siblings and refuses drops across detached/attached', () => {
+    const ids = ['top', 'a1', 'a2', 'd1', 'd2']
+    const links = { a1: 'top', a2: 'top', d1: 'top', d2: 'top' }
+    const b = mountNested(ids, links, { detached: ['d1', 'd2'] })
+    expect(titles()).toEqual(['alpha', 'top', 'd1', 'd2', 'a1', 'a2'])
+
+    const attachedTarget = row('a1')
+    const detachedSource = row('d2')
+    attachedTarget.getBoundingClientRect = () => rect
+    fireEvent.dragStart(detachedSource, { dataTransfer: dragData() })
+    fireDrag(attachedTarget, 'dragOver', 102)
+    expect(attachedTarget.className).not.toMatch(/drop(Before|After)/u)
+    fireDrag(attachedTarget, 'drop', 102)
+    dragEnd(detachedSource)
+    expect(titles()).toEqual(['alpha', 'top', 'd1', 'd2', 'a1', 'a2'])
+
+    const detachedTarget = row('d1')
+    detachedTarget.getBoundingClientRect = () => rect
+    fireEvent.dragStart(detachedSource, { dataTransfer: dragData() })
+    fireDrag(detachedTarget, 'drop', 102)
+    expect(titles()).toEqual(['alpha', 'top', 'd2', 'd1', 'a1', 'a2'])
+    expect(b.store.getSnapshot().sessionOrderByAccount.alpha).toEqual(['top', 'a1', 'a2', 'd2', 'd1'])
   })
 
   it('reorders a nested row among its siblings and writes the complete Workspace order', () => {

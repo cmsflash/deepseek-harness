@@ -244,6 +244,8 @@ interface DragState {
   pinned: boolean
   /** Session the source row nested under at drag start; drop targets share it. Absent for a top-level row. */
   parentId: SessionId | undefined
+  /** Nested source row was detached at drag start; drop targets share the detached block. Always false for top-level rows. */
+  detached: boolean
   /** Row the marker sits on and which half (insert above/below it). */
   over: { id: SessionNode['id']; half: 'before' | 'after' } | null
 }
@@ -421,8 +423,8 @@ function SessionTree({
     [list, workspaces, rowState, statuses, expandedGroups, ungroupedSessionIds],
   )
   const nestedGroups = useMemo<readonly NestedGroup[]>(
-    () => groups.map(group => ({ ...group, nesting: nestSessions(group.sessions, sessionParents, sessionExpansion) })),
-    [groups, sessionParents, sessionExpansion],
+    () => groups.map(group => ({ ...group, nesting: nestSessions(group.sessions, sessionParents, sessionExpansion, detachedSet) })),
+    [groups, sessionParents, sessionExpansion, detachedSet],
   )
   // Accepted links of every list; nestSessions drops each link on a cycle, so walks over this map end.
   const sessionParentIds = useMemo(
@@ -487,7 +489,9 @@ function SessionTree({
       : workspaces.find(workspace => workspace.workspaceId === activeDrag.accountKey)?.sessionIds
     if (accountSessionIds === undefined) return
     const renderedRoots = watermarkRows(group.nesting.roots, sessionWatermarks[group.key] ?? SESSION_WATERMARK_BASE).rows
-    const siblings = nestedRows(renderedRoots).filter(row => sessionParentIds.get(row.id) === activeDrag.parentId)
+    const siblings = nestedRows(renderedRoots).filter(row =>
+      sessionParentIds.get(row.id) === activeDrag.parentId
+      && (activeDrag.parentId === undefined || detachedSet.has(row.id) === activeDrag.detached))
     const nextOrder = sessionDragOrder(accountSessionIds, siblings, activeDrag, over)
     if (nextOrder !== undefined) setSessionOrder(activeDrag.accountKey, nextOrder)
   }
@@ -536,16 +540,17 @@ function SessionTree({
   const renderSessionRow = (entry: SessionEntry, group: NestedGroup, nestedRowNodes: readonly ReactNode[]): ReactNode => {
     const node = entry.row
     // Session drag never leaves its browser-local account or the Session it
-    // nests under, and pinned rows reorder only within their leading pinned block.
+    // nests under, and pinned or nested detached rows reorder only within their own block.
     const parentId = sessionParentIds.get(node.id)
+    const detached = parentId !== undefined && detachedSet.has(node.id)
     const sameGroupDrag = drag !== null && drag.accountKey === group.key
-    const compatibleTarget = sameGroupDrag && drag.pinned === node.pinned && drag.parentId === parentId
+    const compatibleTarget = sameGroupDrag && drag.pinned === node.pinned && drag.parentId === parentId && drag.detached === detached
     const normalizeHalf = (half: 'before' | 'after'): 'before' | 'after' =>
       node.blank ? 'after' : half
     const dragProps = {
       start: () => {
         sessionDropCommitted.current = false
-        setDrag({ accountKey: group.key, sessionId: node.id, pinned: node.pinned, parentId, over: null })
+        setDrag({ accountKey: group.key, sessionId: node.id, pinned: node.pinned, parentId, detached, over: null })
       },
       active: compatibleTarget,
       marker: sameGroupDrag && drag.over?.id === node.id ? drag.over.half : null,
@@ -867,7 +872,14 @@ function FlatList({
               drag={{
                 start: () => {
                   dropCommitted.current = false
-                  setDrag({ accountKey: FLAT_SESSION_ORDER_KEY, sessionId: node.id, pinned: node.pinned, parentId: undefined, over: null })
+                  setDrag({
+                    accountKey: FLAT_SESSION_ORDER_KEY,
+                    sessionId: node.id,
+                    pinned: node.pinned,
+                    parentId: undefined,
+                    detached: false,
+                    over: null,
+                  })
                 },
                 active,
                 marker: active && drag.over?.id === node.id ? drag.over.half : null,

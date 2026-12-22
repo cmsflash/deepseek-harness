@@ -16,6 +16,7 @@ export type SessionExpansion = Readonly<Record<string, boolean>>
 export interface NestableRow {
   readonly id: SessionId
   readonly blank: boolean
+  readonly pinned?: boolean
 }
 
 /** One row placed in the nested tree of one list. */
@@ -59,6 +60,30 @@ function cycleRowIds(rows: readonly NestableRow[], sessionParents: SessionParent
   return onCycle
 }
 
+/** Place detached children ahead of attached ones within each pin partition, keeping relative order. */
+function orderChildren<Row extends NestableRow>(
+  rows: readonly Row[],
+  detachedIds: ReadonlySet<SessionId> | undefined,
+): readonly Row[] {
+  if (detachedIds === undefined || detachedIds.size === 0) return rows
+  const pinnedDetached: Row[] = []
+  const pinnedAttached: Row[] = []
+  const unpinnedDetached: Row[] = []
+  const unpinnedAttached: Row[] = []
+  for (const row of rows) {
+    const detached = detachedIds.has(row.id)
+    if (row.pinned) {
+      if (detached) pinnedDetached.push(row)
+      else pinnedAttached.push(row)
+    } else if (detached) {
+      unpinnedDetached.push(row)
+    } else {
+      unpinnedAttached.push(row)
+    }
+  }
+  return [...pinnedDetached, ...pinnedAttached, ...unpinnedDetached, ...unpinnedAttached]
+}
+
 /**
  * Nest the rows of one list under their parents.
  *
@@ -70,12 +95,14 @@ function cycleRowIds(rows: readonly NestableRow[], sessionParents: SessionParent
  * @param rows - the list's visible rows, already ordered; roots and each parent's children keep this order.
  * @param sessionParents - parent links, which may name Sessions outside the list.
  * @param expansion - saved expansion by parent Session id.
+ * @param detachedIds - optional detached Session ids; among nested siblings, detached rows lead attached ones within each pin partition.
  * @returns the top-level entries and the accepted links.
  */
 export function nestSessions<Row extends NestableRow>(
   rows: readonly Row[],
   sessionParents: SessionParents,
   expansion: SessionExpansion,
+  detachedIds?: ReadonlySet<SessionId>,
 ): SessionNesting<Row> {
   const byId = new Map(rows.map(row => [row.id, row]))
   const onCycle = cycleRowIds(rows, sessionParents)
@@ -102,7 +129,9 @@ export function nestSessions<Row extends NestableRow>(
     const children: NestedSession<Row>[] = []
     item.siblings.push({ row: item.row, depth: item.depth, childCount: direct.length, expanded, children })
     if (!expanded) continue
-    for (const row of direct.toReversed()) pending.push({ row, depth: item.depth + 1, siblings: children })
+    for (const row of orderChildren(direct, detachedIds).toReversed()) {
+      pending.push({ row, depth: item.depth + 1, siblings: children })
+    }
   }
   return { roots, parents }
 }
