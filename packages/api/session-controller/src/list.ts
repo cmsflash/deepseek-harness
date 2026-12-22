@@ -78,8 +78,25 @@ export function truncateUnicodeCodePoints(value: string, maximum: number): strin
   return value
 }
 
+/** One Host-owned Session-list build shared by overlapping callers. */
+interface ActiveSessionList {
+  readonly controller: AbortController
+  readonly promise: Promise<SessionSummary[]>
+  settled: boolean
+  stale: boolean
+  waiters: number
+}
+
+const LIST_INVALIDATING_EVENTS = new Set<SessionEvent['type']>([
+  'user/message',
+  'session/title',
+  'turn/start',
+  'turn/end',
+])
+
 /** Owns list projection registration, bounded cold summaries, and authorized search. */
 export class ApiSessionList {
+  private activeList: ActiveSessionList | undefined
   /**
    * @param ctx - Host context carrying Session, query, persistence, and projection services.
    * @param workSliceMs - Resolved positive integral list-work budget in milliseconds.
@@ -111,6 +128,19 @@ export class ApiSessionList {
       },
       stateVersion: 1,
     })
+    const invalidate = (): undefined => { this.markListStale(); return undefined }
+    this.ctx.on('session/created', invalidate)
+    this.ctx.on('session/disposed', invalidate)
+    this.ctx.on('agent/created', invalidate)
+    this.ctx.on('agent/disposed', invalidate)
+    this.ctx.on('agent/status', invalidate)
+    this.ctx.on('session/event', (_session, event) => {
+      if (LIST_INVALIDATING_EVENTS.has(event.type)) this.markListStale()
+    })
+  }
+
+  private markListStale(): void {
+    if (this.activeList !== undefined) this.activeList.stale = true
   }
 
   /**
@@ -146,13 +176,81 @@ export class ApiSessionList {
    */
   async list(signal?: AbortSignal): Promise<SessionSummary[]> {
     signal?.throwIfAborted()
+    let active = this.activeList
+    if (active === undefined || active.stale) {
+      const controller = new AbortController()
+      const promise = this.buildList(controller.signal)
+      const created: ActiveSessionList = {
+        controller,
+        promise,
+        settled: false,
+        stale: false,
+        waiters: 0,
+      }
+      this.activeList = created
+      const release = (): void => {
+        created.settled = true
+        if (this.activeList === created) this.activeList = undefined
+      }
+      void promise.then(release, release)
+      active = created
+    }
+    return await this.waitForList(active, signal)
+  }
+
+  /** Await a shared Session-list build and cancel it synchronously once its last waiter leaves. */
+  private waitForList(active: ActiveSessionList, signal?: AbortSignal): Promise<SessionSummary[]> {
+    active.waiters += 1
+    let released = false
+    const release = (reason?: unknown): void => {
+      if (released) return
+      released = true
+      active.waiters -= 1
+      if (active.waiters === 0 && !active.settled) {
+        if (this.activeList === active) this.activeList = undefined
+        active.controller.abort(reason)
+      }
+    }
+    if (signal === undefined) {
+      return active.promise.then(items => [...items]).finally(() => { release() })
+    }
+    if (signal.aborted) {
+      release(signal.reason)
+      // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Cancellation preserves the caller's exact AbortSignal reason.
+      return Promise.reject(signal.reason)
+    }
+    return new Promise<SessionSummary[]>((resolve, reject) => {
+      const onAbort = (): void => {
+        release(signal.reason)
+        // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Cancellation preserves the caller's exact AbortSignal reason.
+        reject(signal.reason)
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      void active.promise.then(
+        (items) => {
+          signal.removeEventListener('abort', onAbort)
+          release()
+          resolve([...items])
+        },
+        (error: unknown) => {
+          signal.removeEventListener('abort', onAbort)
+          release()
+          // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Shared list forwards the query's exact rejection value.
+          reject(error)
+        },
+      )
+    })
+  }
+
+  private async buildList(signal: AbortSignal): Promise<SessionSummary[]> {
+    signal.throwIfAborted()
     const records = await this.ctx.sessionQuery.listSessions(signal)
-    signal?.throwIfAborted()
+    signal.throwIfAborted()
     const items: SessionSummary[] = []
     const cold: SessionRecord[] = []
     let yieldDeadline = performance.now() + this.workSliceMs
     for (const record of records) {
-      signal?.throwIfAborted()
+      signal.throwIfAborted()
       const live = this.ctx.sessions.get(record.header.id)
       if (live !== undefined) {
         items.push(this.summaryFor(live))
@@ -161,20 +259,20 @@ export class ApiSessionList {
       }
       if (performance.now() >= yieldDeadline) {
         await scheduler.yield()
-        signal?.throwIfAborted()
+        signal.throwIfAborted()
         yieldDeadline = performance.now() + this.workSliceMs
       }
     }
     for (const record of cold) {
-      signal?.throwIfAborted()
+      signal.throwIfAborted()
       items.push(this.summarizeCold(record))
       if (performance.now() >= yieldDeadline) {
         await scheduler.yield()
-        signal?.throwIfAborted()
+        signal.throwIfAborted()
         yieldDeadline = performance.now() + this.workSliceMs
       }
     }
-    signal?.throwIfAborted()
+    signal.throwIfAborted()
     items.sort((left, right) => right.updatedAt - left.updatedAt)
     return items
   }

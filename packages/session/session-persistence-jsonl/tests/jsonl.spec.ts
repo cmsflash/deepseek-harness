@@ -2150,7 +2150,11 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
     queueMicrotask(() => { controller.abort(reason) })
 
     await expect(pending).rejects.toBe(reason)
-    expect(discovery).toHaveBeenCalledWith(controller.signal)
+    expect(discovery).toHaveBeenCalledOnce()
+    const forwardedSignal = discovery.mock.calls[0]?.[0]
+    expect(forwardedSignal).toBeInstanceOf(AbortSignal)
+    expect(forwardedSignal?.aborted).toBe(true)
+    expect(forwardedSignal?.reason).toBe(reason)
   })
 })
 
@@ -2980,5 +2984,122 @@ describe('JsonlSessionPersistence listing concurrency', () => {
     await expect(listingCtx.sessionPersistence.list()).rejects.toBe(laterSessionFailure)
     listingProbe.failures.set(earlierSession, earlierSessionFailure)
     await expect(listingCtx.sessionPersistence.list()).rejects.toBe(earlierSessionFailure)
+  })
+
+  it('coalesces concurrent listings into one scan and keeps waiter cancellation independent', async () => {
+    await seed('/work-a', ['coal-1', 'coal-2'])
+    await listingCtx.sessionPersistence.list()
+
+    const persistence = listingCtx.sessionPersistence as unknown as {
+      listGenerations(signal?: AbortSignal): Promise<Array<{ sourcePath: string; sourceVersion: number; currentPath: string }>>
+    }
+    const gate = Promise.withResolvers<undefined>()
+    const original = persistence.listGenerations.bind(persistence)
+    const scan = vi.spyOn(persistence, 'listGenerations').mockImplementation(async (signal) => {
+      await gate.promise
+      return original(signal)
+    })
+
+    const firstAbort = new AbortController()
+    const secondAbort = new AbortController()
+    const firstReason = new Error('first waiter left')
+    const first = listingCtx.sessionPersistence.list({ signal: firstAbort.signal })
+    const second = listingCtx.sessionPersistence.list({ signal: secondAbort.signal })
+    const third = listingCtx.sessionPersistence.list()
+
+    firstAbort.abort(firstReason)
+    await expect(first).rejects.toBe(firstReason)
+    expect(scan).toHaveBeenCalledOnce()
+    expect(scan.mock.calls[0]?.[0]?.aborted).toBe(false)
+
+    gate.resolve(undefined)
+    const [secondResult, thirdResult] = await Promise.all([second, third])
+    expect(secondResult.map(s => s.header.id).sort()).toEqual(['coal-1', 'coal-2'])
+    expect(thirdResult.map(s => s.header.id).sort()).toEqual(['coal-1', 'coal-2'])
+    expect(scan).toHaveBeenCalledOnce()
+  })
+
+  it('cancels the shared listing scan when its last waiter aborts and starts fresh after a local write', async () => {
+    await seed('/work-a', ['stale-1'])
+    await listingCtx.sessionPersistence.list()
+
+    const persistence = listingCtx.sessionPersistence as unknown as {
+      listGenerations(signal?: AbortSignal): Promise<Array<{ sourcePath: string; sourceVersion: number; currentPath: string }>>
+    }
+    const original = persistence.listGenerations.bind(persistence)
+    const firstGate = Promise.withResolvers<undefined>()
+    const firstStarted = Promise.withResolvers<undefined>()
+    const secondGate = Promise.withResolvers<undefined>()
+    const secondStarted = Promise.withResolvers<undefined>()
+    let call = 0
+    const scan = vi.spyOn(persistence, 'listGenerations').mockImplementation(async (signal) => {
+      call += 1
+      if (call === 1) { firstStarted.resolve(undefined); await firstGate.promise }
+      if (call === 2) { secondStarted.resolve(undefined); await secondGate.promise }
+      return original(signal)
+    })
+
+    // Two waiters join; aborting both cancels the shared scan.
+    const a = new AbortController()
+    const b = new AbortController()
+    const pA = listingCtx.sessionPersistence.list({ signal: a.signal })
+    const pB = listingCtx.sessionPersistence.list({ signal: b.signal })
+    await firstStarted.promise
+    const reasonA = new Error('waiter a')
+    const reasonB = new Error('waiter b')
+    a.abort(reasonA)
+    b.abort(reasonB)
+    await expect(pA).rejects.toBe(reasonA)
+    await expect(pB).rejects.toBe(reasonB)
+    expect(scan.mock.calls[0]?.[0]?.aborted).toBe(true)
+    firstGate.resolve(undefined)
+    await Promise.resolve()
+
+    // A local write while scan #2 is in flight marks it stale so scan #3 starts fresh and observes the new log.
+    const staleAc = new AbortController()
+    const inFlight = listingCtx.sessionPersistence.list({ signal: staleAc.signal })
+    await secondStarted.promise
+    const handle = await listingCtx.sessionPersistence.create(meta('stale-2', '/work-a'))
+    await handle.flush()
+    await handle.close()
+    const afterWrite = listingCtx.sessionPersistence.list()
+    // Aborting the waiter on the superseded stale scan cancels only scan #2, leaving scan #3 intact.
+    const staleReason = new Error('stale waiter cancelled')
+    staleAc.abort(staleReason)
+    await expect(inFlight).rejects.toBe(staleReason)
+    secondGate.resolve(undefined)
+    const newer = await afterWrite
+    expect(scan).toHaveBeenCalledTimes(3)
+    expect(newer.map(s => s.header.id).sort()).toEqual(['stale-1', 'stale-2'])
+  })
+
+  it('propagates a shared listing rejection to signalled waiters and supports synchronous abort inside scan', async () => {
+    await seed('/work-a', ['err-1'])
+    await listingCtx.sessionPersistence.list()
+
+    const persistence = listingCtx.sessionPersistence as unknown as {
+      listGenerations(signal?: AbortSignal): Promise<Array<{ sourcePath: string; sourceVersion: number; currentPath: string }>>
+    }
+    const failure = new Error('listing scan boom')
+    const gate = Promise.withResolvers<undefined>()
+    const scan = vi.spyOn(persistence, 'listGenerations').mockImplementationOnce(async () => {
+      await gate.promise
+      throw failure
+    })
+    const ac = new AbortController()
+    const p1 = listingCtx.sessionPersistence.list({ signal: ac.signal })
+    const p2 = listingCtx.sessionPersistence.list()
+    gate.resolve(undefined)
+    await expect(p1).rejects.toBe(failure)
+    await expect(p2).rejects.toBe(failure)
+
+    // Synchronous abort inside listGenerations before waitForListing registers its listener.
+    const syncAc = new AbortController()
+    const syncReason = new Error('sync list abort')
+    scan.mockImplementationOnce(async () => {
+      syncAc.abort(syncReason)
+      return []
+    })
+    await expect(listingCtx.sessionPersistence.list({ signal: syncAc.signal })).rejects.toBe(syncReason)
   })
 })

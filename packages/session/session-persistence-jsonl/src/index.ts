@@ -132,6 +132,9 @@ export const JsonlCompressionSchema: z<JsonlCompression> = z.union([
 /** Default maximum listing filesystem operations in flight per backend. */
 const DEFAULT_LIST_CONCURRENCY = 3
 
+/** Maximum project-directory probes in flight for one targeted Session lookup (`findLog`). */
+const DEFAULT_FIND_CONCURRENCY = 16
+
 /** Plugin config for the JSONL backend's root, physical encoding, and listing concurrency. */
 export interface Config {
   /**
@@ -249,6 +252,15 @@ interface MigrationPreparation {
   readonly controller: AbortController
   readonly promise: Promise<PreparedStoredLog>
   settled: boolean
+  waiters: number
+}
+
+/** One backend-owned listing scan shared by overlapping callers. */
+interface ListingOperation {
+  readonly controller: AbortController
+  readonly promise: Promise<ListedGeneration[]>
+  settled: boolean
+  stale: boolean
   waiters: number
 }
 
@@ -419,6 +431,8 @@ export class JsonlSessionPersistence extends SessionPersistence {
    * Queued tasks of a cancelled listing run and reject at their signal check.
    */
   private readonly listLimit: LimitFunction
+  /** Bounds parallel project probes in `findLog` independently of `listLimit`. */
+  private readonly findLimit: LimitFunction
   private rootEncodingCheck: Promise<void> | undefined
   private readonly generationFormat: Omit<JsonlGenerationFormatAdapter, 'createRestore'>
   /**
@@ -444,6 +458,8 @@ export class JsonlSessionPersistence extends SessionPersistence {
   private listedHeaders = new Map<string, ListedHeader>()
   /** One joinable decode/migration operation per selected historical Session file revision. */
   private readonly migrationPreparations = new Map<SessionId, MigrationPreparation>()
+  /** Current joinable directory/header scan shared by concurrent `list()` callers. */
+  private activeListing: ListingOperation | undefined
 
   /**
    * @param ctx - context used for scoped diagnostics and filesystem reads.
@@ -464,6 +480,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
     this.root = resolve(config.root)
     this.compression = config.compression ?? DEFAULT_COMPRESSION
     this.listLimit = pLimit(config.listConcurrency ?? DEFAULT_LIST_CONCURRENCY)
+    this.findLimit = pLimit(DEFAULT_FIND_CONCURRENCY)
     this.generationFormat = {
       currentVersion: sessionFormatCatalog.currentVersion,
       encodeHeader: (header, inheritedEventCount) =>
@@ -964,6 +981,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
       if (this.coldLogMemo.get(id) === stored) this.coldLogMemo.delete(id)
       throw this.generationFailure(id, migration.source, error)
     }
+    this.markListingStale()
     const published: CurrentStoredLog = {
       status: 'current',
       meta: stored.meta,
@@ -1128,6 +1146,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
     headerLine: Buffer | undefined,
   ): Promise<void> {
     this.coldLogMemo.delete(header.id)
+    this.markListingStale()
     await this.ensureRootEncoding()
     if (headerLine !== undefined) {
       await this.materialize(header, headerLine, lines)
@@ -1135,6 +1154,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
     } else {
       await this.appendLines(header, lines)
     }
+    this.markListingStale()
   }
 
   /**
@@ -1144,9 +1164,11 @@ export class JsonlSessionPersistence extends SessionPersistence {
    */
   async persistHeader(header: SessionHeader, headerLine: Buffer): Promise<void> {
     this.coldLogMemo.delete(header.id)
+    this.markListingStale()
     await this.ensureRootEncoding()
     await this.materialize(header, headerLine, [])
     this.tracker.materialized(header.id)
+    this.markListingStale()
   }
 
   /**
@@ -1156,7 +1178,9 @@ export class JsonlSessionPersistence extends SessionPersistence {
    */
   async truncateTornTail(header: SessionHeader, truncateTo: number): Promise<void> {
     this.coldLogMemo.delete(header.id)
+    this.markListingStale()
     await this.repair(header, truncateTo)
+    this.markListingStale()
     this.ctx.logger.warn(`${name}: session "${header.id}" recovered from a torn tail; incomplete tail bytes were discarded`)
   }
 
@@ -1348,22 +1372,89 @@ export class JsonlSessionPersistence extends SessionPersistence {
    */
   private async listGenerationHeaders(signal?: AbortSignal): Promise<ListedGeneration[]> {
     signal?.throwIfAborted()
+    let listing = this.activeListing
+    if (listing === undefined || listing.stale) {
+      const controller = new AbortController()
+      const promise = this.scanGenerationHeaders(controller.signal)
+      const created: ListingOperation = {
+        controller,
+        promise,
+        settled: false,
+        stale: false,
+        waiters: 0,
+      }
+      this.activeListing = created
+      const release = (): void => {
+        created.settled = true
+        if (this.activeListing === created) this.activeListing = undefined
+      }
+      void promise.then(release, release)
+      listing = created
+    }
+    return await this.waitForListing(listing, signal)
+  }
+
+  private markListingStale(): void {
+    if (this.activeListing !== undefined) this.activeListing.stale = true
+  }
+
+  /** Await a shared listing scan for one caller and abort it only after its last waiter leaves. */
+  private waitForListing(listing: ListingOperation, signal?: AbortSignal): Promise<ListedGeneration[]> {
+    listing.waiters += 1
+    let released = false
+    const release = (reason?: unknown): void => {
+      if (released) return
+      released = true
+      listing.waiters -= 1
+      if (listing.waiters === 0 && !listing.settled) {
+        if (this.activeListing === listing) this.activeListing = undefined
+        listing.controller.abort(reason)
+      }
+    }
+    if (signal === undefined) {
+      return listing.promise.finally(() => { release() })
+    }
+    return new Promise<ListedGeneration[]>((resolve, reject) => {
+      const onAbort = (): void => {
+        release(signal.reason)
+        // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Cancellation preserves the caller's exact AbortSignal reason.
+        reject(signal.reason)
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      void listing.promise.then(
+        (value) => {
+          signal.removeEventListener('abort', onAbort)
+          release()
+          resolve(value)
+        },
+        (error: unknown) => {
+          signal.removeEventListener('abort', onAbort)
+          release()
+          // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Shared listing forwards the scan's exact rejection value.
+          reject(error)
+        },
+      )
+    })
+  }
+
+  private async scanGenerationHeaders(signal: AbortSignal): Promise<ListedGeneration[]> {
+    signal.throwIfAborted()
     await this.ensureRootEncoding()
-    signal?.throwIfAborted()
+    signal.throwIfAborted()
     const generations = await this.listGenerations(signal)
     const previous = this.listedHeaders
     const listed = new Map<string, ListedHeader>()
     const outcomes = await settleLimited(this.listLimit, generations, async (selected): Promise<ListedGeneration> => {
-      signal?.throwIfAborted()
+      signal.throwIfAborted()
       let identity: JsonlPhysicalIdentity
       try {
         identity = await stat(selected.sourcePath, { bigint: true })
       } catch (error: unknown) {
-        signal?.throwIfAborted()
+        signal.throwIfAborted()
         if (!isENOENT(error)) throw error
         return { selected, identity: undefined, metadata: undefined }
       }
-      signal?.throwIfAborted()
+      signal.throwIfAborted()
       const revision = fileRevision(identity)
       const memo = previous.get(selected.sourcePath)
       const metadata = memo !== undefined && memo.revision === revision
@@ -1377,7 +1468,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
       if (outcome.status === 'rejected') throw outcome.reason
       generationsListed.push(outcome.value)
     }
-    signal?.throwIfAborted()
+    signal.throwIfAborted()
     this.listedHeaders = listed
     return generationsListed
   }
@@ -1804,15 +1895,19 @@ export class JsonlSessionPersistence extends SessionPersistence {
 
   /** Find the unique authoritative generation for an id across project directories. */
   private async findLog(id: SessionId, signal?: AbortSignal): Promise<ResolvedJsonlGeneration | undefined> {
-    const matches: ResolvedJsonlGeneration[] = []
-    for (const project of await this.listProjectDirs(signal)) {
+    const projects = await this.listProjectDirs(signal)
+    const encoded = encodeSegment(id)
+    const outcomes = await settleLimited(this.findLimit, projects, async (project) => {
       signal?.throwIfAborted()
-      await this.rejectLegacyFlatArtifact(project, id, signal)
-      signal?.throwIfAborted()
-      const dir = join(project, encodeSegment(id))
-      const selected = await this.resolveGenerationInDirectory(dir, signal)
-      if (selected !== undefined) matches.push(selected)
-    }
+      const [legacy, selected] = await Promise.allSettled([
+        this.rejectLegacyFlatArtifact(project, id, signal),
+        this.resolveGenerationInDirectory(join(project, encoded), signal),
+      ])
+      if (legacy.status === 'rejected') throw legacy.reason
+      if (selected.status === 'rejected') throw selected.reason
+      return selected.value
+    })
+    const matches = settledValues(outcomes).filter((selected): selected is ResolvedJsonlGeneration => selected !== undefined)
     if (matches.length > 1) {
       throw new Error(`duplicate JSONL session id "${id}" appears in multiple project directories`)
     }
@@ -1943,12 +2038,14 @@ export class JsonlSessionPersistence extends SessionPersistence {
   ): Promise<void> {
     signal?.throwIfAborted()
     const encoded = encodeSegment(id)
-    for (const compression of ['zstd', 'none'] as const) {
-      const path = join(project, encoded + logSuffix(compression))
-      const artifactExists = await this.exists(path)
-      signal?.throwIfAborted()
-      if (artifactExists) throw this.legacyLayout(path)
-    }
+    const paths = [
+      join(project, encoded + logSuffix('zstd')),
+      join(project, encoded + logSuffix('none')),
+    ] as const
+    const checks = await Promise.all(paths.map(path => this.exists(path)))
+    signal?.throwIfAborted()
+    const found = paths.find((_, index) => checks[index])
+    if (found !== undefined) throw this.legacyLayout(found)
   }
 
   private async rejectOppositeArtifact(cwd: string | undefined, id: SessionId): Promise<void> {

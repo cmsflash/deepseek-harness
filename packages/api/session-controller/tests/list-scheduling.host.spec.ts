@@ -240,7 +240,11 @@ describe('Session-list work slices', () => {
     expect(h.trace).toEqual(abortAt === 'first'
       ? [`${phase}:first`]
       : [`${phase}:first`, `${phase}:middle`, `${phase}:last`])
-    expect(h.listSessions).toHaveBeenCalledExactlyOnceWith(controller.signal)
+    expect(h.listSessions).toHaveBeenCalledOnce()
+    const forwardedSignal = h.listSessions.mock.calls[0]?.[0]
+    expect(forwardedSignal).toBeInstanceOf(AbortSignal)
+    expect(forwardedSignal?.aborted).toBe(true)
+    expect(forwardedSignal?.reason).toBe(reason)
     if (phase === 'live' && abortAt === 'first') {
       expect(lookup).toHaveBeenCalledExactlyOnceWith(brandString<SessionId>('first'))
     }
@@ -346,5 +350,88 @@ describe('Session-list work slices', () => {
     ])
     expect(h.ctx.agents.get(brandString<SessionId>('queued'))).toBeDefined()
     expect(h.ctx.sessions.get(brandString<SessionId>('removed'))).toBeUndefined()
+  })
+
+  it('coalesces concurrent list calls into one query and summary pass with independent cancellation', async () => {
+    const h = await harness([{ id: 'first', phase: 'cold' }, { id: 'second', phase: 'cold' }])
+    const gate = Promise.withResolvers<undefined>()
+    const baseImpl = h.listSessions.getMockImplementation()!
+    h.listSessions.mockImplementation(async (signal) => {
+      await gate.promise
+      return baseImpl(signal)
+    })
+
+    const firstAc = new AbortController()
+    const secondAc = new AbortController()
+    const firstReason = new Error('first caller cancelled')
+    const first = h.list.list(firstAc.signal)
+    const second = h.list.list(secondAc.signal)
+    const third = h.list.list()
+
+    firstAc.abort(firstReason)
+    await expect(first).rejects.toBe(firstReason)
+    expect(h.listSessions).toHaveBeenCalledOnce()
+    expect(h.listSessions.mock.calls[0]?.[0]?.aborted).toBe(false)
+
+    gate.resolve(undefined)
+    const [secondItems, thirdItems] = await Promise.all([second, third])
+    expect(h.listSessions).toHaveBeenCalledOnce()
+    expect(h.trace).toEqual(['cold:first', 'cold:second'])
+    expect(secondItems).toEqual(thirdItems)
+    expect(secondItems).not.toBe(thirdItems)
+  })
+
+  it('invalidates an in-flight list on structural lifecycle events and propagates rejections to signalled waiters', async () => {
+    const h = await harness([{ id: 'live', phase: 'live' }])
+    const gate1 = Promise.withResolvers<undefined>()
+    const baseImpl = h.listSessions.getMockImplementation()!
+    let call = 0
+    h.listSessions.mockImplementation(async (signal) => {
+      call += 1
+      if (call === 1) await gate1.promise
+      if (call === 3) throw new Error('query failed')
+      return baseImpl(signal)
+    })
+
+    const staleAc = new AbortController()
+    const first = h.list.list(staleAc.signal)
+    // A non-invalidating event does not mark the in-flight list stale.
+    const liveSession = h.ctx.sessions.get(brandString<SessionId>('live'))!
+    liveSession.append('permission/preset', { preset: 'default' } as never)
+    const joined = h.list.list()
+    expect(h.listSessions).toHaveBeenCalledTimes(1)
+
+    // A structural event (turn/start) marks the in-flight list stale so a new caller starts fresh.
+    liveSession.append('turn/start', { turn: 1 })
+    const fresh = h.list.list()
+    expect(h.listSessions).toHaveBeenCalledTimes(2)
+
+    gate1.resolve(undefined)
+    await Promise.all([first, joined, fresh])
+
+    // Aborting the last waiter on a superseded stale build leaves the replacement build active.
+    const gate2 = Promise.withResolvers<undefined>()
+    const gate3 = Promise.withResolvers<undefined>()
+    h.listSessions.mockImplementationOnce(async (signal) => {
+      await gate2.promise
+      return baseImpl(signal)
+    }).mockImplementationOnce(async (signal) => {
+      await gate3.promise
+      return baseImpl(signal)
+    })
+    const supersededAc = new AbortController()
+    const superseded = h.list.list(supersededAc.signal)
+    liveSession.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
+    const replacement = h.list.list()
+    const supersededReason = new Error('superseded waiter cancelled')
+    supersededAc.abort(supersededReason)
+    await expect(superseded).rejects.toBe(supersededReason)
+    gate2.resolve(undefined)
+    gate3.resolve(undefined)
+    await expect(replacement).resolves.toHaveLength(1)
+
+    const errAc = new AbortController()
+    h.listSessions.mockRejectedValueOnce(new Error('query failed'))
+    await expect(h.list.list(errAc.signal)).rejects.toThrow('query failed')
   })
 })
