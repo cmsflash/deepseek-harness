@@ -294,11 +294,12 @@ function bench(options: BenchOptions = {}) {
   ctx.provide('locale', locale)
   const requestDraftInitialization = vi.fn<SessionInputResolver['requestDraftInitialization']>(() => 'applied')
   if (options.conversation !== false) ctx.provide('conversation', { input: { requestDraftInitialization } })
+  const panelInfo = createSnapshotStore<{ readonly activePanelId: MainPanelId | null }>({ activePanelId: null })
   const layout = new LayoutController({
-    selectPanel: vi.fn(), retainMainPanels: vi.fn(),
+    selectPanel: vi.fn((panelId: MainPanelId | null) => { panelInfo.set({ activePanelId: panelId }) }), retainMainPanels: vi.fn(),
     setSidebar: vi.fn(), toggleSidebar: vi.fn(), showNarrowSidebar: vi.fn(), setViewportWidth: vi.fn(),
     setRightbar: vi.fn(), openRightbar: vi.fn(), closeRightbar: vi.fn(),
-  }, () => true, createSnapshotStore({ activePanelId: null }))
+  }, () => true, panelInfo)
   const selectPanel = vi.spyOn(layout, 'selectPanel')
   ctx.provide('layout', layout)
   ctx.effect(() => () => { layout.dispose() })
@@ -1665,6 +1666,22 @@ describe('UiWorkspaceService', () => {
     b.sessions.list.set(sessionState([summary('saved')]))
     expect(b.sessions.retained[0]!.reference.sessionId).toBe(saved)
     expect(b.selectPanel.mock.calls).toEqual([[panel]])
+  })
+
+  it('keeps an active global panel when the background main session is archived', () => {
+    const b = bench({
+      workspaces: workspaceState([workspace('a', [sid('bg')])]),
+      sessions: sessionState([summary('bg')]),
+    })
+    b.uiWorkspace.openSession(sid('bg'))
+    const panel = 'decisions' as MainPanelId
+    b.layout.selectPanel(panel)
+    b.selectPanel.mockClear()
+
+    b.workspaces.list.update(state => ({ ...state, archivedSessionIds: [sid('bg')] }))
+
+    expect(b.layout.panelInfo.getSnapshot()).toEqual({ activePanelId: panel })
+    expect(b.selectPanel).not.toHaveBeenCalled()
   })
 
   it('restores a persisted subagent address without a parent catalog', () => {

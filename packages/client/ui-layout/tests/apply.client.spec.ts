@@ -150,6 +150,33 @@ describe('ui-layout client apply', () => {
     expect(pending.aborted).toBe(true)
   })
 
+  it('keeps the selected main panel across a client-plugin reload and clears it if still absent once sync ends', async () => {
+    const { ctx, slots } = await bench()
+    const syncState = createSnapshotStore({ syncing: false, failures: [] as readonly { readonly id: string; readonly message: string }[] })
+    ctx.provide('modules', { entries: { state: syncState } } as never)
+    await ctx.plugin({ inject: [...inject], apply }).await()
+    const layout = ctx.get('layout') as LayoutController
+    const panelId = 'decisions' as MainPanelId
+    const disposeFirst = slots.register({ name: 'main', key: panelId }, () => null)
+    layout.selectPanel(panelId)
+    expect(layout.panelInfo.getSnapshot()).toEqual({ activePanelId: panelId })
+
+    // HMR teardown + re-registration while modules.entries.state reports syncing: true preserves activePanelId.
+    syncState.set({ syncing: true, failures: [] })
+    disposeFirst()
+    expect(layout.panelInfo.getSnapshot()).toEqual({ activePanelId: panelId })
+    const disposeSecond = slots.register({ name: 'main', key: panelId }, () => null)
+    syncState.set({ syncing: false, failures: [] })
+    expect(layout.panelInfo.getSnapshot()).toEqual({ activePanelId: panelId })
+
+    // Genuine removal during sync falls back to Conversation once sync completes.
+    syncState.set({ syncing: true, failures: [] })
+    disposeSecond()
+    expect(layout.panelInfo.getSnapshot()).toEqual({ activePanelId: panelId })
+    syncState.set({ syncing: false, failures: [] })
+    expect(layout.panelInfo.getSnapshot()).toEqual({ activePanelId: null })
+  })
+
   it('marks a platform back action only where the browser animates the history swipe itself', async () => {
     for (const webkit of [false, true]) {
       if (webkit) Object.defineProperty(navigator, 'standalone', { configurable: true, value: false })

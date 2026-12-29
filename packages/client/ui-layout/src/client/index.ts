@@ -9,6 +9,7 @@
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type {} from '@deepseek-ai/dsh-client-modules/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
@@ -186,10 +187,26 @@ export function apply(ctx: ClientContext): void {
     const handle = createLayoutStore()
     const instance = handle.create()
     const store: typeof handle = { ...handle, create: () => instance }
+    let syncing = false
     const retainMainPanels = (): void => {
+      if (syncing) return
       instance.actions.retainMainPanels(ctx.slots.entries('main').flatMap(entry =>
         entry.options.key === undefined ? [] : [entry.options.key]))
     }
+    const disposeModules = ctx.inject(['modules'], (scope) => {
+      const sync = (): void => {
+        syncing = scope.modules.entries.state.getSnapshot().syncing
+        retainMainPanels()
+      }
+      scope.effect(() => {
+        const unsubscribe = scope.modules.entries.state.subscribe(sync)
+        sync()
+        return () => {
+          unsubscribe()
+          syncing = false
+        }
+      }, 'ui-layout: defer panel retention during client plugin sync')
+    })
     const panelInfo: HostObservable<PanelInfo> = {
       getSnapshot: () => instance.getSnapshot().panelInfo,
       subscribe: listener => instance.subscribe(listener),
@@ -260,6 +277,7 @@ export function apply(ctx: ClientContext): void {
       disposeHistory()
       clearTraverseMark()
       layout.dispose()
+      void disposeModules.dispose()
       disposePanels()
       disposeRegistration()
       disposePanelInfo()

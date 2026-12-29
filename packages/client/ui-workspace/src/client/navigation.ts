@@ -593,7 +593,9 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     this.recentViews.show(undefined)
     previous?.release()
     if (phoneView === undefined) this.ctx.layout.selectPanel(null)
-    else this.ctx.layout.selectPanel(null, { phoneView })
+    else if (this.ctx.layout.panelInfo.getSnapshot().activePanelId === null) {
+      this.ctx.layout.selectPanel(null, { phoneView })
+    }
   }
 
   private replaceMain(
