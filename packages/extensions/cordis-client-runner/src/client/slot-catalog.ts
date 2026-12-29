@@ -1668,9 +1668,10 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     doc: 'Compact action after the model selector; it can expand across the toolbar while retaining the\neditor and submit action, and fixed overlays must portal to the document body because the\ndocked composer contains them.',
     registerOptions: [],
     ownerProps: [
-      '/** A toolbar activity hides ordinary accessory controls while expanded; its occupant must release expansion on unmount. */\nexport interface InputActivityOwnerProps extends InputControlOwnerProps {\n  /** @param active - whether the occupant needs the toolbar width before the submit action. */\n  onActiveChange: (active: boolean) => void\n}',
+      '/** A toolbar activity hides ordinary accessory controls while expanded; its occupant must release expansion on unmount. */\nexport interface InputActivityOwnerProps extends InputControlOwnerProps {\n  /** @param active - whether the occupant needs the toolbar width before the submit action. */\n  onActiveChange: (active: boolean) => void\n  /**\n   * Draft insertion target for this bar: the Session\'s chat input in ordinary chat, or the active `reuseInput`\n   * composer mode\'s draft actions while one is selected.\n   */\n  activeInputActions?: Pick<InputActions, \'captureInsertion\' | \'insertText\'>\n  /** Active `reuseInput` composer mode id, or undefined for ordinary chat. */\n  composerModeId?: string\n}',
     ],
     ownerPropsReferences: [
+      'InputActions',
       'InputControlOwnerProps',
     ],
     standardProps: [

@@ -701,6 +701,13 @@ export interface InputControlOwnerProps {
 export interface InputActivityOwnerProps extends InputControlOwnerProps {
   /** @param active - whether the occupant needs the toolbar width before the submit action. */
   onActiveChange: (active: boolean) => void
+  /**
+   * Draft insertion target for this bar: the Session's chat input in ordinary chat, or the active `reuseInput`
+   * composer mode's draft actions while one is selected.
+   */
+  activeInputActions?: Pick<InputActions, 'captureInsertion' | 'insertText'>
+  /** Active `reuseInput` composer mode id, or undefined for ordinary chat. */
+  composerModeId?: string
 }
 
 /** Adding a key here changes the default render keys for plugins using ComposerBarProps. */

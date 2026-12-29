@@ -70,6 +70,7 @@ export const InputBar = memo(function InputBar({
   const residentMode = useResidentMode(s => s)
   // Only the main occurrence elects a resident mode; an embedded conversation stays ordinary chat.
   const resident = residentMode !== undefined && occurrence === 'main'
+  const activeModeId = resident ? residentMode.id : undefined
   const chatInput = useInput(s => s)
   const residentInput = useResidentInput(s => s)
   const input = resident ? residentInput : chatInput
@@ -78,7 +79,7 @@ export const InputBar = memo(function InputBar({
   const residentKeyboard = useResidentKeyboard(s => s)
   const activeKeyboard = resident ? residentKeyboard : keyboard
   // A takeover mode is text only. A resident mode reuses this bar and keeps its session-level controls, but not the
-  // chat-only attachment/command/activity surfaces.
+  // chat-only attachment/command/reference surfaces; toolbar activities follow the active draft.
   const textOnly = plain || resident
   const chatControls = !plain && !resident
   const sessionControls = !plain || resident
@@ -102,7 +103,7 @@ export const InputBar = memo(function InputBar({
   const chatMenu = useMenuLauncher(source => source === 'command')
   const commandMenuOpen = !resident && chatMenu
   const [activity, setActivity] = useState(false)
-  useEffect(() => { setActivity(false) }, [sessionId])
+  useEffect(() => { setActivity(false) }, [sessionId, activeModeId])
   const promptError = useSession(s => s.promptError) ?? null
   const running = useSession(s => s.running) ?? false
   const retryableFailure = useProjection('conversationContinuation') ?? undefined
@@ -609,10 +610,15 @@ export const InputBar = memo(function InputBar({
                 ? renderSlot('conversation.input.model', { locked: modelSeatLocked })
                 : null}
             </div> : null}
-            {!chatControls || input === undefined || sessionId === undefined
+            {!sessionControls || input === undefined || sessionId === undefined
               ? null
               : <div className={activity ? css.activityExpanded : css.activity}>
-                {renderSlot('conversation.input.activity', { locked, onActiveChange: setActivity })}
+                {renderSlot('conversation.input.activity', {
+                  locked,
+                  onActiveChange: setActivity,
+                  ...(actions === undefined ? {} : { activeInputActions: actions }),
+                  ...(activeModeId === undefined ? {} : { composerModeId: activeModeId }),
+                })}
               </div>}
             {interruptible && !cancelDenied && (
               <Tooltip label={t('input.stop')} shortcutKeys={stopKeys} side="top" delayMs={500} disabled={stopAction === undefined} portal>

@@ -2551,10 +2551,12 @@ describe('the text-only bar of a composer mode', () => {
       id: 'qa', view: 'qa', priority: 10, reuseInput: true,
       placeholder: () => 'Ask a question…', send: async () => ({ kind: 'success' }),
     }
+    let receivedActivity: InputActivityOwnerProps | undefined
     const b = bench({
       residentMode: mode, draft: 'hello', contextPressure: { pressureTokens: 10, contextWindow: 100 },
       planEntry: <i data-plan="" />, modelEntry: <i data-model="" />, permissionEntry: <i data-permission="" />,
-      leftItems: <i data-left="" />, rightItems: <i data-right="" />, activityEntry: () => <i data-activity="" />,
+      leftItems: <i data-left="" />, rightItems: <i data-right="" />,
+      activityEntry: (owner) => { receivedActivity = owner; return <i data-activity="" /> },
       footer: <i data-footer="" />, overlay: <i data-overlay="" />,
     })
     const root = b.view.container.querySelector('[data-composer-mode="qa"]')!
@@ -2562,7 +2564,12 @@ describe('the text-only bar of a composer mode', () => {
     expect(root.querySelector('[data-plan]')).not.toBeNull()
     expect(root.querySelector('[data-model]')).not.toBeNull()
     expect(root.querySelector('[data-permission]')).not.toBeNull()
-    expect(root.querySelector('[data-composer-file-input], [data-composer-image-input], [data-left], [data-right], [data-activity], [data-overlay], [data-footer]')).toBeNull()
+    expect(root.querySelector('[data-activity]')).not.toBeNull()
+    expect(receivedActivity?.composerModeId).toBe('qa')
+    expect(receivedActivity?.activeInputActions).toBeDefined()
+    const span = receivedActivity!.activeInputActions!.captureInsertion()
+    expect(receivedActivity!.activeInputActions!.insertText(' world', span)).toBe(true)
+    expect(root.querySelector('[data-composer-file-input], [data-composer-image-input], [data-left], [data-right], [data-overlay], [data-footer]')).toBeNull()
     expect(b.placeholder).toBe('Ask a question…')
     expect(within(root as HTMLElement).getByRole('button', { name: '上下文已用 10%' })).toBeTruthy()
   })
