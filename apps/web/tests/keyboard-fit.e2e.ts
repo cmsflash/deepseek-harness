@@ -281,4 +281,58 @@ describe('web e2e: an on-screen keyboard for a field outside the composer', () =
     ].join('\n')
     await compareOrRefreshGolden(FIELD_EXPECTED, golden, MODE)
   }, 120_000)
+
+  it('keeps an in-view field in place, aligns a covered field to the bottom of the view, and recovers from a jump to the top', async () => {
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-keyboard-field-position'))
+    await page.evaluate(() => { (window as { __dshKeyboard?: KeyboardStandIn }).__dshKeyboard!.show(0) })
+    const field = page.getByRole('textbox', { name: 'Fixture field', exact: true })
+    await field.blur()
+    await expect.poll(async () => (await readFieldGeometry(page)).marked, { timeout: 10_000 }).toBe(false)
+
+    // 1. Field already inside the post-keyboard view: opening the keyboard must not jump scrollTop.
+    const beforeInView = await page.evaluate(() => {
+      const scroller = document.querySelector<HTMLElement>('[data-conversation-scroll]')!
+      const target = document.querySelector<HTMLElement>('[data-fixture-keyboard-field] textarea')!
+      scroller.scrollTop += target.getBoundingClientRect().top - 220
+      return { scrollTop: scroller.scrollTop, top: Math.round(target.getBoundingClientRect().top) }
+    })
+    await field.focus()
+    await page.evaluate((height) => { (window as { __dshKeyboard?: KeyboardStandIn }).__dshKeyboard!.show(height) }, KEYBOARD_HEIGHT)
+    await expect.poll(async () => (await readFieldGeometry(page)).marked, { timeout: 10_000 }).toBe(true)
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => { requestAnimationFrame(() => { resolve() }) })
+    }))
+    const afterInView = await page.evaluate(() => ({
+      scrollTop: document.querySelector<HTMLElement>('[data-conversation-scroll]')!.scrollTop,
+      top: Math.round(document.querySelector<HTMLElement>('[data-fixture-keyboard-field] textarea')!.getBoundingClientRect().top),
+    }))
+    expect(afterInView).toEqual(beforeInView)
+
+    // 2. Spurious jump to top during the settle window recovers back to the field instead of staying at 0.
+    await page.evaluate(() => {
+      const scroller = document.querySelector<HTMLElement>('[data-conversation-scroll]')!
+      scroller.scrollTop = 0
+      scroller.dispatchEvent(new Event('scroll'))
+    })
+    await expect.poll(async () => page.evaluate(() => document.querySelector<HTMLElement>('[data-conversation-scroll]')!.scrollTop), { timeout: 10_000 })
+      .toBe(beforeInView.scrollTop)
+
+    // 3. Field outside the post-keyboard view aligns to the exact bottom of the scrollport.
+    await field.blur()
+    await page.evaluate(() => { (window as { __dshKeyboard?: KeyboardStandIn }).__dshKeyboard!.show(0) })
+    await expect.poll(async () => (await readFieldGeometry(page)).marked, { timeout: 10_000 }).toBe(false)
+    await page.evaluate(() => {
+      const scroller = document.querySelector<HTMLElement>('[data-conversation-scroll]')!
+      const target = document.querySelector<HTMLElement>('[data-fixture-keyboard-field] textarea')!
+      scroller.scrollTop += target.getBoundingClientRect().top - 640
+    })
+    await field.focus()
+    await page.evaluate((height) => { (window as { __dshKeyboard?: KeyboardStandIn }).__dshKeyboard!.show(height) }, KEYBOARD_HEIGHT)
+    await expect.poll(async () => page.evaluate(() => {
+      const scroller = document.querySelector<HTMLElement>('[data-conversation-scroll]')!
+      const target = document.querySelector<HTMLElement>('[data-fixture-keyboard-field] textarea')!
+      const diff = Math.abs(target.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom)
+      return diff <= 1 && target.getBoundingClientRect().bottom <= window.visualViewport!.height
+    }), { timeout: 10_000 }).toBe(true)
+  }, 90_000)
 })

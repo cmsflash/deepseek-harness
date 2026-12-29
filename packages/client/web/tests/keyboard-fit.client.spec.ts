@@ -27,6 +27,7 @@ let layout: { width: number; height: number }
 let coarsePointer: boolean
 let container: HTMLDivElement
 let frames: (() => void)[]
+let timers: { callback: () => void; ms: number; cancelled: boolean }[]
 let scrollTo: MockInstance<Window['scrollTo']>
 /** Every fit a test installed; the window and document listeners outlive a test unless disposed. */
 const installed: (() => void)[] = []
@@ -36,7 +37,7 @@ const installed: (() => void)[] = []
  * @param options - the fit's options; the queued frame seam unless replaced.
  * @returns the fit's disposer.
  */
-function install(options: KeyboardFitOptions = { container, scheduleFrame }): () => void {
+function install(options: KeyboardFitOptions = { container, scheduleFrame, scheduleTimer }): () => void {
   const stop = installKeyboardFit(options)
   installed.push(stop)
   return stop
@@ -48,9 +49,26 @@ function scheduleFrame(frame: () => void): () => void {
   return () => { frames = frames.filter(queued => queued !== frame) }
 }
 
+/** The timer seam: queue each timer until the test fires or cancels it. */
+function scheduleTimer(callback: () => void, ms: number): () => void {
+  const entry = { callback, ms, cancelled: false }
+  timers.push(entry)
+  return () => {
+    entry.cancelled = true
+    timers = timers.filter(queued => queued !== entry)
+  }
+}
+
 /** Run every queued frame. */
 function runFrames(): void {
   for (const frame of frames.splice(0)) frame()
+}
+
+/** Run every queued timer. */
+function runTimers(): void {
+  for (const timer of timers.splice(0)) {
+    if (!timer.cancelled) timer.callback()
+  }
 }
 
 /** The height the fit currently publishes, or `''` while the mount point keeps its full height. */
@@ -94,6 +112,59 @@ function focusRevealable<E extends HTMLElement | SVGElement>(parent: HTMLElement
   return { element, reveal }
 }
 
+/** Create a vertical scroll container with jsdom-backed geometry and clamped `scrollTop`. */
+function createScroller(parent: HTMLElement, config: {
+  readonly top: number
+  height: number
+  readonly scrollHeight: number
+  scrollTop?: number
+  readonly overflowY?: string
+}) {
+  const scroller = document.createElement('div')
+  scroller.style.overflowY = config.overflowY ?? 'auto'
+  let top = config.scrollTop ?? 0
+  const max = (): number => Math.max(0, config.scrollHeight - config.height)
+  Object.defineProperty(scroller, 'clientHeight', { configurable: true, get: () => config.height })
+  Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: () => config.scrollHeight })
+  Object.defineProperty(scroller, 'scrollTop', {
+    configurable: true,
+    get: () => top,
+    set: (value: number) => { top = Math.max(0, Math.min(value, max())) },
+  })
+  Object.defineProperty(scroller, 'getBoundingClientRect', {
+    configurable: true,
+    value: () => ({
+      top: config.top,
+      bottom: config.top + config.height,
+      height: config.height,
+      left: 0,
+      right: LAYOUT_WIDTH,
+      width: LAYOUT_WIDTH,
+    }),
+  })
+  parent.append(scroller)
+  return { scroller, config }
+}
+
+/** Mount a field inside `scroller` whose viewport box tracks `scroller.scrollTop`. */
+function mountField<E extends HTMLElement>(
+  scroller: HTMLElement,
+  element: E,
+  geometry: { readonly contentTop: number; readonly height: number },
+  parent: HTMLElement = scroller,
+): E {
+  Object.defineProperty(element, 'getBoundingClientRect', {
+    configurable: true,
+    value: () => {
+      const view = scroller.getBoundingClientRect()
+      const top = view.top + geometry.contentTop - scroller.scrollTop
+      return { top, bottom: top + geometry.height, height: geometry.height, left: 0, right: LAYOUT_WIDTH, width: LAYOUT_WIDTH }
+    },
+  })
+  parent.append(element)
+  return element
+}
+
 /**
  * Report a layout viewport the browser resized itself, as Chromium does for an on-screen keyboard under
  * `interactive-widget=resizes-content`: the visual viewport follows it.
@@ -119,6 +190,7 @@ beforeEach(() => {
   layout = { width: LAYOUT_WIDTH, height: LAYOUT_HEIGHT }
   coarsePointer = false
   frames = []
+  timers = []
   Object.defineProperty(win, 'visualViewport', { configurable: true, value: viewport })
   // jsdom has no scrollIntoView; a test that observes the reveal records it per element.
   Object.defineProperty(win.Element.prototype, 'scrollIntoView', { configurable: true, value: () => {} })
@@ -171,18 +243,28 @@ describe('keyboard fit installation', () => {
   it('fits through the animation frame queue by default', () => {
     const queued: FrameRequestCallback[] = []
     const cancelled: number[] = []
+    const queuedTimers: { fn: () => void; ms: number }[] = []
+    const clearedTimers: number[] = []
+    focusField(container)
     vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => queued.push(frame))
     vi.stubGlobal('cancelAnimationFrame', (handle: number) => { cancelled.push(handle) })
+    vi.spyOn(win, 'setTimeout').mockImplementation(((fn: () => void, ms: number) => queuedTimers.push({ fn, ms })) as typeof win.setTimeout)
+    vi.spyOn(win, 'clearTimeout').mockImplementation(((handle: number) => { clearedTimers.push(handle) }) as typeof win.clearTimeout)
     viewport.height = 300
     const stop = install({ container })
     expect(queued).toHaveLength(1)
     queued.splice(0, 1)[0]!(0)
     expect(fitHeight()).toBe('300px')
+    expect(queued).toHaveLength(1)
+    queued.splice(0, 1)[0]!(0)
+    expect(queuedTimers).toHaveLength(1)
+    expect(queuedTimers[0]!.ms).toBe(500)
 
     keyboard(280)
     expect(queued).toHaveLength(1)
     stop()
     expect(cancelled).toEqual([1])
+    expect(clearedTimers).toEqual([1])
     expect(fitHeight()).toBe('')
   })
 })
@@ -436,36 +518,250 @@ describe('a keyboard that shortens the layout viewport', () => {
 })
 
 describe('revealing the focused field', () => {
-  it('scrolls a focused form control inside the mount point into view once per opening, a frame after the mark', () => {
-    const { element: first, reveal: revealFirst } = focusRevealable(container, document.createElement('textarea'))
+  it('leaves an in-view form control untouched and aligns an out-of-view control to the exact bottom of its scroller without scrollIntoView', () => {
+    const scrollIntoView = vi.fn()
+    Object.defineProperty(win.Element.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView })
+    const { scroller, config } = createScroller(container, { top: 52, height: 612, scrollHeight: 3000, scrollTop: 1000 })
+    const inView = mountField(scroller, document.createElement('textarea'), { contentTop: 1150, height: 44 })
+    const below = mountField(scroller, document.createElement('textarea'), { contentTop: 1450.4, height: 44 })
+    const above = mountField(scroller, document.createElement('input'), { contentTop: 500, height: 44 })
+    inView.focus()
     install()
+    config.height = 248
     keyboard(300)
     runFrames()
     expect(marked()).toBe(true)
-    expect(revealFirst).not.toHaveBeenCalled()
+    expect(scroller.scrollTop).toBe(1000)
     runFrames()
-    expect(revealFirst).toHaveBeenCalledExactlyOnceWith({ block: 'nearest', inline: 'nearest' })
+    // Already inside [52, 300] (202..246): does not jump.
+    expect(scroller.scrollTop).toBe(1000)
+    expect(scrollIntoView).not.toHaveBeenCalled()
 
-    keyboard(290)
+    // Moving focus to a control below the view aligns its bottom to the exact bottom of the view (300).
+    below.focus()
     runFrames()
     runFrames()
-    expect(revealFirst).toHaveBeenCalledOnce()
+    expect(scroller.scrollTop).toBe(1247)
+    expect(below.getBoundingClientRect().bottom).toBeLessThanOrEqual(300)
+    expect(below.getBoundingClientRect().bottom).toBeGreaterThan(299)
 
-    const { reveal: revealSecond } = focusRevealable(container, document.createElement('input'))
+    // Moving focus to a control above the view aligns its bottom to the exact bottom of the view as well.
+    above.focus()
     runFrames()
     runFrames()
-    expect(revealSecond).toHaveBeenCalledOnce()
+    expect(above.getBoundingClientRect().bottom).toBe(300)
+    expect(scrollIntoView).not.toHaveBeenCalled()
+  })
 
-    keyboard(LAYOUT_HEIGHT)
-    runFrames()
-    first.focus()
+  it('leaves a control taller than the scrollport alone when it already spans the view', () => {
+    const { scroller, config } = createScroller(container, { top: 52, height: 248, scrollHeight: 2000, scrollTop: 500 })
+    const tall = mountField(scroller, document.createElement('textarea'), { contentTop: 480, height: 300 })
+    tall.focus()
+    install()
+    config.height = 248
     keyboard(300)
     runFrames()
     runFrames()
-    expect(revealFirst).toHaveBeenCalledTimes(2)
+    expect(scroller.scrollTop).toBe(500)
+  })
+
+  it('skips non-overflowing or hidden wrappers and never scrolls containers outside the mount point', () => {
+    const outerOutside = createScroller(document.body, { top: 0, height: 300, scrollHeight: 2000, scrollTop: 0 })
+    outerOutside.scroller.append(container)
+    const { scroller: realScroller } = createScroller(container, { top: 52, height: 248, scrollHeight: 3000, scrollTop: 800, overflowY: 'scroll' })
+    const { scroller: hiddenWrap } = createScroller(realScroller, { top: 52, height: 3000, scrollHeight: 3000, overflowY: 'hidden' })
+    const { scroller: nonOverflow } = createScroller(hiddenWrap, { top: 52, height: 3000, scrollHeight: 3000, overflowY: 'auto' })
+    const field = mountField(realScroller, document.createElement('textarea'), { contentTop: 1200, height: 44 }, nonOverflow)
+    field.focus()
+    install()
+    keyboard(300)
+    runFrames()
+    runFrames()
+    expect(realScroller.scrollTop).toBe(996)
+    expect(hiddenWrap.scrollTop).toBe(0)
+    expect(nonOverflow.scrollTop).toBe(0)
+    expect(outerOutside.scroller.scrollTop).toBe(0)
+  })
+
+  it('re-reveals when a staged keyboard shrink covers the field, and stays quiet when the view grows or holds steady', () => {
+    const { scroller, config } = createScroller(container, { top: 52, height: 612, scrollHeight: 3000, scrollTop: 1000 })
+    const field = mountField(scroller, document.createElement('textarea'), { contentTop: 1320, height: 44 })
+    field.focus()
+    install()
+    // Stage 1: keyboard opens partway to 500px; field (372..416) is still in view.
+    config.height = 448
+    keyboard(500)
+    runFrames()
+    runFrames()
+    expect(scroller.scrollTop).toBe(1000)
+
+    // Stage 2: keyboard finishes opening to 300px; field is now below 300 and aligns to the bottom.
+    config.height = 248
+    keyboard(300)
+    runFrames()
+    runFrames()
+    expect(field.getBoundingClientRect().bottom).toBe(300)
+    const settledTop = scroller.scrollTop
+
+    // User scrolls manually while keyboard height holds steady or grows: does not fight the user.
+    document.dispatchEvent(new Event('touchstart'))
+    scroller.scrollTop = 200
+    config.height = 288
+    keyboard(340)
+    runFrames()
+    runFrames()
+    expect(scroller.scrollTop).toBe(200)
+    expect(settledTop).toBe(1116)
+  })
+
+  it('restores a pre-tap scroll position after a browser jump-to-top before reveal', () => {
+    const { scroller, config } = createScroller(container, { top: 52, height: 612, scrollHeight: 3000, scrollTop: 1200 })
+    const inView = mountField(scroller, document.createElement('textarea'), { contentTop: 1350, height: 44 })
+    const below = mountField(scroller, document.createElement('textarea'), { contentTop: 1650, height: 44 })
+    install()
+    runFrames()
+
+    // Tap an in-view field; browser fires same-target mousedown and jumps scrollTop to 0 before keyboard-fit reveals.
+    inView.dispatchEvent(new Event('touchstart', { bubbles: true }))
+    inView.dispatchEvent(new Event('mousedown', { bubbles: true }))
+    inView.focus()
+    scroller.scrollTop = 0
+    config.height = 248
+    keyboard(300)
+    runFrames()
+    runFrames()
+    // Restored to its exact tapped position (202..246 inside [52, 300]) without jumping.
+    expect(scroller.scrollTop).toBe(1200)
+    expect(inView.getBoundingClientRect().top).toBe(202)
+
+    // Tap a field that will be covered by the keyboard; browser jumps scrollTop to 0; lands at exact bottom.
+    below.dispatchEvent(new Event('touchstart', { bubbles: true }))
+    below.focus()
+    scroller.scrollTop = 0
+    runFrames()
+    runFrames()
+    expect(below.getBoundingClientRect().bottom).toBe(300)
+  })
+
+  it('drops a pending tap snapshot on touchmove, non-control touchstart, other-target mousedown, or focus elsewhere', () => {
+    const { scroller, config } = createScroller(container, { top: 52, height: 612, scrollHeight: 3000, scrollTop: 1200 })
+    const first = mountField(scroller, document.createElement('textarea'), { contentTop: 1350, height: 44 })
+    const second = mountField(scroller, document.createElement('textarea'), { contentTop: 1350, height: 44 })
+    const button = document.createElement('button')
+    container.append(button)
+    install()
+    runFrames()
+
+    // Drag cancels pending tap.
+    first.dispatchEvent(new Event('touchstart', { bubbles: true }))
+    document.dispatchEvent(new Event('touchmove'))
+    first.focus()
+    scroller.scrollTop = 0
+    config.height = 248
+    keyboard(300)
+    runFrames()
+    runFrames()
+    // Without the snapshot, below-view field aligns to bottom rather than restoring 1200.
+    expect(first.getBoundingClientRect().bottom).toBe(300)
+
+    // Non-control touchstart and other-target mousedown/focusin clear pendingTap cleanly.
+    button.dispatchEvent(new Event('touchstart', { bubbles: true }))
+    first.dispatchEvent(new Event('touchstart', { bubbles: true }))
+    button.dispatchEvent(new Event('mousedown', { bubbles: true }))
+    first.dispatchEvent(new Event('touchstart', { bubbles: true }))
+    second.focus()
+    runFrames()
+    runFrames()
+    expect(second.getBoundingClientRect().bottom).toBe(300)
+  })
+
+  it('recovers from an asynchronous browser scroll jump during the settle window until user input or timeout', () => {
+    const { scroller, config } = createScroller(container, { top: 52, height: 248, scrollHeight: 3000, scrollTop: 1200 })
+    const unrelated = document.createElement('div')
+    container.append(unrelated)
+    const field = mountField(scroller, document.createElement('textarea'), { contentTop: 1350, height: 44 })
+    field.focus()
+    install()
+    config.height = 248
+    keyboard(300)
+    runFrames()
+    runFrames()
+    expect(scroller.scrollTop).toBe(1200)
+    expect(timers).toHaveLength(1)
+
+    // Unrelated scroll targets and small in-view scrolls are ignored.
+    unrelated.dispatchEvent(new Event('scroll'))
+    container.dispatchEvent(new Event('scroll'))
+    scroller.scrollTop = 1210
+    scroller.dispatchEvent(new Event('scroll'))
+    expect(frames).toHaveLength(0)
+
+    // A late browser pan reset re-checks the field while settling.
+    scroller.scrollTop = 0
+    keyboard(300, 180)
+    runFrames()
+    runFrames()
+    expect(field.getBoundingClientRect().bottom).toBe(300)
+    const settledTop = scroller.scrollTop
+
+    // A late browser jump-to-top without panning is caught by the settle scroll listener.
+    scroller.scrollTop = 0
+    scroller.dispatchEvent(new Event('scroll'))
+    expect(frames).toHaveLength(1)
+    runFrames()
+    expect(scroller.scrollTop).toBe(settledTop)
+
+    // Once the settle timer expires, later scroll events are left alone.
+    runTimers()
+    scroller.scrollTop = 0
+    scroller.dispatchEvent(new Event('scroll'))
+    expect(frames).toHaveLength(0)
+
+    // A user gesture (wheel / keydown) immediately disarms a freshly armed settle guard.
+    keyboard(LAYOUT_HEIGHT)
+    runFrames()
+    scroller.scrollTop = 1200
+    keyboard(300)
+    runFrames()
+    runFrames()
+    expect(timers).toHaveLength(1)
+    document.dispatchEvent(new Event('wheel'))
+    expect(timers).toHaveLength(0)
+    scroller.scrollTop = 0
+    scroller.dispatchEvent(new Event('scroll'))
+    expect(frames).toHaveLength(0)
+  })
+
+  it('ignores settle scroll events after focus leaves the field or when a snapshot scroller detached', () => {
+    const { scroller } = createScroller(container, { top: 52, height: 248, scrollHeight: 3000, scrollTop: 1200 })
+    const field = mountField(scroller, document.createElement('textarea'), { contentTop: 1350, height: 44 })
+    install()
+    runFrames()
+    field.dispatchEvent(new Event('touchstart', { bubbles: true }))
+    field.focus()
+    keyboard(300)
+    runFrames()
+    // Detach the scroller before reveal restores the snapshot, then reattach another check.
+    scroller.remove()
+    runFrames()
+    expect(scroller.scrollTop).toBe(1200)
+
+    container.append(scroller)
+    field.focus()
+    keyboard(280)
+    runFrames()
+    runFrames()
+    field.blur()
+    scroller.scrollTop = 0
+    scroller.dispatchEvent(new Event('scroll'))
+    expect(frames).toHaveLength(1)
+    runFrames()
+    expect(scroller.scrollTop).toBe(0)
   })
 
   it('leaves fields outside the mount point and editing hosts to the browser', () => {
+    const { scroller } = createScroller(container, { top: 52, height: 248, scrollHeight: 3000, scrollTop: 0 })
+    const field = mountField(scroller, document.createElement('textarea'), { contentTop: 1200, height: 44 })
     install()
     keyboard(300)
     runFrames()
@@ -476,32 +772,42 @@ describe('revealing the focused field', () => {
     expect(revealOutside).not.toHaveBeenCalled()
 
     outside.remove()
-    const host = document.createElement('div')
+    const host = mountField(scroller, document.createElement('div'), { contentTop: 1200, height: 44 })
     Object.defineProperty(host, 'isContentEditable', { value: true })
-    const { reveal: revealHost } = focusRevealable(container, host)
+    host.tabIndex = 0
+    host.focus()
     runFrames()
     runFrames()
     expect(marked()).toBe(true)
-    expect(revealHost).not.toHaveBeenCalled()
+    expect(scroller.scrollTop).toBe(0)
+
+    field.focus()
+    runFrames()
+    runFrames()
+    expect(field.getBoundingClientRect().bottom).toBe(300)
   })
 
   it('reveals only the field that still holds focus when its frame runs', () => {
-    const { reveal: revealFirst } = focusRevealable(container, document.createElement('textarea'))
+    const { scroller } = createScroller(container, { top: 52, height: 248, scrollHeight: 3000, scrollTop: 0 })
+    const first = mountField(scroller, document.createElement('textarea'), { contentTop: 900, height: 44 })
+    const second = mountField(scroller, document.createElement('textarea'), { contentTop: 1400, height: 44 })
+    const third = mountField(scroller, document.createElement('textarea'), { contentTop: 1900, height: 44 })
+    first.focus()
     install()
     keyboard(300)
     runFrames()
-    const { reveal: revealSecond } = focusRevealable(container, document.createElement('textarea'))
+    second.focus()
     // The second field's fit replaces the first field's pending reveal.
     runLastFrame()
     runFrames()
-    expect(revealFirst).not.toHaveBeenCalled()
-    expect(revealSecond).toHaveBeenCalledOnce()
+    expect(second.getBoundingClientRect().bottom).toBe(300)
 
-    const { element: third, reveal: revealThird } = focusRevealable(container, document.createElement('textarea'))
+    third.focus()
     runFrames()
+    const beforeBlur = scroller.scrollTop
     third.blur()
     runFrames()
-    expect(revealThird).not.toHaveBeenCalled()
+    expect(scroller.scrollTop).toBe(beforeBlur)
     expect(marked()).toBe(false)
   })
 })
@@ -524,7 +830,9 @@ describe('disposal', () => {
   })
 
   it('removes the mark and drops a pending reveal', () => {
-    const { reveal } = focusRevealable(container, document.createElement('textarea'))
+    const { scroller } = createScroller(container, { top: 52, height: 248, scrollHeight: 3000, scrollTop: 0 })
+    const field = mountField(scroller, document.createElement('textarea'), { contentTop: 1200, height: 44 })
+    field.focus()
     const stop = install()
     keyboard(300)
     runFrames()
@@ -533,9 +841,9 @@ describe('disposal', () => {
     stop()
     expect(marked()).toBe(false)
     expect(frames).toHaveLength(0)
-    expect(reveal).not.toHaveBeenCalled()
+    expect(scroller.scrollTop).toBe(0)
 
-    focusField(container).blur()
+    field.blur()
     expect(frames).toHaveLength(0)
   })
 })

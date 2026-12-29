@@ -12,8 +12,10 @@
  *
  * With either browser, while an on-screen keyboard is open for the focused text
  * field, the watcher marks the root element with {@link ONSCREEN_KEYBOARD_ATTRIBUTE}
- * and scrolls a focused form control inside the mount point into view once per
- * opening, after the styles that answer the mark apply.
+ * and keeps a focused form control inside the mount point within its scrollable
+ * container(s) without scrolling the document viewport: a field already inside
+ * the view stays put, and a field outside the view is aligned to the bottom of
+ * the view.
  * @module @deepseek-ai/dsh-client-web/src/keyboard-fit
  */
 
@@ -40,6 +42,12 @@ const ZOOM_TOLERANCE = 0.01
  */
 const PAN_TOLERANCE = 0.5
 
+/**
+ * Milliseconds after a reveal during which a browser-initiated scroll that
+ * moves the focused field out of view is corrected; cancelled on user input.
+ */
+const SETTLE_WINDOW_MS = 500
+
 /** `<input>` types whose focus raises no on-screen keyboard. */
 const KEYLESS_INPUT_TYPES = new Set(['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'])
 
@@ -52,6 +60,17 @@ export interface KeyboardFitOptions {
    * asynchronously, as `requestAnimationFrame` does.
    */
   readonly scheduleFrame?: (frame: () => void) => () => void
+  /**
+   * Schedules one timer callback and returns its canceller. Defaults to
+   * `setTimeout` on the mount point's window.
+   */
+  readonly scheduleTimer?: (callback: () => void, ms: number) => () => void
+}
+
+/** Scroll positions of overflowing vertical ancestors captured for one form control. */
+interface ScrollSnapshot {
+  readonly target: HTMLElement
+  readonly scrollers: readonly { readonly element: HTMLElement; readonly scrollTop: number }[]
 }
 
 /**
@@ -69,6 +88,7 @@ export function installKeyboardFit(options: KeyboardFitOptions): () => void {
   if (win == null || viewport == null) return () => {}
   const root = doc.documentElement
   const scheduleFrame = options.scheduleFrame ?? defaultScheduleFrame
+  const scheduleTimer = options.scheduleTimer ?? ((callback, ms) => defaultScheduleTimer(win, callback, ms))
   // A keyboard that shortens the layout viewport itself opens only on a touch-first device; elsewhere a window made
   // shorter at the same width is an ordinary resize.
   const coarsePointer = win.matchMedia('(pointer: coarse)')
@@ -82,9 +102,13 @@ export function installKeyboardFit(options: KeyboardFitOptions): () => void {
   let restingWidth: number | undefined
   let marked = false
   /** The form control the current opening scrolled into view. */
-  let revealed: Element | undefined
+  let revealed: HTMLElement | undefined
+  let revealedHeight = Number.POSITIVE_INFINITY
+  let pendingTap: ScrollSnapshot | undefined
+  let settled: ScrollSnapshot | undefined
   let cancelPending: (() => void) | undefined
   let cancelReveal: (() => void) | undefined
+  let cancelSettle: (() => void) | undefined
 
   const unpublish = (): void => {
     if (published === undefined) return
@@ -92,24 +116,55 @@ export function installKeyboardFit(options: KeyboardFitOptions): () => void {
     published = undefined
   }
 
-  const mark = (open: boolean, focused: Element | null): void => {
+  const disarmSettle = (): void => {
+    cancelSettle?.()
+    cancelSettle = undefined
+    settled = undefined
+  }
+
+  const snapshot = (target: HTMLElement): ScrollSnapshot => ({
+    target,
+    scrollers: verticalScrollers(target, container, win).map(element => ({ element, scrollTop: element.scrollTop })),
+  })
+
+  const scheduleReveal = (focused: HTMLElement): void => {
+    cancelReveal?.()
+    cancelReveal = scheduleFrame(() => {
+      cancelReveal = undefined
+      if (doc.activeElement !== focused) return
+      if (pendingTap?.target === focused) {
+        restoreSnapshot(pendingTap)
+        pendingTap = undefined
+      }
+      revealInContainer(focused, container, win)
+      // Guard briefly against an asynchronous iOS focus-scroll jump after the keyboard finishes animating.
+      disarmSettle()
+      settled = snapshot(focused)
+      cancelSettle = scheduleTimer(() => {
+        cancelSettle = undefined
+        settled = undefined
+      }, SETTLE_WINDOW_MS)
+    })
+  }
+
+  const mark = (open: boolean, focused: Element | null, visibleHeight: number, panned: boolean): void => {
     if (open !== marked) {
       if (open) root.setAttribute(ONSCREEN_KEYBOARD_ATTRIBUTE, '')
       else root.removeAttribute(ONSCREEN_KEYBOARD_ATTRIBUTE)
       marked = open
     }
-    if (!open) {
+    if (!open || !isFormControl(focused) || !container.contains(focused)) {
       revealed = undefined
+      revealedHeight = Number.POSITIVE_INFINITY
+      cancelReveal?.()
+      cancelReveal = undefined
+      disarmSettle()
       return
     }
-    // Outside the mount point, the pan the browser made still reveals the field.
-    if (focused === revealed || !isFormControl(focused) || !container.contains(focused)) return
+    const needsReveal = focused !== revealed || visibleHeight < revealedHeight || (panned && settled?.target === focused)
     revealed = focused
-    cancelReveal?.()
-    cancelReveal = scheduleFrame(() => {
-      cancelReveal = undefined
-      if (doc.activeElement === focused) focused.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    })
+    revealedHeight = visibleHeight
+    if (needsReveal) scheduleReveal(focused)
   }
 
   const fit = (): void => {
@@ -122,45 +177,94 @@ export function installKeyboardFit(options: KeyboardFitOptions): () => void {
     restingWidth = layout.width
     const zoomed = Math.abs(viewport.scale - 1) > ZOOM_TOLERANCE
     const covered = (coarsePointer.matches ? restingHeight : layout.height) - viewport.height
-    mark(!zoomed && typing && covered >= KEYBOARD_MIN_HEIGHT, focused)
+    const open = !zoomed && typing && covered >= KEYBOARD_MIN_HEIGHT
+    let panned = false
     if (zoomed || layout.height - viewport.height < KEYBOARD_MIN_HEIGHT) {
       unpublish()
-      return
+    } else {
+      // Rounding down keeps the focused field wholly visible, so the browser does not pan to reveal it again.
+      const height = `${Math.floor(viewport.height)}px`
+      if (height !== published) {
+        root.style.setProperty(KEYBOARD_FIT_PROPERTY, height)
+        published = height
+      }
+      // A field outside the mount point, such as a portalled dialog's, keeps the pan the browser made to reveal it.
+      if (focused === doc.body || container.contains(focused)) {
+        if (win.scrollY > PAN_TOLERANCE || viewport.offsetTop > PAN_TOLERANCE) {
+          win.scrollTo(win.scrollX, 0)
+          panned = true
+        }
+      }
     }
-    // Rounding down keeps the focused field wholly visible, so the browser does not pan to reveal it again.
-    const height = `${Math.floor(viewport.height)}px`
-    if (height !== published) {
-      root.style.setProperty(KEYBOARD_FIT_PROPERTY, height)
-      published = height
-    }
-    // A field outside the mount point, such as a portalled dialog's, keeps the pan the browser made to reveal it.
-    if (focused !== doc.body && !container.contains(focused)) return
-    if (win.scrollY > PAN_TOLERANCE || viewport.offsetTop > PAN_TOLERANCE) win.scrollTo(win.scrollX, 0)
+    mark(open, focused, Math.floor(viewport.height), panned)
   }
 
   const schedule = (): void => {
     cancelPending ??= scheduleFrame(fit)
   }
 
+  const onTouchStart = (event: Event): void => {
+    disarmSettle()
+    const target = event.target
+    pendingTap = isFormControl(target) && container.contains(target) ? snapshot(target) : undefined
+  }
+
+  const onTouchMove = (): void => {
+    pendingTap = undefined
+    disarmSettle()
+  }
+
+  const onUserGesture = (event: Event): void => {
+    disarmSettle()
+    if (event.target !== pendingTap?.target) pendingTap = undefined
+  }
+
+  const onFocusIn = (): void => {
+    if (doc.activeElement !== pendingTap?.target) pendingTap = undefined
+    schedule()
+  }
+
+  const onContainerScroll = (event: Event): void => {
+    const guard = settled
+    if (guard === undefined || doc.activeElement !== guard.target) return
+    const scroller = event.target
+    if (!(scroller instanceof HTMLElement) || !guard.scrollers.some(entry => entry.element === scroller)) return
+    if (isVisibleInScroller(guard.target.getBoundingClientRect(), scroller.getBoundingClientRect())) return
+    pendingTap = guard
+    disarmSettle()
+    scheduleReveal(guard.target)
+  }
+
   viewport.addEventListener('resize', schedule)
   viewport.addEventListener('scroll', schedule)
   win.addEventListener('scroll', schedule, { passive: true })
-  doc.addEventListener('focusin', schedule)
+  doc.addEventListener('focusin', onFocusIn)
   doc.addEventListener('focusout', schedule)
+  doc.addEventListener('touchstart', onTouchStart, { capture: true, passive: true })
+  doc.addEventListener('touchmove', onTouchMove, { capture: true, passive: true })
+  doc.addEventListener('wheel', onUserGesture, { capture: true, passive: true })
+  doc.addEventListener('mousedown', onUserGesture, { capture: true, passive: true })
+  doc.addEventListener('keydown', onUserGesture, { capture: true, passive: true })
+  container.addEventListener('scroll', onContainerScroll, { capture: true, passive: true })
   schedule()
 
   return () => {
     viewport.removeEventListener('resize', schedule)
     viewport.removeEventListener('scroll', schedule)
     win.removeEventListener('scroll', schedule)
-    doc.removeEventListener('focusin', schedule)
+    doc.removeEventListener('focusin', onFocusIn)
     doc.removeEventListener('focusout', schedule)
+    doc.removeEventListener('touchstart', onTouchStart, { capture: true })
+    doc.removeEventListener('touchmove', onTouchMove, { capture: true })
+    doc.removeEventListener('wheel', onUserGesture, { capture: true })
+    doc.removeEventListener('mousedown', onUserGesture, { capture: true })
+    doc.removeEventListener('keydown', onUserGesture, { capture: true })
+    container.removeEventListener('scroll', onContainerScroll, { capture: true })
     cancelPending?.()
     cancelPending = undefined
-    cancelReveal?.()
-    cancelReveal = undefined
+    pendingTap = undefined
     unpublish()
-    mark(false, null)
+    mark(false, null, Number.POSITIVE_INFINITY, false)
   }
 }
 
@@ -180,12 +284,63 @@ function holdsKeyboard(element: Element | null): boolean {
  * @param element - the focused element.
  * @returns true for an input, a text area, or a select.
  */
-function isFormControl(element: Element | null): element is HTMLElement {
+function isFormControl(element: EventTarget | null): element is HTMLElement {
   return element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement
+}
+
+/** Overflowing vertical scroll containers strictly inside `container`, nearest first. */
+function verticalScrollers(focused: HTMLElement, container: HTMLElement, win: Window): HTMLElement[] {
+  const scrollers: HTMLElement[] = []
+  for (
+    let ancestor = focused.parentElement;
+    ancestor !== null && container.contains(ancestor);
+    ancestor = ancestor.parentElement
+  ) {
+    const overflowY = win.getComputedStyle(ancestor).overflowY
+    if ((overflowY === 'auto' || overflowY === 'scroll') && ancestor.scrollHeight > ancestor.clientHeight) {
+      scrollers.push(ancestor)
+    }
+  }
+  return scrollers
+}
+
+/** Whether `box` lies inside `view` (or spans a shorter `view`). */
+function isVisibleInScroller(box: DOMRect, view: DOMRect): boolean {
+  return (box.top >= view.top - PAN_TOLERANCE && box.bottom <= view.bottom)
+    || (box.top <= view.top && box.bottom >= view.bottom - 1)
+}
+
+/** Restore captured scroll offsets before checking visibility. */
+function restoreSnapshot(saved: ScrollSnapshot): void {
+  for (const { element, scrollTop } of saved.scrollers) {
+    if (element.isConnected && Math.abs(element.scrollTop - scrollTop) > PAN_TOLERANCE) {
+      element.scrollTop = scrollTop
+    }
+  }
+}
+
+/**
+ * Keep `focused` inside every overflowing vertical scroll container in `container` without scrolling
+ * the document viewport. A field already inside the view stays put; a field outside is aligned to
+ * the exact bottom of the view.
+ */
+function revealInContainer(focused: HTMLElement, container: HTMLElement, win: Window): void {
+  for (const scroller of verticalScrollers(focused, container, win)) {
+    const view = scroller.getBoundingClientRect()
+    const box = focused.getBoundingClientRect()
+    if (isVisibleInScroller(box, view)) continue
+    scroller.scrollTop += Math.ceil(box.bottom - view.bottom)
+  }
 }
 
 /** Schedule one frame through the browser's animation frame queue. */
 function defaultScheduleFrame(frame: () => void): () => void {
   const handle = requestAnimationFrame(frame)
   return () => { cancelAnimationFrame(handle) }
+}
+
+/** Schedule one timer on `win`. */
+function defaultScheduleTimer(win: Window, callback: () => void, ms: number): () => void {
+  const handle = win.setTimeout(callback, ms)
+  return () => { win.clearTimeout(handle) }
 }
