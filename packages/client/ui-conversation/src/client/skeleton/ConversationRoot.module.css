@@ -804,6 +804,24 @@
   overflow-y: auto;
 }
 
+/* Under an on-screen keyboard, centering a hero composer leaves dead space
+   above the keyboard while starving upward overlays (slash/reference/popup
+   menus) of room; rest the seat at the scrollport floor via margin-top: auto
+   so short viewports still scroll cleanly from the top. */
+:global(html[data-onscreen-keyboard]) .root[data-phase='hero'] :where(:scope, *) .scrollBody,
+:global(html[data-onscreen-keyboard]) .embeddedBody[data-content-phase='hero'] :where(:scope, *) .scrollBody {
+  justify-content: flex-start;
+}
+
+:global(html[data-onscreen-keyboard]) .root[data-phase='hero'] :where(:scope, *) .composerSeat,
+:global(html[data-onscreen-keyboard]) .embeddedBody[data-content-phase='hero'] :where(:scope, *) .composerSeat {
+  margin-top: auto;
+}
+
+:global(html[data-onscreen-keyboard]) .composerHero {
+  padding-bottom: 4px;
+}
+
 /* Settling (session replaying, hero/docked unknown): keep the composer seat
    mounted but invisible so no wrong layout flashes before the phase lands. */
 .root[data-phase='settling'] :where(:scope, *) .composerSeat,

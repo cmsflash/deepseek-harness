@@ -6,12 +6,13 @@
  */
 import { useRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render } from '@testing-library/react'
+import { act, cleanup, render } from '@testing-library/react'
 import { useAnchoredMaxHeight } from '../src/client/useAnchoredMaxHeight.ts'
 
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   document.documentElement.style.removeProperty('--dsh-frame-top-clearance')
 })
 
@@ -54,5 +55,71 @@ describe('useAnchoredMaxHeight', () => {
     stubBottom(300)
     const { getByTestId } = render(<Probe cap={100} />)
     expect(getByTestId('probe').dataset.maxHeight).toBe('100')
+  })
+
+  it('clamps below a vertical clipping ancestor and refits on visualViewport and ResizeObserver updates', () => {
+    const viewport = new EventTarget()
+    vi.stubGlobal('visualViewport', viewport)
+    const observed: Element[] = []
+    let resizeCallback: ResizeObserverCallback | undefined
+    const disconnect = vi.fn()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: ResizeObserverCallback) { resizeCallback = callback }
+      observe(target: Element) { observed.push(target) }
+      unobserve() {}
+      disconnect = disconnect
+    })
+
+    let probeBottom = 300
+    let scrollerTop = 100
+    function Nested() {
+      const ref = useRef<HTMLDivElement>(null)
+      const maxHeight = useAnchoredMaxHeight(ref, 400, 0, 12)
+      return (
+        <div data-testid="scroller" style={{ overflowY: 'auto' }}>
+          <div data-testid="anchor">
+            <div ref={ref} data-testid="probe" data-max-height={maxHeight} />
+          </div>
+        </div>
+      )
+    }
+
+    const getRect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.testid === 'scroller') return new DOMRect(0, scrollerTop, 390, 400)
+      return new DOMRect(0, probeBottom - 100, 200, 100)
+    })
+    const offsetParent = vi.spyOn(HTMLElement.prototype, 'offsetParent', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.dataset.testid === 'probe' ? this.parentElement : null
+    })
+
+    const { getByTestId, unmount } = render(<Nested />)
+    // Scroller top 100 + 8px clip gap = 108; 300 - 108 = 192.
+    expect(getByTestId('probe').dataset.maxHeight).toBe('192')
+    expect(observed).toContain(getByTestId('scroller'))
+    expect(observed).toContain(getByTestId('anchor'))
+    expect(observed).toContain(document.documentElement)
+
+    // Keyboard shrinks visualViewport and moves the anchor up.
+    probeBottom = 220
+    act(() => { viewport.dispatchEvent(new Event('resize')) })
+    expect(getByTestId('probe').dataset.maxHeight).toBe('112')
+
+    // Layout container resize updates the clamp even without window resize.
+    scrollerTop = 120
+    act(() => { resizeCallback?.([], {} as ResizeObserver) })
+    expect(getByTestId('probe').dataset.maxHeight).toBe('92')
+
+    unmount()
+    expect(disconnect).toHaveBeenCalledTimes(1)
+    getRect.mockRestore()
+    offsetParent.mockRestore()
+  })
+
+  it('works cleanly without visualViewport or ResizeObserver', () => {
+    vi.stubGlobal('visualViewport', undefined)
+    vi.stubGlobal('ResizeObserver', undefined)
+    stubBottom(300)
+    const { getByTestId } = render(<Probe cap={400} />)
+    expect(getByTestId('probe').dataset.maxHeight).toBe('288')
   })
 })

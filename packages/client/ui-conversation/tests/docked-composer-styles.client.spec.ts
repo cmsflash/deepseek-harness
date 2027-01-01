@@ -65,4 +65,12 @@ describe('composer seat under an on-screen keyboard', () => {
     expect(selectors?.[1]).toBe(String.raw`:global(html[data-onscreen-keyboard]) :global([data-rightbar-fullscreen]) .body[data-composer-docks] .scrollBody > .composerSeat:not(:focus-within)`)
     expect(selectors).toHaveLength(2)
   })
+
+  it('rests the hero composer at the bottom of the scrollport above the keyboard', () => {
+    expect(css).toContain(String.raw`:global(html[data-onscreen-keyboard]) .root[data-phase='hero'] :where(:scope, *) .scrollBody`)
+    expect(css).toContain('justify-content: flex-start;')
+    expect(css).toContain(String.raw`:global(html[data-onscreen-keyboard]) .root[data-phase='hero'] :where(:scope, *) .composerSeat`)
+    expect(css).toContain('margin-top: auto;')
+    expect(css).toMatch(/:global\(html\[data-onscreen-keyboard\]\)\s*\.composerHero\s*\{\s*padding-bottom:\s*4px;\s*\}/)
+  })
 })

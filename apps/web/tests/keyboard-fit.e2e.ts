@@ -163,6 +163,54 @@ describe('web e2e: an on-screen keyboard shrinks the phone application', () => {
     ].join('\n')
     await compareOrRefreshGolden(KEYBOARD_EXPECTED, golden, MODE)
   }, 90_000)
+
+  it('docks the hero composer above the keyboard and keeps the command menu unclipped when the keyboard opens', async () => {
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-keyboard-hero-menu'))
+    await page.locator('[data-phone-view]').waitFor({ timeout: 30_000 })
+    const launcher = page.locator('[data-composer-card] button[aria-haspopup="listbox"]')
+    await launcher.click()
+    const menu = page.locator('[data-trigger-menu]')
+    await menu.waitFor({ timeout: 10_000 })
+
+    // Keyboard opens after the menu mounts, as on iOS Safari when tapping `+` focuses the editor.
+    await page.evaluate((height) => {
+      (window as { __dshKeyboard?: KeyboardStandIn }).__dshKeyboard!.show(height)
+    }, KEYBOARD_HEIGHT)
+    const visible = PHONE.height - KEYBOARD_HEIGHT
+    await expect.poll(async () => page.evaluate(() => {
+      const card = document.querySelector<HTMLElement>('[data-composer-card]')!
+      const scroller = document.querySelector<HTMLElement>('[data-conversation-scroll]')!
+      const overlay = document.querySelector<HTMLElement>('[data-trigger-menu]')!
+      const cardRect = card.getBoundingClientRect()
+      const scrollerRect = scroller.getBoundingClientRect()
+      const menuRect = overlay.getBoundingClientRect()
+      return {
+        marked: document.documentElement.hasAttribute('data-onscreen-keyboard'),
+        gapBelowCard: Math.round(window.visualViewport!.height - cardRect.bottom),
+        menuClippedTop: menuRect.top < scrollerRect.top,
+        menuAboveCard: menuRect.bottom <= cardRect.top,
+        menuHeight: Math.round(menuRect.height),
+      }
+    }), { timeout: 10_000 }).toEqual(expect.objectContaining({
+      marked: true,
+      menuClippedTop: false,
+      menuAboveCard: true,
+    }))
+    const layout = await page.evaluate(() => {
+      const card = document.querySelector<HTMLElement>('[data-composer-card]')!
+      return {
+        gapBelowCard: Math.round(window.visualViewport!.height - card.getBoundingClientRect().bottom),
+        rootHeight: Math.round(document.querySelector('#root')!.getBoundingClientRect().height),
+      }
+    })
+    expect(layout.rootHeight).toBe(visible)
+    expect(layout.gapBelowCard).toBeGreaterThanOrEqual(0)
+    expect(layout.gapBelowCard).toBeLessThanOrEqual(16)
+
+    await page.keyboard.press('Escape')
+    await page.evaluate(() => { (window as { __dshKeyboard?: KeyboardStandIn }).__dshKeyboard!.show(0) })
+    await expect.poll(async () => (await readKeyboardGeometry(page)).rootHeight, { timeout: 10_000 }).toBe(PHONE.height)
+  }, 90_000)
 })
 
 /** The composer seat and the fixture field as the browser resolved them under the stand-in keyboard. */
